@@ -33,8 +33,24 @@ Each with why, and what it costs if it is wrong.
 - "Birthday", "Bday", "Anniversary", "Valentine", "Christmas" repeat yearly without saying so, others need "every year" — as in the mockup — one missed or extra repeat if wrong
 - reminders for dates are 7 days before and the evening before, changeable in Settings — spec only says "set per item"; the bell is per item — a slider to move if wrong
 - alert text has the date's name, as "Birthday tomorrow" — spec hides only money — visible on a locked screen if wrong
+- Money opens with a PIN, no Touch ID yet — Touch ID can only be built and tried on a Mac — cost: typing 4 digits.
+- a forgotten PIN means deleting Money's data — nothing else could prove who it is — cost: importing and typing again.
+- the savings account holds the term savings, goals and emergency fund together; what it can't cover is taken from "Left to spend" — cost: a wrong figure if goals are kept elsewhere.
+- a bill due before the chequing balance was last typed counts as paid, and unpaid ones are shown for 30 days — cost: a missed bill can look paid after retyping the balance.
+- a payday is every two weeks from the one typed, none before it, and Friday if it falls on a weekend; without one, every other Friday from the start of the term — cost: other pay schedules don't fit.
+- terms that aren't planned are guessed as work after study with the last such costs, and are never called short — a guess counts no job — cost: the graph far ahead looks low.
+- the first and last day of a term can't be edited — they are the university's — cost: a co-op that starts late.
+- Calendar and alerts say only "Bill due", "Payday" or "Trial ends" — no names or amounts on a locked screen — cost: a look at Money to see which.
+- spending can be added on Today without the PIN and taken back for 10 minutes; Today never gets an amount back — cost: someone at the open laptop could add an entry.
+- spending added without an account is taken from chequing until a statement shows another account paid — cost: chequing looks lower until then.
+- the calculator has a category to choose — the mockup had none, and an entry needs one — one line to remove.
+- the "for next term" slider of the mockup is a progress bar — what is set aside follows from the plan — cost: it can't be overridden.
+- the Money screens were written before their browser tests, against the mockups — cost: most weren't seen failing first; the faults found after that were fixed test-first.
 
 ## Small faults left
+
+- choosing a file for longer than a minute locks Money, and the file has to be chosen again
+- in a narrow window the spending bars are short
 
 - pressing "Change" for courses in Settings drops unsaved alert settings without asking
 - closing the window to the menu bar was not tried on a real desktop

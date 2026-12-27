@@ -26,6 +26,7 @@ export const plus = (day: string, days: number) => text(new Date(utc(day).getTim
 export const between = (from: string, to: string) => Math.round((utc(to).getTime() - utc(from).getTime()) / 86_400_000);
 export const monthName = (day: string) => MONTHS[utc(day).getUTCMonth()];
 export const weekday = (day: string) => DAYS[utc(day).getUTCDay()];
+export const weekdayLetter = (day: string) => weekday(day)[0];
 export const dayNumber = (day: string) => utc(day).getUTCDate();
 export const firstOf = (day: string) => `${day.slice(0, 8)}01`;
 export const lastOf = (day: string) => plus(firstOf(plus(firstOf(day), 32)), -1);

@@ -7,16 +7,17 @@ import { Typed, written } from "../parts/Typed.tsx";
 import { Figure, Screen } from "../parts/Shell.tsx";
 import { useDays, usePlanner } from "../state.tsx";
 
-const kinds = ["school", "relationship", "events"] as const;
+const kinds = ["school", "relationship", "money", "events"] as const;
 type Kind = (typeof kinds)[number];
-const kindOf = (i: DayItem): Kind => (i.kind === "event" ? "events" : i.kind === "date" ? "relationship" : "school");
+const kindOf = (i: DayItem): Kind =>
+  i.kind === "event" ? "events" : i.kind === "date" ? "relationship" : i.kind === "money" ? "money" : "school";
 const count = (n: number, one: string, many = `${one}s`) => n > 0 && `${n} ${n === 1 ? one : many}`;
 const MOST = 3;
 
 const Dot = ({ kind }: { kind: Kind }) => (
   <i
     aria-hidden
-    className={`size-2 shrink-0 ${{ school: "rounded-[2px] bg-current", relationship: "rounded-full border-2 border-current", events: "rounded-full bg-current" }[kind]}`}
+    className={`size-2 shrink-0 ${{ school: "rounded-[2px] bg-current", relationship: "rounded-full border-2 border-current", money: "rounded-[2px] border-[1.5px] border-current", events: "rounded-full bg-current" }[kind]}`}
   />
 );
 
@@ -142,6 +143,7 @@ const Panel = ({ day, items, all }: { day: string; items: DayItem[]; all: DayIte
     many("due") > 0 && `${many("due")} due`,
     count(many("exam"), "exam"),
     count(many("date"), "date"),
+    count(items.filter((i) => i.kind === "money" && i.title === "Bill due").length, "bill"),
     count(many("event"), "event"),
   ];
   return (

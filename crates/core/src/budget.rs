@@ -385,7 +385,8 @@ impl Books {
             first + Days::new((11 - u64::from(first.weekday().num_days_from_monday())) % 7)
         });
         // Up to two days are lost to a weekend, so one more is looked at.
-        let start = one + chrono::TimeDelta::days((after - one).num_days().div_euclid(14) * 14);
+        // None come before the one that was typed.
+        let start = one + chrono::TimeDelta::days((after - one).num_days().div_euclid(14).max(0) * 14);
         (0..)
             .map(|n| workday(start + Days::new(14 * n)))
             .take_while(|d| *d <= to)
@@ -394,7 +395,8 @@ impl Books {
     }
 
     fn next_payday(&self, today: NaiveDate) -> NaiveDate {
-        self.paydays(today, today + Days::new(20))[0]
+        let typed = self.basics.payday.unwrap_or(today);
+        self.paydays(today, today.max(typed) + Days::new(20))[0]
     }
 
     /// Bills and card payments that are due in some days, paid or not.
@@ -905,7 +907,8 @@ impl Books {
         }
         let mut next = None;
         for v in views.iter_mut().rev() {
-            if v.short > 0 {
+            // A guess counts no job, so it would always be short.
+            if v.planned && v.short > 0 {
                 next = Some((v.name.clone(), v.short));
             }
             v.ahead = next.clone();

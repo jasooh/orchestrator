@@ -1,12 +1,14 @@
 # Planner
 
-A private desktop planner for a University of Waterloo student. It collects school deadlines by itself, keeps a calendar, and holds notes and dates for a relationship. Money comes next, then an Android app that stays in sync.
+A private desktop planner for a University of Waterloo student. It collects school deadlines by itself, keeps a calendar, and holds notes and dates for a relationship. It also plans money by school and work term. An Android app that stays in sync comes next.
 
 The problem it solves: deadlines are spread over LEARN, Crowdmark, Odyssey and course outlines, and they move. Planner reads all four, puts them in one list, and says when something changed. It only ever reads those sites, and never submits or edits anything.
 
 ![Today](docs/screens/today-1360.png)
 
-<sub>Every picture and test here uses a made-up semester.</sub>
+![Money](docs/screens/money-plan-1360.png)
+
+<sub>Every picture and test here uses a made-up semester and made-up money.</sub>
 
 ## What works
 
@@ -17,7 +19,7 @@ The problem it solves: deadlines are spread over LEARN, Crowdmark, Odyssey and c
 | Calendar | Month and day, events typed like "Volleyball 7 pm weekly" | Built |
 | Relationship | Notes, a watch-out list, dates typed like "Birthday Sep 23" | Built |
 | Settings | Alert times, quiet hours, accounts, class sections | Built |
-| Money | Budget by term, card payoff, savings, statement import | Only the reader of bank files |
+| Money | Left to spend, budget by term, card payoff, savings, bills, RBC and CIBC statement import, behind a PIN | Built, not yet tried on a real statement |
 | Phone and sync | Android app, encrypted sync through Cloudflare | Designed |
 
 ## The stack

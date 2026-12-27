@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-quick-spend"
+description = "Enables the quick_spend command without any pre-configured scope."
+commands.allow = ["quick_spend"]
+
+[[permission]]
+identifier = "deny-quick-spend"
+description = "Denies the quick_spend command without any pre-configured scope."
+commands.deny = ["quick_spend"]

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use base64::{prelude::BASE64_STANDARD, Engine};
 use chrono::{DateTime, NaiveDate, Utc};
 use planner_core::budget::{Books, View};
-use planner_core::money::{self, Account, Act, Given, Kind, Preview};
+use planner_core::money::{self, Account, Act, Given, Kind, Preview, Quick};
 use planner_core::statement::{self, Bank, Statement};
 use planner_core::store;
 use rusqlite::Connection;
@@ -132,6 +132,12 @@ fn statements(file: &str) -> Result<Vec<Statement>, Failure> {
 
 fn nth(file: &str, n: usize) -> Result<Statement, Failure> {
     statements(file)?.into_iter().nth(n).ok_or(Failure::Changed)
+}
+
+/// For Today, so without the lock.
+pub fn quick(db: &Connection, today: NaiveDate, now: DateTime<Utc>) -> Result<Quick, Failure> {
+    money::begin(db, now)?;
+    Ok(money::quick(db, today)?)
 }
 
 /// Everything of the Money screen and its PIN, for when that is forgotten.

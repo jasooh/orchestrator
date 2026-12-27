@@ -5,6 +5,7 @@ import { between, full, long, near, over, plus, since } from "../dates.ts";
 import { Add } from "../parts/Add.tsx";
 import { DayList } from "../parts/DayList.tsx";
 import { Figure, Heading, Screen, ToCalendar } from "../parts/Shell.tsx";
+import { Spend } from "../parts/Spend.tsx";
 import { Name, Tick } from "../parts/Tick.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { useDays, useEntries, usePlanner } from "../state.tsx";
@@ -34,7 +35,9 @@ export const Today = () => {
   const out = saved.sources.filter((s) => s.problem === "SignedOut");
 
   const today = useDays(now.day, now.day)?.[0].items ?? [];
-  const ahead = today.filter((i) => !i.done && (i.start ? (i.end ?? i.start) > now.time : i.kind === "event" || i.kind === "date"));
+  const ahead = today.filter(
+    (i) => !i.done && (i.start ? (i.end ?? i.start) > now.time : i.kind === "event" || i.kind === "date" || i.kind === "money"),
+  );
   // Being free until the next thing needs no line.
   const first = ahead.findIndex((i) => i.kind !== "free");
   const rest = first < 0 ? [] : ahead.filter((i, n) => n >= first || i.kind !== "free");
@@ -193,6 +196,7 @@ const Panel = () => {
         )}
         {!updates.length && !missing.length && <li className="border-t border-rule pt-3 text-mid">None</li>}
       </ul>
+      <Spend />
     </>
   );
 };

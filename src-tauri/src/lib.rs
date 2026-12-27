@@ -30,7 +30,7 @@ use planner_core::budget::{Books, View};
 use planner_core::day::{self, Item};
 use planner_core::events::{self, Event};
 use planner_core::lines::{self, Again};
-use planner_core::money::{Act, Given, Preview};
+use planner_core::money::{self as core, Act, Given, Preview, Quick};
 use planner_core::store::Key;
 use planner_core::updates::{self, Happened, Update};
 use rusqlite::Connection;
@@ -1101,6 +1101,33 @@ fn save_statement(
     money::desk(&database(&app)?, &lock, Utc::now())?.save(&file, n, account, &given, today)
 }
 
+// Spending is added on Today without the PIN. These tell no amounts.
+#[tauri::command]
+fn quick(app: AppHandle, today: NaiveDate) -> Result<Quick, Failure> {
+    money::quick(&database(&app)?, today, Utc::now())
+}
+
+#[tauri::command]
+fn quick_spend(app: AppHandle, cents: i64, category: String, today: NaiveDate) -> Result<i64, Failure> {
+    Ok(core::quick_spend(
+        &database(&app)?,
+        cents,
+        &category,
+        today,
+        Utc::now(),
+    )?)
+}
+
+#[tauri::command]
+fn unspend(app: AppHandle, id: i64) -> Result<(), Failure> {
+    Ok(core::unspend(&database(&app)?, id, Utc::now())?)
+}
+
+#[tauri::command]
+fn none_on(app: AppHandle, day: NaiveDate, on: bool) -> Result<(), Failure> {
+    Ok(core::none_on(&database(&app)?, day, on)?)
+}
+
 #[tauri::command]
 fn forget_money(app: AppHandle, lock: State<'_, Lock>) -> Result<(), Failure> {
     let db = database(&app)?;
@@ -1291,6 +1318,10 @@ pub fn run() {
             preview_statement,
             save_statement,
             forget_money,
+            quick,
+            quick_spend,
+            unspend,
+            none_on,
             target,
             options,
             set_alerts,

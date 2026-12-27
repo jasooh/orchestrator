@@ -90,7 +90,7 @@ export type Dated = {
   remind: boolean;
 };
 export type DayItem = {
-  kind: "class" | "due" | "exam" | "event" | "date" | "free";
+  kind: "class" | "due" | "exam" | "event" | "date" | "money" | "free";
   start: string | null;
   end: string | null;
   title: string;
@@ -113,6 +113,7 @@ export type Prefs = {
   heavy: number[];
   exam: Before[];
   dates: Before[];
+  bills: Before[];
   summary: string | null;
   quiet: [string, string] | null;
   changes: boolean;
@@ -167,6 +168,14 @@ export const api = {
   onChanged: (f: () => void) => listen("changed", f),
 };
 
+/** Why a bank file was refused. */
+const file = (why: unknown) => {
+  if (why === "Empty") return "The file is empty";
+  if (typeof why !== "object" || !why) return "Not a CSV from RBC or CIBC";
+  const [what, { line }] = Object.entries(why as Record<string, { line: number }>)[0];
+  return `Line ${line}: ${{ Date: "date not read", Amount: "amount not read", Dollars: "in US dollars" }[what]}. Nothing saved`;
+};
+
 /** Why a command didn't work, in a few words. */
 export function why(error: unknown): string {
   const e = error as { reason?: string; detail?: unknown };
@@ -183,6 +192,16 @@ export function why(error: unknown): string {
       return "Name needed";
     case "Changed":
       return "Changed since, try again";
+    case "Locked":
+      return "Money is locked";
+    case "WrongPin":
+      return "Wrong PIN";
+    case "BadPin":
+      return "4 to 12 digits";
+    case "Wait":
+      return "Too many tries, wait a little";
+    case "File":
+      return file(e.detail);
     case "NoSemester":
       return "No semester chosen";
     default:

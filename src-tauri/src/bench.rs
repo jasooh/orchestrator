@@ -341,6 +341,23 @@ impl Bench {
             "unlock_money" => json!(self.lock.open(&db()?, &read::<String>(&args["pin"])?, self.now)?),
             "shut_money" => json!(self.lock.shut()),
             "stay_open" => json!(self.lock.pass(self.now)?),
+            "quick" => json!(money::quick(&db()?, read(&args["today"])?, self.now)?),
+            "quick_spend" => {
+                let category = read::<String>(&args["category"])?;
+                json!(planner_core::money::quick_spend(
+                    &db()?,
+                    read(&args["cents"])?,
+                    &category,
+                    read(&args["today"])?,
+                    self.now
+                )?)
+            }
+            "unspend" => json!(planner_core::money::unspend(&db()?, read(&args["id"])?, self.now)?),
+            "none_on" => json!(planner_core::money::none_on(
+                &db()?,
+                read(&args["day"])?,
+                read(&args["on"])?
+            )?),
             "forget_money" => json!(money::forget(&db()?, &self.lock)?),
             "money_view" | "money_act" | "money_undo" | "money_sooner" | "read_statement" | "preview_statement"
             | "save_statement" => {

@@ -48,6 +48,8 @@
   button:not(:disabled) {
     cursor: pointer;
   }
+  /* The button in a date has the focus too, which only :focus-within tells. */
+  input[type="date"]:focus-within,
   :focus-visible {
     outline: 2px solid var(--color-ink);
     outline-offset: 2px;

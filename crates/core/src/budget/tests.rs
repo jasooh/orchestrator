@@ -179,15 +179,15 @@ fn paydays_come_every_two_weeks_and_never_on_a_weekend() {
     let db = student();
     let mut b = Books::read(&db).unwrap();
     assert_eq!(b.paydays(d("02-04"), d("03-20")), [d("02-18"), d("03-04"), d("03-18")]);
-    // On the day itself, the next one is meant. Also before the first.
+    // On the day itself, the next one is meant. None come before the first.
     assert_eq!(
         (b.next_payday(d("02-18")), b.next_payday(d("01-01"))),
-        (d("03-04"), d("01-07"))
+        (d("03-04"), d("02-18"))
     );
     b.basics.payday = Some(d("02-20")); // a Saturday
     assert_eq!(
         b.paydays(d("02-04"), d("03-20")),
-        [d("02-05"), d("02-19"), d("03-05"), d("03-19")]
+        [d("02-19"), d("03-05"), d("03-19")]
     );
     assert_eq!(b.next_payday(d("02-19")), d("03-05"));
     b.basics.payday = Some(d("02-21")); // a Sunday

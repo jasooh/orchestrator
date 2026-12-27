@@ -276,8 +276,77 @@ pub fn clear(db: &Connection) -> Result<()> {
     store::atomically(db, || {
         db.execute("DELETE FROM money", [])?;
         db.execute("DELETE FROM money_undo", [])?;
+        store::forget_setting(db, NONE)?;
         changes::forget(db, "money ")
     })
+}
+
+// ---- Spending added on Today, where nothing is locked ----
+
+/// The setting that keeps the days without spending.
+const NONE: &str = "no spending";
+/// For how many minutes it can be taken back there.
+const TAKE_BACK: i64 = 10;
+
+/// Tells no amounts.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Quick {
+    pub lines: Vec<String>,
+    /// The last seven days, and whether anything is known of them.
+    pub week: Vec<(NaiveDate, bool)>,
+}
+
+fn none_days(db: &Connection) -> Result<BTreeSet<NaiveDate>> {
+    let days = store::setting(db, NONE)?;
+    Ok(days.and_then(|d| serde_json::from_str(&d).ok()).unwrap_or_default())
+}
+
+pub fn quick(db: &Connection, today: NaiveDate) -> Result<Quick> {
+    let (entries, none) = (all::<Entry>(db)?, none_days(db)?);
+    let known = |day| none.contains(&day) || entries.iter().any(|e| e.day == day && spent(e));
+    Ok(Quick {
+        lines: all::<Line>(db)?.into_iter().map(|l| l.name).collect(),
+        week: (0..7)
+            .rev()
+            .map(|n| today - Days::new(n))
+            .map(|d| (d, known(d)))
+            .collect(),
+    })
+}
+
+/// Gives the entry, to take it back.
+pub fn quick_spend(db: &Connection, cents: Cents, category: &str, today: NaiveDate, now: DateTime<Utc>) -> Result<i64> {
+    // Taken for chequing until a bank says that another account paid.
+    let spend = Act::Spend {
+        name: String::new(),
+        cents,
+        category: category.into(),
+        day: today,
+        account: None,
+    };
+    act(db, spend, today, now)?;
+    Ok(all::<Entry>(db)?.last().map_or(0, |e| e.id))
+}
+
+/// Only what was just added by hand: the rest is behind the PIN.
+pub fn unspend(db: &Connection, id: i64, now: DateTime<Utc>) -> Result<()> {
+    let fresh = |e: &Entry| {
+        let since = e.logged.map(|at| (now - at).num_minutes());
+        !e.bank && e.pays.is_none() && since.is_some_and(|m| (0..TAKE_BACK).contains(&m))
+    };
+    match one::<Entry>(db, id)?.filter(fresh) {
+        Some(_) => act(db, Act::RemoveEntry(id), now.date_naive(), now).map(|_| ()),
+        None => Ok(()),
+    }
+}
+
+pub fn none_on(db: &Connection, day: NaiveDate, on: bool) -> Result<()> {
+    let mut days = none_days(db)?;
+    days.retain(|d| (day - *d).num_days() < 7 && *d != day);
+    if on {
+        days.insert(day);
+    }
+    store::set_setting(db, NONE, &serde_json::to_string(&days).expect("days"))
 }
 
 /// A budget to begin with.
@@ -362,7 +431,7 @@ impl Bill {
         static DAY: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"(?i)\b(?:on\s+)?(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\b").unwrap());
         static TRIAL: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r"(?i)\b(?:free\s+)?(?:trial\s+)?(?:until|from|starting)\b|\b(?:free\s+)?trial\b").unwrap()
+            Regex::new(r"(?i)\b(?:free\s+)?(?:trial\s+)?(?:until|from|starting)\b|\b(?:free\s+)?trial\b(?:\s+(?:to|for))?|\bthen\b").unwrap()
         });
         let mut rest = self.text.clone();
         let cents = amount(&rest).map(|(cents, at)| {
@@ -795,7 +864,7 @@ fn belongs(e: &Entry, a: &Account, accounts: &[Account]) -> bool {
 /// What was typed, and everything since.
 pub fn balance_of(a: &Account, accounts: &[Account], entries: &[Entry]) -> Cents {
     let since = entries.iter().filter(|e| belongs(e, a, accounts));
-    let since = since.filter(|e| e.logged.map_or(e.day > a.on, |at| at > a.set));
+    let since = since.filter(|e| e.logged.map_or(e.day > a.on, |at| at >= a.set));
     a.balance + since.map(|e| e.cents).sum::<Cents>()
 }
 

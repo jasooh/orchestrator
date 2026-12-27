@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { api, siteNames, why, type Action, type Day, type Entry, type New, type Saved, type Site, type Term } from "./api.ts";
 import { inWaterloo, type When } from "./dates.ts";
 
-export type Screen = "today" | "school" | "calendar" | "relationship" | "settings";
+export type Screen = "today" | "school" | "money" | "calendar" | "relationship" | "settings";
 type Toast = { text: string; undo?: () => Promise<Saved>; bad?: boolean };
 type Checking = { all: string[]; read: string[] };
 

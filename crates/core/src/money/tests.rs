@@ -109,6 +109,14 @@ fn bills_are_read_as_typed() {
             true,
         ),
         (
+            "Video free trial until Feb 9 then $17",
+            "Video",
+            Some(1700),
+            Some("02-09"),
+            Month,
+            true,
+        ),
+        (
             "Deposit $1,200 once Mar 3",
             "Deposit",
             Some(120_000),
@@ -444,4 +452,56 @@ fn what_repeats_is_suggested_once() {
         not_a_bill: true,
     };
     assert_eq!(repeating(&entries, &[], &[no], d("02-10")), []);
+}
+
+#[test]
+fn quick_spending_leaves_chequing_and_can_be_taken_back() {
+    let db = db();
+    let id = account(&db, "Chequing", Kind::Chequing, 50_000);
+    let spent = quick_spend(&db, 1250, "Food", d("02-04"), at(2)).unwrap();
+    assert_eq!(balance(&db, id), 48_750);
+    let q = quick(&db, d("02-04")).unwrap();
+    assert_eq!(q.lines, ["Food", "Dates", "Transport", "Other"]);
+    assert_eq!(q.week.len(), 7);
+    assert_eq!((q.week[0], q.week[6]), ((d("01-29"), false), (d("02-04"), true)));
+    // Only what was just added by hand, as this isn't behind the PIN.
+    unspend(&db, spent, at(30)).unwrap();
+    assert_eq!(balance(&db, id), 48_750);
+    unspend(&db, spent, at(5)).unwrap();
+    assert_eq!(balance(&db, id), 50_000);
+    bring(&db, id, &[row("02-04", "SOBEYS", -500)]);
+    let bank = all::<Entry>(&db).unwrap()[0].id;
+    unspend(&db, bank, at(60)).unwrap();
+    assert_eq!(all::<Entry>(&db).unwrap().len(), 1);
+    // Each time it is the new one, whatever is there already.
+    for cents in 1..20 {
+        let new = quick_spend(&db, cents, "Food", d("02-04"), at(70)).unwrap();
+        assert_eq!(one::<Entry>(&db, new).unwrap().unwrap().cents, -cents);
+    }
+}
+
+#[test]
+fn a_day_without_spending_can_be_noted() {
+    let db = db();
+    let today = |db: &Connection| quick(db, d("02-04")).unwrap().week[6].1;
+    none_on(&db, d("02-04"), true).unwrap();
+    assert!(today(&db));
+    assert!(!quick(&db, d("02-05")).unwrap().week[6].1);
+    none_on(&db, d("02-04"), false).unwrap();
+    assert!(!today(&db));
+    none_on(&db, d("02-04"), true).unwrap();
+    clear(&db).unwrap();
+    assert!(!today(&db));
+}
+
+#[test]
+fn what_was_logged_is_found_in_whichever_account_paid() {
+    let db = db();
+    let chequing = account(&db, "Chequing", Kind::Chequing, 50_000);
+    let card = account(&db, "Card", Kind::Card, 0);
+    quick_spend(&db, 1250, "Dates", d("02-04"), at(2)).unwrap();
+    bring(&db, card, &[row("02-05", "BAO SANDWICH", -1250)]);
+    assert_eq!((balance(&db, chequing), balance(&db, card)), (50_000, -1250));
+    let entries = all::<Entry>(&db).unwrap();
+    assert_eq!((entries.len(), entries[0].category.as_deref()), (1, Some("Dates")));
 }

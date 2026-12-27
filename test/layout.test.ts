@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { Page } from "playwright";
+import { fill } from "./purse.ts";
 import { dayBefore, on, semester, startBench, type Bench } from "./bench.ts";
 
 let bench: Bench;
@@ -30,12 +31,28 @@ before(async () => {
     ["watch", "Being late, above all when nobody has said that it will be late, and by how much, and also why"],
   ])
     await bench.call("write_line", { kind, id: null, text, today });
+  await fill(bench);
   await bench.call("set_note", { text: "<p><strong>Coffee</strong></p><ul><li><p>Oat milk latte</p></li></ul>" });
 });
 after(() => bench.stop());
 
-const names = ["Today", "School", "Calendar", "Relationship", "Settings"];
-const go = (page: Page, name: string) => page.getByRole("navigation").getByRole("button", { name }).click();
+const names = [
+  "Today",
+  "School",
+  "Money",
+  "Money, Plan",
+  "Money, Savings",
+  "Money, Debt",
+  "Money, Bills",
+  "Calendar",
+  "Relationship",
+  "Settings",
+];
+const go = async (page: Page, name: string) => {
+  const [screen, tab] = name.split(", ");
+  await page.getByRole("navigation").getByRole("button", { name: screen }).click();
+  if (tab) await page.getByRole("group", { name: "Show" }).getByRole("button", { name: tab }).click();
+};
 
 /** Text that is cut off, though nothing says so with "…", and boxes that stick out. */
 const cut = (page: Page) =>
@@ -176,8 +193,12 @@ test("everything can be reached with the keyboard", async () => {
       const at = await page.evaluate(() => {
         const e = document.activeElement as HTMLElement,
           r = e.getBoundingClientRect(),
-          s = getComputedStyle(e);
-        const line = e.closest("[aria-label=Events], [aria-label=Dates], [aria-label='Watch out for']") && e.matches("input");
+          box = e.closest("[class*=has-focus-visible]"),
+          s = getComputedStyle(box ?? e);
+        const line =
+          e.closest(
+            "[aria-label=Events], [aria-label=Dates], [aria-label='Watch out for'], [aria-label='Monthly budget'], [aria-label='Saving goals'], [aria-label=Bills]",
+          ) && e.matches("input");
         return {
           n: e.dataset.n,
           shown: r.bottom > 0 && r.top < innerHeight,

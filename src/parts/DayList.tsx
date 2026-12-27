@@ -34,14 +34,14 @@ export const DayList = ({ items, urgent, wide }: { items: DayItem[]; urgent: boo
           </>
         );
         const row = `flex items-center ${wide ? "min-h-[34px]" : "min-h-10"} ${now ? "-mx-2 w-[calc(100%+16px)] rounded bg-row px-2" : "w-full"}`;
-        const opens = (i.kind === "due" || i.kind === "exam" || i.kind === "date") && i.id;
+        const opens = ((i.kind === "due" || i.kind === "exam" || i.kind === "date") && i.id) || i.kind === "money";
         return (
           <li key={`${i.kind} ${i.id} ${n}`}>
             {opens ? (
               <button
                 type="button"
                 className={`${row} hover:[&>span:nth-child(3)]:underline`}
-                onClick={() => (i.kind === "date" ? go("relationship") : edit(i.id))}
+                onClick={() => (i.kind === "date" ? go("relationship") : i.kind === "money" ? go("money") : edit(i.id))}
               >
                 {inside}
               </button>

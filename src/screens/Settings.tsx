@@ -5,9 +5,11 @@ import { Dialog } from "../components/ui/dialog.tsx";
 import { Slider } from "../components/ui/slider.tsx";
 import { Switch } from "../components/ui/switch.tsx";
 import { clock, inWaterloo, since } from "../dates.ts";
+import { money } from "../money.ts";
 import { Select } from "../parts/fields.tsx";
 import { Figure, Screen } from "../parts/Shell.tsx";
 import { usePlanner } from "../state.tsx";
+import { ChangePin } from "./money/ChangePin.tsx";
 
 const DAY = 1440;
 /** From long before on the left to just before on the right. */
@@ -118,6 +120,7 @@ export const Settings = () => {
           <Times name="Worth 15% or more" value={now.heavy.map((minutes) => ({ minutes }))} set={(v) => put({ heavy: v.map(plain) })} />
           <Times name="Exams" evening value={now.exam} set={(exam) => put({ exam })} />
           <Times name="Relationship dates" evening value={now.dates} set={(dates) => put({ dates })} />
+          <Times name="Bills" evening value={now.bills} set={(bills) => put({ bills })} />
           <Clock
             name="Daily summary"
             on={now.summary !== null}
@@ -294,6 +297,9 @@ export const Sections = ({ heading = "Sections" }: { heading?: string }) => {
 const Panel = ({ login, setLogin }: { login: boolean; setLogin: (on: boolean) => void }) => {
   const { saved, now, signIn, signingIn, setup, attempt } = usePlanner();
   const [sure, setSure] = useState(false);
+  const [pin, setPin] = useState(false);
+  const [changing, setChanging] = useState(false);
+  useEffect(() => void money.lock().then((l) => setPin(l.pin)), []);
   const checked = saved.last_checked;
   const next = checked && inWaterloo(new Date(Date.parse(checked) + 4 * 3600_000));
   const sites: Site[] = ["LEARN", "Outline", "Odyssey", "Crowdmark"];
@@ -347,6 +353,15 @@ const Panel = ({ login, setLogin }: { login: boolean; setLogin: (on: boolean) =>
             }}
           />
         </label>
+        {pin && (
+          <div className="flex min-h-[46px] items-center border-t border-rule">
+            <span className="flex-1 font-semibold">Money PIN</span>
+            <button type="button" className="link reach" aria-label="Change PIN" onClick={() => setChanging(true)}>
+              Change
+            </button>
+            <ChangePin open={changing} close={() => setChanging(false)} />
+          </div>
+        )}
         <div className="flex min-h-[46px] items-center gap-3 border-t border-rule">
           <span className="flex-1 font-semibold">{sure ? "Delete everything?" : "Saved data"}</span>
           {sure ? (

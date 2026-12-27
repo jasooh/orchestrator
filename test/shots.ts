@@ -1,5 +1,6 @@
 // Pictures of every screen, to look at: node test/shots.ts [folder]
 import { mkdir } from "node:fs/promises";
+import { chequing, fill, statement, unlock } from "./purse.ts";
 import { dayBefore, on, semester, startBench } from "./bench.ts";
 
 const folder = process.argv[2] ?? "shots";
@@ -34,6 +35,8 @@ try {
       list("Gift ideas", "Film camera", "Ceramics class for two", "Blue scarf from the market") +
       list("Favourites", "Tulips, not roses", "Window seat", "Matcha anything"),
   });
+  await fill(bench);
+  await bench.call("shut_money", {});
   for (const [width, height] of [
     [1360, 850],
     [1120, 700],
@@ -45,6 +48,33 @@ try {
       await page.waitForTimeout(250);
       await page.screenshot({ path: `${folder}/${name.toLowerCase()}-${width}.png` });
     }
+    if (width === 1360) {
+      await page.getByRole("navigation").getByRole("button", { name: "Money" }).click();
+      await page.waitForTimeout(250);
+      await page.screenshot({ path: `${folder}/lock.png` });
+    }
+    await bench.call("shut_money", {});
+    await unlock(page);
+    await page.getByLabel("Price").fill("60");
+    for (const name of ["Overview", "Plan", "Savings", "Debt", "Bills"]) {
+      await page.getByRole("button", { name, exact: true }).click();
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: `${folder}/money-${name.toLowerCase()}-${width}.png` });
+      const main = page.locator("main");
+      if (await main.evaluate((e) => e.scrollHeight > e.clientHeight + 4)) {
+        await main.evaluate((e) => e.scrollTo(0, 9999));
+        await page.waitForTimeout(100);
+        await page.screenshot({ path: `${folder}/money-${name.toLowerCase()}-${width}-end.png` });
+      }
+    }
+    await page.getByRole("button", { name: "Overview", exact: true }).click();
+    const more =
+      chequing().trimEnd() +
+      '\nChequing,00000-0000000,2/3/2027,,"THE BOOK SHOP",,-31.20,\nChequing,00000-0000000,2/3/2027,,"ZEHRS WATERLOO",,-44.10,\n';
+    await page.getByLabel("Statement file").setInputFiles(statement(more));
+    await page.getByRole("table").waitFor();
+    await page.screenshot({ path: `${folder}/money-import-${width}.png` });
+    await page.getByRole("button", { name: "Cancel" }).click();
     if (width === 1360) {
       await page.getByRole("navigation").getByRole("button", { name: "Today" }).click();
       await page.getByRole("button", { name: "Lab 2", exact: true }).click();
