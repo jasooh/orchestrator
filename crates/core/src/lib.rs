@@ -1,8 +1,13 @@
 //! Every rule of the planner, and its database. Nothing here knows about a
 //! window, a Mac or a website, so the phone can use it as it is.
 
+pub mod alerts;
 pub mod changes;
+pub mod dated;
+pub mod day;
+pub mod events;
 pub mod exam;
+pub mod grades;
 pub mod lessons;
 pub mod merge;
 pub mod noted;

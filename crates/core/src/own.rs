@@ -276,7 +276,7 @@ pub struct Need {
 }
 
 /// One thing in the main window.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Entry {
     pub id: String,
     /// Changes whenever the dates shown do, so that an answer to a question
