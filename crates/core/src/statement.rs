@@ -1,9 +1,9 @@
 //! Reads the CSV files that RBC and CIBC give out. Account numbers stop here.
 
 use chrono::NaiveDate;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Bank {
     #[serde(rename = "RBC")]
     Rbc,
@@ -148,7 +148,7 @@ fn words(text: &str) -> String {
 }
 
 /// "1,180.00", "-43.18" or "20", without ever being a fraction.
-fn cents(text: &str) -> Option<i64> {
+pub(crate) fn cents(text: &str) -> Option<i64> {
     let (sign, text) = text.strip_prefix('-').map_or((1, text), |t| (-1, t));
     let (whole, part) = text.split_once('.').unwrap_or((text, "00"));
     let digits = |t: &str| t.bytes().all(|b| b.is_ascii_digit());

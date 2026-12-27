@@ -11,6 +11,7 @@ pub mod grades;
 pub mod lessons;
 pub mod lines;
 pub mod merge;
+pub mod money;
 pub mod noted;
 pub mod outline;
 pub mod own;

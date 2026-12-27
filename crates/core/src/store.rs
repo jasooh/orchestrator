@@ -9,7 +9,7 @@ use serde::{de::DeserializeOwned, Serialize};
 use crate::merge::{self, reconcile, Merged, Update};
 use crate::own::{self, Mine};
 use crate::types::{Deadline, Source};
-use crate::{changes, events, lines, updates};
+use crate::{changes, events, lines, money, updates};
 
 type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -28,6 +28,7 @@ pub fn open(path: &Path, key: &Key) -> Result<Connection> {
     db.execute_batch(updates::TABLE)?;
     db.execute_batch(events::TABLE)?;
     db.execute_batch(lines::TABLE)?;
+    db.execute_batch(money::TABLE)?;
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS deadlines (
             id         INTEGER PRIMARY KEY,
@@ -240,7 +241,7 @@ pub fn set_setting(db: &Connection, key: &str, value: &str) -> Result<()> {
 /// Forgets everything, for when a different student signs in.
 pub fn clear(db: &Connection) -> Result<()> {
     db.execute_batch(
-        "BEGIN; DELETE FROM deadlines; DELETE FROM mine; DELETE FROM settings; DELETE FROM changes; DELETE FROM updates; DELETE FROM events; DELETE FROM lines; DELETE FROM notes; COMMIT;",
+        "BEGIN; DELETE FROM deadlines; DELETE FROM mine; DELETE FROM settings; DELETE FROM changes; DELETE FROM updates; DELETE FROM events; DELETE FROM lines; DELETE FROM notes; DELETE FROM money; DELETE FROM money_undo; COMMIT;",
     )
 }
 
