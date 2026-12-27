@@ -73,8 +73,7 @@ pub fn course_code(text: &str) -> Option<String> {
 
 /// Every course code in the text, in order.
 pub fn course_codes(text: &str) -> Vec<String> {
-    static CODE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\b([A-Z]{2,8}) ?(\d{3}[A-Z]?)\b").unwrap());
+    static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b([A-Z]{2,8}) ?(\d{3}[A-Z]?)\b").unwrap());
     CODE.captures_iter(text)
         .map(|c| format!("{} {}", &c[1], &c[2]))
         .collect()

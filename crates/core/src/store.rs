@@ -2,19 +2,29 @@
 
 use std::path::Path;
 
-use rusqlite::{
-    params, types::Type, Connection, Error, OptionalExtension, Transaction, TransactionBehavior,
-};
+use chrono::Utc;
+use rusqlite::{params, types::Type, Connection, Error, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{de::DeserializeOwned, Serialize};
 
+use crate::changes;
 use crate::merge::{self, reconcile, Merged, Update};
 use crate::own::{self, Mine};
 use crate::types::{Deadline, Source};
 
 type Result<T, E = Error> = std::result::Result<T, E>;
 
-pub fn open(path: &Path) -> Result<Connection> {
+/// Locks the file. Has no `Debug`, so that it is never printed.
+pub struct Key(pub [u8; 32]);
+
+/// Fails if the file was made with another key.
+pub fn open(path: &Path, key: &Key) -> Result<Connection> {
     let db = Connection::open(path)?;
+    let hex: String = key.0.iter().map(|b| format!("{b:02x}")).collect();
+    db.pragma_update(None, "key", format!("x'{hex}'"))?;
+    // The first read is what shows whether the key is right.
+    db.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))?;
+    db.busy_timeout(std::time::Duration::from_secs(5))?;
+    db.execute_batch(changes::TABLES)?;
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS deadlines (
             id         INTEGER PRIMARY KEY,
@@ -43,56 +53,11 @@ pub fn open(path: &Path) -> Result<Connection> {
         );
         CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
     )?;
-    // Added after the first version.
-    for (column, kind) in [
-        ("date_text", "TEXT"),
-        ("term", "TEXT NOT NULL DEFAULT ''"),
-        ("sitting", "TEXT"),
-        ("dates", "TEXT"),
-    ] {
-        let there = db
-            .prepare("SELECT 1 FROM pragma_table_info('deadlines') WHERE name = ?1")?
-            .exists([column])?;
-        if !there {
-            db.execute(
-                &format!("ALTER TABLE deadlines ADD COLUMN {column} {kind}"),
-                [],
-            )?;
-        }
-    }
-    atomically(&db, || upgrade(&db))?;
     Ok(db)
 }
 
-/// Her dates were a setting before they had a table.
-fn upgrade(db: &Connection) -> Result<()> {
-    let old: Vec<(String, String)> = db
-        .prepare("SELECT key, value FROM settings WHERE key LIKE 'own %'")?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<Result<_>>()?;
-    for (key, text) in old {
-        let term = &key["own ".len()..];
-        // Kept as it is if it can't be read, out of the way.
-        let mut kept = format!("unreadable {key}");
-        if let Ok(own) = serde_json::from_str::<own::Before>(&text) {
-            for r in own.records(&load(db, term)?, next_id(db, term)?) {
-                set_mine(db, term, r.id, Some(&r))?;
-            }
-            kept = format!("old {key}");
-        }
-        db.execute(
-            "UPDATE OR REPLACE settings SET key = ?2 WHERE key = ?1",
-            [&key, &kept],
-        )?;
-    }
-    Ok(())
-}
-
 /// Does all of it or nothing. Inside another one it is a part of that.
-pub fn atomically<T, E: From<Error>>(
-    db: &Connection,
-    work: impl FnOnce() -> Result<T, E>,
-) -> Result<T, E> {
+pub fn atomically<T, E: From<Error>>(db: &Connection, work: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
     if !db.is_autocommit() {
         return work();
     }
@@ -105,37 +70,68 @@ pub fn atomically<T, E: From<Error>>(
 /// Everything she decided in one semester. A row that can't be read is an
 /// error: it can't be collected again, and must not be lost or passed over.
 pub fn mine(db: &Connection, term: &str) -> Result<Vec<Mine>> {
-    db.prepare("SELECT data FROM mine WHERE term = ?1 AND data IS NOT NULL ORDER BY id")?
+    db.prepare("SELECT data FROM mine WHERE term = ?1 AND data IS NOT NULL ORDER BY rowid")?
         .query_map([term], |r| from_json(&r.get::<_, String>(0)?))?
         .collect()
 }
 
-pub fn next_id(db: &Connection, term: &str) -> Result<i64> {
-    db.query_row(
-        "SELECT COALESCE(MAX(id), 0) + 1 FROM mine WHERE term = ?1",
-        [term],
-        |r| r.get(0),
-    )
+/// Random, because the phone will make its own without asking the laptop.
+/// Small enough for JavaScript to hold exactly.
+pub fn next_id(db: &Connection) -> Result<i64> {
+    db.query_row("SELECT abs(random() % 9007199254740991) + 1", [], |r| r.get(0))
+}
+
+fn written(db: &Connection, term: &str, id: i64) -> Result<Option<serde_json::Value>> {
+    let text: Option<Option<String>> = db
+        .query_row(
+            "SELECT data FROM mine WHERE term = ?1 AND id = ?2",
+            params![term, id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    text.flatten().as_deref().map(from_json).transpose()
+}
+
+/// Makes one change to a record and writes down what it was.
+fn recorded<T>(db: &Connection, term: &str, id: i64, change: impl FnOnce() -> Result<T>) -> Result<T> {
+    atomically(db, || {
+        let before = written(db, term, id)?;
+        let done = change()?;
+        let after = written(db, term, id)?;
+        changes::record(
+            db,
+            "mine",
+            &format!("{term}/{id}"),
+            before.as_ref(),
+            after.as_ref(),
+            Utc::now(),
+        )?;
+        Ok(done)
+    })
 }
 
 /// Saves one change, and remembers how it was. Gives the number that undoes it.
 pub fn set_mine(db: &Connection, term: &str, id: i64, data: Option<&Mine>) -> Result<i64> {
-    db.query_row(
-        "INSERT INTO mine (term, id, rev, data) VALUES (?1, ?2, 1, ?3)
-         ON CONFLICT DO UPDATE SET rev = rev + 1, before = data, data = excluded.data
-         RETURNING rev",
-        params![term, id, data.map(json).transpose()?],
-        |r| r.get(0),
-    )
+    recorded(db, term, id, || {
+        db.query_row(
+            "INSERT INTO mine (term, id, rev, data) VALUES (?1, ?2, 1, ?3)
+             ON CONFLICT DO UPDATE SET rev = rev + 1, before = data, data = excluded.data
+             RETURNING rev",
+            params![term, id, data.map(json).transpose()?],
+            |r| r.get(0),
+        )
+    })
 }
 
 /// Takes back one change, if nothing has been changed there since.
 pub fn undo_mine(db: &Connection, term: &str, id: i64, rev: i64) -> Result<bool> {
-    let undone = db.execute(
-        "UPDATE mine SET rev = rev + 1, data = before, before = data WHERE term = ?1 AND id = ?2 AND rev = ?3",
-        params![term, id, rev],
-    )?;
-    Ok(undone == 1)
+    recorded(db, term, id, || {
+        let undone = db.execute(
+            "UPDATE mine SET rev = rev + 1, data = before, before = data WHERE term = ?1 AND id = ?2 AND rev = ?3",
+            params![term, id, rev],
+        )?;
+        Ok(undone == 1)
+    })
 }
 
 /// Lets her records follow their items after a check. What undoing brings
@@ -144,21 +140,14 @@ pub fn follow(db: &Connection, term: &str, before: &[Merged], after: &[Merged]) 
     for column in ["data", "before"] {
         let rows: Vec<(i64, Mine)> = db
             .prepare(&format!(
-                "SELECT id, {column} FROM mine WHERE term = ?1 AND {column} IS NOT NULL ORDER BY id"
+                "SELECT id, {column} FROM mine WHERE term = ?1 AND {column} IS NOT NULL ORDER BY rowid"
             ))?
-            .query_map([term], |r| {
-                Ok((r.get(0)?, from_json(&r.get::<_, String>(1)?)?))
-            })?
+            .query_map([term], |r| Ok((r.get(0)?, from_json(&r.get::<_, String>(1)?)?)))?
             .collect::<Result<_>>()?;
         let (ids, was): (Vec<i64>, Vec<Mine>) = rows.into_iter().unzip();
         let mut now = was.clone();
         own::follow(before, after, &mut now);
-        for ((id, was), now) in ids
-            .iter()
-            .zip(&was)
-            .zip(&now)
-            .filter(|((_, was), now)| was != now)
-        {
+        for ((id, was), now) in ids.iter().zip(&was).zip(&now).filter(|((_, was), now)| was != now) {
             debug_assert_eq!(was.id, now.id);
             db.execute(
                 &format!("UPDATE mine SET {column} = ?3 WHERE term = ?1 AND id = ?2"),
@@ -215,10 +204,9 @@ fn save_items(tx: &Connection, term: &str, approved: &[Merged]) -> Result<()> {
 pub fn forget_gone(db: &Connection, term: &str, read: &[&str], fresh: &[Merged]) -> Result<()> {
     for (id, m) in rows(db, term)? {
         let only_outline = m.sources.iter().all(|(s, _)| *s == Source::Outline);
-        let still_there = fresh.iter().any(|f| {
-            f.deadline.course == m.deadline.course
-                && f.sources.iter().any(|s| m.sources.contains(s))
-        });
+        let still_there = fresh
+            .iter()
+            .any(|f| f.deadline.course == m.deadline.course && f.sources.iter().any(|s| m.sources.contains(s)));
         if only_outline && !still_there && read.contains(&m.deadline.course.as_str()) {
             db.execute("DELETE FROM deadlines WHERE id = ?1", [id])?;
         }
@@ -232,10 +220,8 @@ pub fn load(db: &Connection, term: &str) -> Result<Vec<Merged>> {
 }
 
 pub fn setting(db: &Connection, key: &str) -> Result<Option<String>> {
-    db.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| {
-        r.get(0)
-    })
-    .optional()
+    db.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0))
+        .optional()
 }
 
 pub fn set_setting(db: &Connection, key: &str, value: &str) -> Result<()> {
@@ -249,7 +235,7 @@ pub fn set_setting(db: &Connection, key: &str, value: &str) -> Result<()> {
 /// Forgets everything, for when a different student signs in.
 pub fn clear(db: &Connection) -> Result<()> {
     db.execute_batch(
-        "BEGIN; DELETE FROM deadlines; DELETE FROM mine; DELETE FROM settings; COMMIT;",
+        "BEGIN; DELETE FROM deadlines; DELETE FROM mine; DELETE FROM settings; DELETE FROM changes; COMMIT;",
     )
 }
 
@@ -299,7 +285,7 @@ mod tests {
     const T: &str = "1271";
 
     fn db() -> Connection {
-        open(Path::new(":memory:")).unwrap()
+        open(Path::new(":memory:"), &Key([0; 32])).unwrap()
     }
 
     fn math(d: Deadline) -> Deadline {
@@ -318,10 +304,7 @@ mod tests {
         };
         let items = merge(
             vec![closing],
-            vec![
-                outline("o1", "A3", Some(FEB5_DAY)),
-                outline("o2", "Essay", None),
-            ],
+            vec![outline("o1", "A3", Some(FEB5_DAY)), outline("o2", "Essay", None)],
         );
         save(&db, T, &items).unwrap();
         assert_eq!(load(&db, T).unwrap(), items);
@@ -331,8 +314,8 @@ mod tests {
     fn saved_items_survive_reopening_the_file() {
         let path = std::env::temp_dir().join(format!("planner-{}.db", std::process::id()));
         let items = merge(vec![learn("1", "A3", FEB3_LATE)], vec![]);
-        save(&open(&path).unwrap(), T, &items).unwrap();
-        let loaded = load(&open(&path).unwrap(), T).unwrap();
+        save(&open(&path, &key(3)).unwrap(), T, &items).unwrap();
+        let loaded = load(&open(&path, &key(3)).unwrap(), T).unwrap();
         std::fs::remove_file(&path).unwrap();
         assert_eq!(loaded, items);
     }
@@ -341,12 +324,7 @@ mod tests {
     fn failed_course_keeps_saved_items() {
         let db = db();
         let cs = || learn("1", "A3", FEB3_LATE);
-        save(
-            &db,
-            T,
-            &merge(vec![cs(), math(learn("2", "WA1", FEB5_LATE))], vec![]),
-        )
-        .unwrap();
+        save(&db, T, &merge(vec![cs(), math(learn("2", "WA1", FEB5_LATE))], vec![])).unwrap();
 
         // MATH 138 failed, so this check only has CS 136.
         let fresh = merge(vec![cs()], vec![]);
@@ -354,11 +332,7 @@ mod tests {
         save(&db, T, &fresh).unwrap();
         save(&db, T, &[]).unwrap();
 
-        let titles: Vec<_> = load(&db, T)
-            .unwrap()
-            .into_iter()
-            .map(|m| m.deadline.title)
-            .collect();
+        let titles: Vec<_> = load(&db, T).unwrap().into_iter().map(|m| m.deadline.title).collect();
         assert_eq!(titles, ["A3", "WA1"]);
     }
 
@@ -389,16 +363,10 @@ mod tests {
         save(
             &db,
             T,
-            &merge(
-                vec![learn("1", "A3", FEB3_LATE)],
-                vec![outline("o1", "Asst 3", None)],
-            ),
+            &merge(vec![learn("1", "A3", FEB3_LATE)], vec![outline("o1", "Asst 3", None)]),
         )
         .unwrap();
-        let fresh = merge(
-            vec![learn("1", "A3", FEB3_LATE)],
-            vec![outline("o1", "A3", None)],
-        );
+        let fresh = merge(vec![learn("1", "A3", FEB3_LATE)], vec![outline("o1", "A3", None)]);
         save(&db, T, &fresh).unwrap();
         assert_eq!(load(&db, T).unwrap(), fresh);
     }
@@ -415,9 +383,7 @@ mod tests {
         let fresh = both(&["Quizzes"]);
         let titles = |term| {
             let all = load(&db, term).unwrap();
-            all.into_iter()
-                .map(|m| m.deadline.title)
-                .collect::<Vec<_>>()
+            all.into_iter().map(|m| m.deadline.title).collect::<Vec<_>>()
         };
         forget_gone(&db, T, &["STAT 230"], &fresh).unwrap();
         assert_eq!(titles(T).len(), 3, "its outline was not read");
@@ -479,26 +445,16 @@ mod tests {
         };
         let first = set_mine(&db, T, 1, Some(&hers(1, "One"))).unwrap();
         let second = set_mine(&db, T, 1, Some(&hers(1, "Two"))).unwrap();
-        assert!(
-            !undo_mine(&db, T, 1, first).unwrap(),
-            "something has changed since"
-        );
+        assert!(!undo_mine(&db, T, 1, first).unwrap(), "something has changed since");
         assert!(!undo_mine(&db, "1269", 1, second).unwrap());
         assert_eq!(names(), ["Two"]);
         assert!(undo_mine(&db, T, 1, second).unwrap());
         assert_eq!(names(), ["One"]);
         assert!(!undo_mine(&db, T, 1, second).unwrap(), "only once");
         let removed = set_mine(&db, T, 1, None).unwrap();
-        assert_eq!(
-            (names(), next_id(&db, T).unwrap()),
-            (vec![], 2),
-            "its ID is not used again"
-        );
+        assert_eq!(mine(&db, T).unwrap(), []);
         assert!(undo_mine(&db, T, 1, removed).unwrap());
-        assert_eq!(
-            (names(), next_id(&db, "1269").unwrap()),
-            (vec!["One".into()], 1)
-        );
+        assert_eq!(names(), ["One"]);
     }
 
     #[test]
@@ -510,10 +466,7 @@ mod tests {
             Err(Error::InvalidQuery)
         });
         assert!(failed.is_err());
-        assert_eq!(
-            (load(&db, T).unwrap().len(), mine(&db, T).unwrap().len()),
-            (0, 0)
-        );
+        assert_eq!((load(&db, T).unwrap().len(), mine(&db, T).unwrap().len()), (0, 0));
         assert!(db.is_autocommit());
     }
 
@@ -530,81 +483,70 @@ mod tests {
         );
     }
 
-    #[test]
-    fn dates_from_the_earlier_version_are_kept() {
-        let db = db();
-        save(
-            &db,
-            T,
-            &merge(
-                vec![],
-                vec![outline("o1", "Essay", None), outline("o2", "Quiz", None)],
-            ),
-        )
-        .unwrap();
-        set_setting(&db, "own 1271", r#"{"dates":[
-            {"id":1,"course":"CS 136","about":{"Item":["Outline","o1"]},"title":"Essay","due_at":"2027-02-05T05:00:00Z","all_day":true},
-            {"id":2,"course":"CS 136","about":{"Line":"Lab 1 is due Feb 3"},"title":"Lab 1","due_at":"2027-02-04T04:59:00Z","all_day":false}
-        ],"hidden":[
-            {"course":"CS 136","about":{"Item":["Outline","o2"]},"title":"Quiz"},
-            {"course":"CS 136","about":{"Line":"Tests are fun"},"title":"Tests are fun"}]}"#).unwrap();
-        set_setting(&db, "own 1269", "broken").unwrap();
-        upgrade(&db).unwrap();
-        upgrade(&db).unwrap();
-        let term = crate::term::Term::from_code(T).unwrap();
-        let lines = own::Lines::from([(
-            "CS 136".into(),
-            vec!["Lab 1 is due Feb 3".into(), "Tests are fun".into()],
-        )]);
-        let all = own::view(&load(&db, T).unwrap(), &mine(&db, T).unwrap(), &lines, term);
-        let shown: Vec<_> = all
-            .iter()
-            .map(|e| {
-                (
-                    e.title.as_str(),
-                    e.when.is_some(),
-                    e.gone,
-                    e.need.as_ref().is_some_and(|n| n.later),
-                )
-            })
-            .collect();
-        assert_eq!(
-            shown,
-            [
-                ("Essay", true, false, false),
-                ("Quiz", false, false, true),
-                ("Lab 1", true, false, false),
-                ("Tests", false, true, false)
-            ]
-        );
-        assert_eq!(
-            setting(&db, "unreadable own 1269").unwrap().as_deref(),
-            Some("broken")
-        );
-        assert_eq!(setting(&db, "own 1271").unwrap(), None);
+    fn key(n: u8) -> Key {
+        Key([n; 32])
     }
 
     #[test]
-    fn a_file_from_an_earlier_version_still_opens() {
-        let file = std::env::temp_dir().join(format!("planner-old-{}.db", std::process::id()));
-        let _ = std::fs::remove_file(&file);
-        let old = open(&file).unwrap();
-        save(&old, "", &merge(vec![], vec![outline("o1", "Essay", None)])).unwrap();
-        old.execute_batch(
-            "ALTER TABLE deadlines DROP COLUMN date_text; ALTER TABLE deadlines DROP COLUMN term; ALTER TABLE deadlines DROP COLUMN dates; DROP TABLE mine;",
-        )
-        .unwrap();
-        let db = open(&file).unwrap();
+    fn the_file_is_unreadable_without_the_key() {
+        let path = std::env::temp_dir().join(format!("planner-key-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let db = open(&path, &key(1)).unwrap();
+        set_setting(&db, "a", "secret-word").unwrap();
+        drop(db);
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(!bytes.windows(11).any(|w| w == b"secret-word") && !bytes.starts_with(b"SQLite format"));
+        assert!(open(&path, &key(2)).is_err());
         assert_eq!(
-            load(&db, "").unwrap().len(),
-            1,
-            "shown until a semester is chosen"
+            setting(&open(&path, &key(1)).unwrap(), "a").unwrap().as_deref(),
+            Some("secret-word")
         );
-        save(&db, T, &merge(vec![], vec![outline("o1", "Essay", None)])).unwrap();
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn ids_from_two_databases_do_not_collide() {
+        let mut all = std::collections::BTreeSet::new();
+        for db in [db(), db()] {
+            for _ in 0..1000 {
+                all.insert(next_id(&db).unwrap());
+            }
+        }
+        assert_eq!(all.len(), 2000);
+        assert!(
+            all.iter().all(|id| (1..1 << 53).contains(id)),
+            "JavaScript can hold them"
+        );
+    }
+
+    #[test]
+    fn records_stay_in_the_order_they_were_made() {
+        let db = db();
+        for id in [9, 2, 5] {
+            set_mine(&db, T, id, Some(&hers(id, "One"))).unwrap();
+        }
+        set_mine(&db, T, 9, Some(&hers(9, "Two"))).unwrap();
         assert_eq!(
-            load(&db, T).unwrap()[0].deadline.date_text.as_deref(),
-            Some("Week 6")
+            mine(&db, T).unwrap().iter().map(|m| m.id).collect::<Vec<_>>(),
+            [9, 2, 5]
         );
-        std::fs::remove_file(&file).unwrap();
+    }
+
+    #[test]
+    fn edits_and_undoing_them_are_recorded() {
+        let db = db();
+        let m = hers(7, "One");
+        set_mine(&db, T, 7, Some(&m)).unwrap();
+        let start = crate::changes::since(&db, 0).unwrap().last().unwrap().seq;
+        let rev = set_mine(&db, T, 7, Some(&Mine { gone: true, ..m })).unwrap();
+        assert!(undo_mine(&db, T, 7, rev).unwrap());
+        assert!(!undo_mine(&db, T, 7, rev).unwrap(), "nothing is recorded for this");
+        let made: Vec<_> = crate::changes::since(&db, start)
+            .unwrap()
+            .into_iter()
+            .map(|c| (c.item, c.field, c.value))
+            .collect();
+        let gone = |v: bool| ("1271/7".to_owned(), "gone".to_owned(), serde_json::json!(v));
+        assert_eq!(made, [gone(true), gone(false)]);
     }
 }

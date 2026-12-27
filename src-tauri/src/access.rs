@@ -38,11 +38,7 @@ impl Access {
             Access::Window(window) => ("window", in_window(window, url, accept).await),
         };
         log(|| {
-            let asked = format!(
-                "{way}: {}{}",
-                url.host_str().unwrap_or_default(),
-                url.path()
-            );
+            let asked = format!("{way}: {}{}", url.host_str().unwrap_or_default(), url.path());
             match &reply {
                 Ok(r) => format!(
                     "{asked} -> {}, {} bytes, at {}{}",
@@ -188,9 +184,7 @@ mod tests {
     use super::*;
 
     fn asked() -> Url {
-        "https://learn.uwaterloo.ca/d2l/api/versions/?a=1"
-            .parse()
-            .unwrap()
+        "https://learn.uwaterloo.ca/d2l/api/versions/?a=1".parse().unwrap()
     }
 
     /// The window sends the script's text back as a JSON string.
@@ -200,9 +194,7 @@ mod tests {
 
     #[test]
     fn the_script_only_reads_and_only_on_the_right_site() {
-        let quote: Url = "https://learn.uwaterloo.ca/a?b=\"');alert(1)//"
-            .parse()
-            .unwrap();
+        let quote: Url = "https://learn.uwaterloo.ca/a?b=\"');alert(1)//".parse().unwrap();
         let script = start_script(7, &quote, "application/json");
         assert!(script.contains(r#"location.origin === "https://learn.uwaterloo.ca""#));
         assert!(script.contains(r#"method: "GET""#));
@@ -217,14 +209,10 @@ mod tests {
 
     #[test]
     fn answers_are_read() {
-        let r =
-            read(r#"{"status":429,"url":"https://learn.uwaterloo.ca/x","retry":"5","body":"é"}"#)
-                .unwrap()
-                .unwrap();
-        assert_eq!(
-            (r.status.as_u16(), r.url.path(), r.retry_after),
-            (429, "/x", Some(5))
-        );
+        let r = read(r#"{"status":429,"url":"https://learn.uwaterloo.ca/x","retry":"5","body":"é"}"#)
+            .unwrap()
+            .unwrap();
+        assert_eq!((r.status.as_u16(), r.url.path(), r.retry_after), (429, "/x", Some(5)));
         assert_eq!(r.body, "é");
     }
 
@@ -233,10 +221,7 @@ mod tests {
         // The browser hides where a redirect leads. LEARN redirects to sign in.
         let redirect = read(r#"{"redirect":true}"#).unwrap().unwrap();
         assert!(redirect.status.is_redirection());
-        assert_eq!(
-            read(r#"{"failed":true}"#).unwrap().err(),
-            Some(Problem::Offline)
-        );
+        assert_eq!(read(r#"{"failed":true}"#).unwrap().err(), Some(Problem::Offline));
         assert_eq!(read("nonsense").unwrap().err(), Some(Problem::Unreadable));
     }
 }

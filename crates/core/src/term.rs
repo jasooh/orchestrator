@@ -20,9 +20,8 @@ impl Term {
     /// Finds "Winter 2027", or the number at the end of "CS136_1271". `None`
     /// if the text names more than one.
     pub fn find(text: &str) -> Option<Term> {
-        static NAMED: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r"(?i)\b(winter|spring|fall) 20(\d\d)\b|_(1\d\d[159])(?:_|$)").unwrap()
-        });
+        static NAMED: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"(?i)\b(winter|spring|fall) 20(\d\d)\b|_(1\d\d[159])(?:_|$)").unwrap());
         let mut found = NAMED.captures_iter(text).filter_map(|c| match c.get(3) {
             Some(code) => Term::from_code(code.as_str()),
             None => {
@@ -59,8 +58,7 @@ impl Term {
     }
 
     pub fn first(self) -> NaiveDate {
-        NaiveDate::from_ymd_opt(self.year(), *self.months().start(), 1)
-            .expect("a semester starts on a real day")
+        NaiveDate::from_ymd_opt(self.year(), *self.months().start(), 1).expect("a semester starts on a real day")
     }
 
     pub fn last(self) -> NaiveDate {
@@ -135,26 +133,14 @@ mod tests {
         assert_eq!(term("1271").name(), "Winter 2027");
         assert_eq!(term("1265").name(), "Spring 2026");
         assert!(term("1271") > term("1269"));
-        assert_eq!(
-            (Term::from_code("1272"), Term::from_code("x")),
-            (None, None)
-        );
+        assert_eq!((Term::from_code("1272"), Term::from_code("x")), (None, None));
     }
 
     #[test]
     fn a_term_starts_in_toronto() {
         // Still Dec 31 in Toronto.
-        assert_eq!(
-            Term::at("2027-01-01T03:00:00Z".parse().unwrap()).name(),
-            "Fall 2026"
-        );
-        assert_eq!(
-            Term::at("2027-01-01T06:00:00Z".parse().unwrap()).name(),
-            "Winter 2027"
-        );
-        assert_eq!(
-            Term::at("2027-05-02T12:00:00Z".parse().unwrap()).name(),
-            "Spring 2027"
-        );
+        assert_eq!(Term::at("2027-01-01T03:00:00Z".parse().unwrap()).name(), "Fall 2026");
+        assert_eq!(Term::at("2027-01-01T06:00:00Z".parse().unwrap()).name(), "Winter 2027");
+        assert_eq!(Term::at("2027-05-02T12:00:00Z".parse().unwrap()).name(), "Spring 2027");
     }
 }

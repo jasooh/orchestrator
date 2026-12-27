@@ -53,16 +53,12 @@ type Found = Vec<(Range<usize>, Vec<NaiveDate>)>;
 
 /// Dates with the name of a month, or like "2026-10-05".
 fn named(text: &str, term: Term) -> Found {
-    static JOINED: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^\s*(?:-|to|until|through)\s*$").unwrap());
-    static LAST: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^\s*(?:-|to)\s*(\d{1,2})(?:st|nd|rd|th)?\b(\s*(?:[:%]|am\b|pm\b))?").unwrap()
-    });
-    static FIRST: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\b(\d{1,2})(?:st|nd|rd|th)?(?:-| to )$").unwrap());
+    static JOINED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(?:-|to|until|through)\s*$").unwrap());
+    static LAST: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\s*(?:-|to)\s*(\d{1,2})(?:st|nd|rd|th)?\b(\s*(?:[:%]|am\b|pm\b))?").unwrap());
+    static FIRST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(\d{1,2})(?:st|nd|rd|th)?(?:-| to )$").unwrap());
 
-    let in_term =
-        |day: &NaiveDate| day.year() == term.year() && term.months().contains(&day.month());
+    let in_term = |day: &NaiveDate| day.year() == term.year() && term.months().contains(&day.month());
     let mut found: Found = vec![];
     // Where a range that could still go on ends, and its first day.
     let mut open: Option<(usize, NaiveDate)> = None;
@@ -75,8 +71,7 @@ fn named(text: &str, term: Term) -> Found {
             open = None;
             continue;
         };
-        if let Some((_, start)) =
-            open.filter(|(end, start)| JOINED.is_match(&text[*end..date.start()]) && *start < day)
+        if let Some((_, start)) = open.filter(|(end, start)| JOINED.is_match(&text[*end..date.start()]) && *start < day)
         {
             let (range, days) = found.last_mut().expect("a range starts with a date");
             *range = range.start..date.end();
@@ -96,12 +91,8 @@ fn named(text: &str, term: Term) -> Found {
         let before = before.map(|c| (c[0].len(), number(c)));
         let after = after.map(|c| (c[0].len(), number(c)));
         let entry = match (before, after) {
-            (Some((len, Some(first))), _) if first < day => {
-                (date.start() - len..date.end(), span(first, day))
-            }
-            (_, Some((len, Some(last)))) if last > day => {
-                (date.start()..date.end() + len, span(day, last))
-            }
+            (Some((len, Some(first))), _) if first < day => (date.start() - len..date.end(), span(first, day)),
+            (_, Some((len, Some(last)))) if last > day => (date.start()..date.end() + len, span(day, last)),
             _ => {
                 open = Some((date.end(), day));
                 (date.range(), vec![day])
@@ -123,8 +114,7 @@ fn named(text: &str, term: Term) -> Found {
 
 /// Dates like "10/5", which may be the 10th of May or October 5.
 fn slashed(text: &str, term: Term) -> Found {
-    static SLASHED: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\b(\d{1,2})/(\d{1,2})\b").unwrap());
+    static SLASHED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(\d{1,2})/(\d{1,2})\b").unwrap());
     let days = SLASHED.captures_iter(text).filter_map(|c| {
         let (a, b): (u32, u32) = (c[1].parse().ok()?, c[2].parse().ok()?);
         let read = |month, day| {
@@ -157,10 +147,7 @@ fn span(first: NaiveDate, last: NaiveDate) -> Vec<NaiveDate> {
 /// What the line seems to be about, such as "Lab 3".
 pub fn title(line: &str) -> Option<String> {
     let names = named_work(line);
-    let (_, name) = names
-        .iter()
-        .find(|(numbered, _)| *numbered)
-        .or(names.first())?;
+    let (_, name) = names.iter().find(|(numbered, _)| *numbered).or(names.first())?;
     let name = name.replace("- ", "-");
     let mut letters = name.chars();
     let first = letters.next()?;
@@ -184,10 +171,9 @@ fn named_work(line: &str) -> Vec<(bool, String)> {
         let number = c
             .name("n")
             .filter(|_| c.name("not").is_none_or(|n| n.as_str().trim() == ":"));
-        let end = number.map_or(
-            c.name("n").map_or(c[0].len(), |n| c[0].len() - n.len()),
-            |_| c[0].len() - c.name("not").map_or(0, |n| n.len()),
-        );
+        let end = number.map_or(c.name("n").map_or(c[0].len(), |n| c[0].len() - n.len()), |_| {
+            c[0].len() - c.name("not").map_or(0, |n| n.len())
+        });
         (number.is_some(), c[0][..end].to_owned())
     });
     names.collect()
@@ -252,15 +238,8 @@ mod tests {
             };
             assert_eq!(offered(line), expected, "{line}");
         }
-        assert_eq!(
-            offered("Sept 28 - Oct 2"),
-            "Sep 28 | Sep 29 | Sep 30 | Oct 1 | Oct 2"
-        );
-        assert_eq!(
-            offered("Project, Oct 5 - Nov 20"),
-            "Oct 5 | Nov 20",
-            "too long to list"
-        );
+        assert_eq!(offered("Sept 28 - Oct 2"), "Sep 28 | Sep 29 | Sep 30 | Oct 1 | Oct 2");
+        assert_eq!(offered("Project, Oct 5 - Nov 20"), "Oct 5 | Nov 20", "too long to list");
         assert_eq!(offered("Quiz on Oct 5 - 10%"), "Oct 5");
         assert_eq!(offered("Test on Oct 5 - 7:00 pm"), "Oct 5 19:00");
         assert_eq!(offered("Test on Oct 5 - 7 pm"), "Oct 5 19:00");
@@ -271,16 +250,10 @@ mod tests {
         for (line, expected) in [
             ("Hand in the lab 1 report on Sept 18.", Some("Lab 1")),
             ("We expect quiz 2 on Sept 18.", Some("Quiz 2")),
-            (
-                "Assignments: assignment #3 is due Oct 5",
-                Some("Assignment #3"),
-            ),
+            ("Assignments: assignment #3 is due Oct 5", Some("Assignment #3")),
             ("The final exam is on Dec 10", Some("Final exam")),
             ("Your project is due Oct 5", Some("Project")),
-            (
-                "Present Mini- Project 2, start next",
-                Some("Mini-Project 2"),
-            ),
+            ("Present Mini- Project 2, start next", Some("Mini-Project 2")),
             ("Midterm 20%, Oct 5", Some("Midterm")),
             ("Hand everything in by Oct 5", None),
             ("The latest protest was on Oct 5", None),

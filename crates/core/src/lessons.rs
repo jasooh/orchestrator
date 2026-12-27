@@ -32,11 +32,7 @@ pub type Sections = BTreeMap<String, BTreeMap<String, String>>;
 /// The rows of a schedule: course and section, days and dates, time, room.
 /// Leaves out tests, which are deadlines, and any row that is not understood:
 /// no class is better than a wrong one.
-pub fn read(
-    rows: impl Iterator<Item = Vec<String>>,
-    year: i32,
-    months: &RangeInclusive<u32>,
-) -> Vec<Meeting> {
+pub fn read(rows: impl Iterator<Item = Vec<String>>, year: i32, months: &RangeInclusive<u32>) -> Vec<Meeting> {
     let mut found: Vec<Meeting> = vec![];
     for row in rows {
         if let Some(meeting) = meeting(&row, year, months).filter(|m| !found.contains(m)) {
@@ -47,16 +43,12 @@ pub fn read(
 }
 
 fn meeting(row: &[String], year: i32, months: &RangeInclusive<u32>) -> Option<Meeting> {
-    static SECTION: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\b(\d{3})\s*\[([A-Z]{3})\]").unwrap());
-    static TIMES: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^\s*(\d{1,2}:\d{2}\s*[AP]M)\s*[-–]\s*(\d{1,2}:\d{2}\s*[AP]M)\s*$").unwrap()
-    });
-    static DAYS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)").unwrap());
+    static SECTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(\d{3})\s*\[([A-Z]{3})\]").unwrap());
+    static TIMES: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\s*(\d{1,2}:\d{2}\s*[AP]M)\s*[-–]\s*(\d{1,2}:\d{2}\s*[AP]M)\s*$").unwrap());
+    static DAYS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun)").unwrap());
     static DATES: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\b([A-Z][a-z]{2}) (\d{1,2})\b(?:\s*[-–]\s*([A-Z][a-z]{2}) (\d{1,2})\b)?")
-            .unwrap()
+        Regex::new(r"\b([A-Z][a-z]{2}) (\d{1,2})\b(?:\s*[-–]\s*([A-Z][a-z]{2}) (\d{1,2})\b)?").unwrap()
     });
 
     let [section, meets, times, rest @ ..] = row else {
@@ -86,8 +78,7 @@ fn meeting(row: &[String], year: i32, months: &RangeInclusive<u32>) -> Option<Me
         ]
         .iter()
         .position(|m| *m == month)?;
-        NaiveDate::from_ymd_opt(year, month as u32 + 1, day.parse().ok()?)
-            .filter(|d| months.contains(&d.month()))
+        NaiveDate::from_ymd_opt(year, month as u32 + 1, day.parse().ok()?).filter(|d| months.contains(&d.month()))
     };
     let dates: Option<Vec<_>> = DATES
         .captures_iter(meets)
@@ -105,9 +96,10 @@ fn meeting(row: &[String], year: i32, months: &RangeInclusive<u32>) -> Option<Me
     if days.is_empty() && dates.iter().any(|(a, b)| a != b) {
         return None;
     }
-    let room = rest.first().map(|r| r.trim()).filter(|r| {
-        !r.is_empty() && !r.eq_ignore_ascii_case("tba") && !r.eq_ignore_ascii_case("tbd")
-    });
+    let room = rest
+        .first()
+        .map(|r| r.trim())
+        .filter(|r| !r.is_empty() && !r.eq_ignore_ascii_case("tba") && !r.eq_ignore_ascii_case("tbd"));
     let show = |t: NaiveTime| t.format("%H:%M").to_string();
     Some(Meeting {
         section: section[1].into(),
@@ -171,10 +163,7 @@ pub fn hers(all: &BTreeMap<String, Vec<Meeting>>, chosen: &Sections) -> (Vec<Les
                     course: course.clone(),
                     kind: kind.into(),
                     chosen: said.cloned(),
-                    sections: sections
-                        .into_iter()
-                        .map(|(s, m)| (s.to_owned(), m))
-                        .collect(),
+                    sections: sections.into_iter().map(|(s, m)| (s.to_owned(), m)).collect(),
                 });
             }
         }
@@ -187,9 +176,7 @@ mod tests {
     use super::*;
 
     fn read_one(meets: &str, time: &str, room: &str) -> Option<Meeting> {
-        let row = ["CS 136 001 [LEC]", meets, time, room]
-            .map(String::from)
-            .to_vec();
+        let row = ["CS 136 001 [LEC]", meets, time, room].map(String::from).to_vec();
         read([row].into_iter(), 2027, &(1..=4)).pop()
     }
 
@@ -210,10 +197,7 @@ mod tests {
             (m.section.as_str(), m.kind.as_str(), &m.days[..]),
             ("001", "LEC", &[2, 4][..])
         );
-        assert_eq!(
-            m.dates,
-            [(day("01-06"), day("02-12")), (day("02-22"), day("04-06"))]
-        );
+        assert_eq!(m.dates, [(day("01-06"), day("02-12")), (day("02-22"), day("04-06"))]);
         assert_eq!(
             (m.from.as_str(), m.until.as_str(), m.room.as_deref()),
             ("08:30", "09:50", Some("QX 204"))
@@ -228,10 +212,7 @@ mod tests {
             "",
         )
         .unwrap();
-        assert_eq!(
-            m.dates,
-            [(day("03-03"), day("03-10")), (day("03-31"), day("03-31"))]
-        );
+        assert_eq!(m.dates, [(day("03-03"), day("03-10")), (day("03-31"), day("03-31"))]);
         assert_eq!((m.from.as_str(), m.room), ("12:30", None));
         assert_eq!(
             read_one("Jan 15", "02:30PM - 04:20PM", "TBA").unwrap().days,
@@ -257,11 +238,7 @@ mod tests {
             .map(String::from)
             .to_vec();
         assert_eq!(
-            read(
-                [test, vec![], vec!["CS 136".into()]].into_iter(),
-                2027,
-                &(1..=4)
-            ),
+            read([test, vec![], vec!["CS 136".into()]].into_iter(), 2027, &(1..=4)),
             []
         );
     }
@@ -282,37 +259,21 @@ mod tests {
             &sections(&[("LEC", "001"), ("LEC", "001"), ("TUT", "101")]),
             &Sections::new(),
         );
-        assert_eq!(
-            (lessons.len(), choices.len()),
-            (3, 0),
-            "one section can meet twice"
-        );
+        assert_eq!((lessons.len(), choices.len()), (3, 0), "one section can meet twice");
     }
 
     #[test]
     fn with_several_sections_she_says_which() {
         let all = sections(&[("LEC", "001"), ("LEC", "002"), ("TUT", "101")]);
-        let pick = |s: &str| {
-            Sections::from([("CS 136".into(), BTreeMap::from([("LEC".into(), s.into())]))])
-        };
+        let pick = |s: &str| Sections::from([("CS 136".into(), BTreeMap::from([("LEC".into(), s.into())]))]);
         let (lessons, choices) = hers(&all, &Sections::new());
+        assert_eq!((lessons.len(), choices.len(), &choices[0].chosen), (1, 1, &None));
         assert_eq!(
-            (lessons.len(), choices.len(), &choices[0].chosen),
-            (1, 1, &None)
-        );
-        assert_eq!(
-            choices[0]
-                .sections
-                .iter()
-                .map(|(s, _)| s.as_str())
-                .collect::<Vec<_>>(),
+            choices[0].sections.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>(),
             ["001", "002"]
         );
         let (lessons, choices) = hers(&all, &pick("002"));
-        assert_eq!(
-            (lessons.len(), choices[0].chosen.as_deref()),
-            (2, Some("002"))
-        );
+        assert_eq!((lessons.len(), choices[0].chosen.as_deref()), (2, Some("002")));
         // Her section has been cancelled: ask again.
         let (lessons, choices) = hers(&all, &pick("003"));
         assert_eq!((lessons.len(), &choices[0].chosen), (1, &None));

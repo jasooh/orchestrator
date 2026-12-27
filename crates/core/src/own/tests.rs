@@ -27,11 +27,7 @@ fn day(text: &str) -> NaiveDate {
 
 fn show(w: &When) -> String {
     let time = w.time.as_ref().map(|t| format!(" {t}")).unwrap_or_default();
-    let until = w
-        .until
-        .as_ref()
-        .map(|t| format!("-{t}"))
-        .unwrap_or_default();
+    let until = w.until.as_ref().map(|t| format!("-{t}")).unwrap_or_default();
     format!("{}{time}{until}", w.day.format("%m-%d"))
 }
 
@@ -105,10 +101,7 @@ impl App {
 
     /// A check that read everything. Gives its news as "Kind Title".
     fn check(&mut self, items: Vec<Deadline>) -> Vec<String> {
-        let (before, old) = (
-            self.view(),
-            std::mem::replace(&mut self.saved, merge(items, vec![])),
-        );
+        let (before, old) = (self.view(), std::mem::replace(&mut self.saved, merge(items, vec![])));
         follow(&old, &self.saved, &mut self.mine);
         let after = self.view();
         let title = |id: &str| after.iter().find(|e| e.id == id).unwrap().title.clone();
@@ -153,8 +146,7 @@ impl App {
 
     fn refuse(&mut self, title: &str, action: Action) -> Refused {
         let e = self.entry(title);
-        self.try_to(&e, action.clone())
-            .expect_err(&format!("{action:?}"))
+        self.try_to(&e, action.clone()).expect_err(&format!("{action:?}"))
     }
 
     fn add(&mut self, title: &str, date: &str) {
@@ -184,11 +176,7 @@ impl App {
     }
 
     fn gone(&self) -> Vec<String> {
-        self.view()
-            .iter()
-            .filter(|e| e.gone)
-            .map(|e| e.title.clone())
-            .collect()
+        self.view().iter().filter(|e| e.gone).map(|e| e.title.clone()).collect()
     }
 }
 
@@ -239,23 +227,11 @@ fn to(date: &str) -> Action {
 #[test]
 fn a_date_is_read_in_waterloo_time() {
     let read = |d| At::read(&when(d), winter()).map(|a| (a.due_at.to_rfc3339(), a.all_day));
-    assert_eq!(
-        read("02-05"),
-        Some(("2027-02-05T05:00:00+00:00".into(), true))
-    );
-    assert_eq!(
-        read("02-05 23:59"),
-        Some(("2027-02-06T04:59:00+00:00".into(), false))
-    );
+    assert_eq!(read("02-05"), Some(("2027-02-05T05:00:00+00:00".into(), true)));
+    assert_eq!(read("02-05 23:59"), Some(("2027-02-06T04:59:00+00:00".into(), false)));
     // The clocks go forward on March 14.
-    assert_eq!(
-        read("03-13 23:59"),
-        Some(("2027-03-14T04:59:00+00:00".into(), false))
-    );
-    assert_eq!(
-        read("03-14 23:59"),
-        Some(("2027-03-15T03:59:00+00:00".into(), false))
-    );
+    assert_eq!(read("03-13 23:59"), Some(("2027-03-14T04:59:00+00:00".into(), false)));
+    assert_eq!(read("03-14 23:59"), Some(("2027-03-15T03:59:00+00:00".into(), false)));
     assert_eq!(
         read("03-14 02:30"),
         Some(("2027-03-14T07:30:00+00:00".into(), false)),
@@ -341,17 +317,9 @@ fn an_extension_stays_when_nothing_new_is_said() {
 #[test]
 fn a_new_date_after_an_extension_is_her_choice() {
     for (new, kept, used) in [
-        (
-            "02-06 23:59",
-            "02-08 23:59 ext from 02-06 23:59",
-            "02-06 23:59",
-        ),
+        ("02-06 23:59", "02-08 23:59 ext from 02-06 23:59", "02-06 23:59"),
         // Only the time is another.
-        (
-            "02-05 17:00",
-            "02-08 23:59 ext from 02-05 17:00",
-            "02-05 17:00",
-        ),
+        ("02-05 17:00", "02-08 23:59 ext from 02-05 17:00", "02-05 17:00"),
         // Now later than her extension.
         ("02-12 23:59", "02-08 23:59 was 02-12 23:59", "02-12 23:59"),
         ("02-08 17:00", "02-08 23:59 was 02-08 17:00", "02-08 17:00"),
@@ -359,10 +327,7 @@ fn a_new_date_after_an_extension_is_her_choice() {
         let mut app = App::new(vec![learn("02-05 23:59")]);
         app.act("A3", Action::Extend(day("02-08")));
         assert_eq!(app.check(vec![learn(new)]), ["Clash A3"]);
-        assert_eq!(
-            app.a3(),
-            format!("02-08 23:59 ext from 02-05 23:59 clash[LEARN {new}]")
-        );
+        assert_eq!(app.a3(), format!("02-08 23:59 ext from 02-05 23:59 clash[LEARN {new}]"));
         assert_eq!(
             app.check(vec![learn(new)]),
             Vec::<String>::new(),
@@ -395,16 +360,8 @@ fn a_site_that_catches_up_with_her_extension_asks_nothing() {
 fn only_a_later_day_of_the_semester_is_an_extension() {
     let mut app = App::new(vec![learn("04-20 23:59")]);
     for bad in ["04-20", "04-19", "01-05"] {
-        assert_eq!(
-            app.refuse("A3", Action::Extend(day(bad))),
-            Refused::BadDate,
-            "{bad}"
-        );
-        assert_eq!(
-            app.refuse("A3", Action::Ask(day(bad))),
-            Refused::BadDate,
-            "{bad}"
-        );
+        assert_eq!(app.refuse("A3", Action::Extend(day(bad))), Refused::BadDate, "{bad}");
+        assert_eq!(app.refuse("A3", Action::Ask(day(bad))), Refused::BadDate, "{bad}");
     }
     assert_eq!(
         app.refuse("A3", Action::Extend("2027-05-01".parse().unwrap())),
@@ -440,10 +397,7 @@ fn asking_changes_nothing_until_it_is_approved() {
     assert_eq!(app.a3(), "02-05 23:59 ask 02-08 23:59");
     let mut refused = app.clone();
     refused.act("A3", Action::Refuse);
-    assert_eq!(
-        (refused.a3().as_str(), refused.mine.len()),
-        ("02-05 23:59", 0)
-    );
+    assert_eq!((refused.a3().as_str(), refused.mine.len()), ("02-05 23:59", 0));
     app.act("A3", Action::Approve);
     assert_eq!(app.a3(), "02-08 23:59 ext from 02-05 23:59");
     assert_eq!(app.refuse("A3", Action::Approve), Refused::Changed);
@@ -461,17 +415,10 @@ fn asking_while_the_date_moves() {
     let (news, mut app) = asked("02-06 17:00");
     assert_eq!(
         (news, app.a3()),
-        (
-            vec!["Moved A3".to_owned()],
-            "02-06 17:00 ask 02-08 23:59".into()
-        )
+        (vec!["Moved A3".to_owned()], "02-06 17:00 ask 02-08 23:59".into())
     );
     app.act("A3", Action::Approve);
-    assert_eq!(
-        app.a3(),
-        "02-08 17:00 ext from 02-06 17:00",
-        "with the time it has now"
-    );
+    assert_eq!(app.a3(), "02-08 17:00 ext from 02-06 17:00", "with the time it has now");
     // The class got as much as she asked for, or more. There is nothing to ask.
     for new in ["02-08 23:59", "02-10 23:59"] {
         let (_, mut app) = asked(new);
@@ -483,69 +430,43 @@ fn asking_while_the_date_moves() {
 #[test]
 fn a_changed_day_of_something_extended_changes_the_extension() {
     let mut app = App::new(vec![learn("02-05 23:59")]);
-    app.act("A3", Action::Extend(day("02-08")))
-        .act("A3", to("02-09 17:00"));
+    app.act("A3", Action::Extend(day("02-08"))).act("A3", to("02-09 17:00"));
     assert_eq!(app.a3(), "02-09 17:00 ext from 02-05 23:59");
     let mut back = app.clone();
     back.act("A3", to("02-05 23:59"));
     assert_eq!((back.a3().as_str(), back.mine.len()), ("02-05 23:59", 0));
     app.act("A3", to("02-04 23:59"));
-    assert_eq!(
-        app.a3(),
-        "02-04 23:59 was 02-05 23:59",
-        "earlier is a correction"
-    );
+    assert_eq!(app.a3(), "02-04 23:59 was 02-05 23:59", "earlier is a correction");
 }
 
 #[test]
 fn an_extension_on_top_of_a_correction() {
     let mut app = App::new(vec![learn("02-05 23:59")]);
-    app.act("A3", to("02-06 23:59"))
-        .act("A3", Action::Extend(day("02-09")));
+    app.act("A3", to("02-06 23:59")).act("A3", Action::Extend(day("02-09")));
     assert_eq!(app.a3(), "02-09 23:59 ext from 02-06 23:59 was 02-05 23:59");
     app.act("A3", Action::Restore);
-    assert_eq!(
-        app.a3(),
-        "02-09 23:59 ext from 02-05 23:59",
-        "the extension stays"
-    );
+    assert_eq!(app.a3(), "02-09 23:59 ext from 02-05 23:59", "the extension stays");
     // The site moves, she keeps the extension, then ends it. The date below
     // it was never asked about.
     let mut app = App::new(vec![learn("02-05 23:59")]);
-    app.act("A3", to("02-06 23:59"))
-        .act("A3", Action::Extend(day("02-09")));
+    app.act("A3", to("02-06 23:59")).act("A3", Action::Extend(day("02-09")));
     app.check(vec![learn("02-07 23:59")]);
     app.act("A3", Action::Keep).act("A3", Action::EndExtension);
-    assert_eq!(
-        app.a3(),
-        "02-06 23:59 clash[LEARN 02-07 23:59] was 02-07 23:59"
-    );
+    assert_eq!(app.a3(), "02-06 23:59 clash[LEARN 02-07 23:59] was 02-07 23:59");
 }
 
 #[test]
 fn something_open_has_to_be_settled_before_an_extension() {
     let mut app = App::new(vec![learn("02-05 23:59"), outline("02-09")]);
-    assert_eq!(
-        app.a3(),
-        "02-05 23:59 open[LEARN 02-05 23:59, Outline 02-09]"
-    );
-    assert_eq!(
-        app.refuse("A3", Action::Extend(day("02-12"))),
-        Refused::Changed
-    );
+    assert_eq!(app.a3(), "02-05 23:59 open[LEARN 02-05 23:59, Outline 02-09]");
+    assert_eq!(app.refuse("A3", Action::Extend(day("02-12"))), Refused::Changed);
     app.act("A3", Action::Use(when("02-05 23:59")))
         .act("A3", Action::Extend(day("02-12")));
     assert_eq!(app.a3(), "02-12 23:59 picked ext from 02-05 23:59");
     app.check(vec![learn("02-06 23:59"), outline("02-09")]);
-    assert_eq!(
-        app.refuse("A3", Action::Extend(day("02-15"))),
-        Refused::Changed
-    );
+    assert_eq!(app.refuse("A3", Action::Extend(day("02-15"))), Refused::Changed);
     let mut undated = App::new(vec![from(Source::Outline, "Essay", None)]);
-    assert_eq!(
-        undated.refuse("Essay", Action::Extend(day("02-15"))),
-        Refused::Changed
-    );
+    assert_eq!(undated.refuse("Essay", Action::Extend(day("02-15"))), Refused::Changed);
 }
 
 // Sites that disagree
@@ -569,21 +490,12 @@ fn the_site_she_trusted_changing_its_mind_is_news() {
     // She chose LEARN's date. Then LEARN says what Outline said all along.
     let mut app = App::new(vec![learn("02-05 23:59"), outline("02-09")]);
     app.act("A3", Action::Use(when("02-05 23:59")));
-    assert_eq!(
-        app.check(vec![learn("02-09 23:59"), outline("02-09")]),
-        ["Clash A3"]
-    );
-    assert_eq!(
-        app.a3(),
-        "02-05 23:59 clash[LEARN 02-09 23:59] was 02-09 23:59"
-    );
+    assert_eq!(app.check(vec![learn("02-09 23:59"), outline("02-09")]), ["Clash A3"]);
+    assert_eq!(app.a3(), "02-05 23:59 clash[LEARN 02-09 23:59] was 02-09 23:59");
     // The other site changing is news as well.
     let mut app = App::new(vec![learn("02-05 23:59"), outline("02-09")]);
     app.act("A3", Action::Use(when("02-05 23:59")));
-    assert_eq!(
-        app.check(vec![learn("02-05 23:59"), outline("02-10")]),
-        ["Clash A3"]
-    );
+    assert_eq!(app.check(vec![learn("02-05 23:59"), outline("02-10")]), ["Clash A3"]);
     // Unless it comes round to hers.
     assert_eq!(
         app.check(vec![learn("02-05 23:59"), outline("02-05")]),
@@ -595,24 +507,13 @@ fn the_site_she_trusted_changing_its_mind_is_news() {
 #[test]
 fn three_sites_with_three_dates() {
     let crowdmark = |d: &str| from(Source::Crowdmark, "A3", Some(d));
-    let mut app = App::new(vec![
-        learn("02-05 23:59"),
-        crowdmark("02-06 23:59"),
-        outline("02-09"),
-    ]);
+    let mut app = App::new(vec![learn("02-05 23:59"), crowdmark("02-06 23:59"), outline("02-09")]);
     assert_eq!(app.entry("A3").two.len(), 3);
     app.act("A3", Action::Use(when("02-06 23:59")));
     assert_eq!(app.a3(), "02-06 23:59 picked");
     // Two new ones at once are both offered.
-    app.check(vec![
-        learn("02-07 23:59"),
-        crowdmark("02-06 23:59"),
-        outline("02-10"),
-    ]);
-    assert_eq!(
-        app.a3(),
-        "02-06 23:59 picked clash[LEARN 02-07 23:59, Outline 02-10]"
-    );
+    app.check(vec![learn("02-07 23:59"), crowdmark("02-06 23:59"), outline("02-10")]);
+    assert_eq!(app.a3(), "02-06 23:59 picked clash[LEARN 02-07 23:59, Outline 02-10]");
 }
 
 #[test]
@@ -636,10 +537,7 @@ fn a_site_that_appears_with_a_date_she_knows_asks_nothing() {
         app.check(vec![learn("02-05 23:59"), outline("02-05")]),
         Vec::<String>::new()
     );
-    assert_eq!(
-        app.check(vec![learn("02-05 23:59"), outline("02-06")]),
-        ["Clash A3"]
-    );
+    assert_eq!(app.check(vec![learn("02-05 23:59"), outline("02-06")]), ["Clash A3"]);
 }
 
 #[test]
@@ -658,10 +556,7 @@ fn an_answer_to_a_question_that_has_changed_is_not_taken() {
     ] {
         assert_eq!(app.try_to(&looked, action), Err(Refused::Changed));
     }
-    assert_eq!(
-        app.a3(),
-        "02-08 23:59 ext from 02-05 23:59 clash[LEARN 02-07 23:59]"
-    );
+    assert_eq!(app.a3(), "02-08 23:59 ext from 02-05 23:59 clash[LEARN 02-07 23:59]");
     assert_eq!(
         app.refuse("A3", Action::Use(when("02-06 23:59"))),
         Refused::Changed,
@@ -708,11 +603,7 @@ fn a_day_without_a_time_takes_the_time_once_there_is_one() {
     app.check(vec![outline("02-05 17:00"), learn("02-05 23:59")]);
     assert_eq!(app.a3(), "02-05 17:00 picked clash[LEARN 02-05 23:59]");
     app.act("A3", Action::Keep);
-    assert_eq!(
-        app.a3(),
-        "02-05 17:00 picked",
-        "the time stays with her answer"
-    );
+    assert_eq!(app.a3(), "02-05 17:00 picked", "the time stays with her answer");
     // But not if she took the time away herself.
     let mut app = App::new(vec![learn("02-05 23:59")]);
     app.act("A3", to("02-05"));
@@ -729,11 +620,7 @@ fn a_date_that_a_site_takes_back_stays_if_it_is_hers() {
     app.act("A3", Action::Extend(day("02-08")));
     assert_eq!(app.check(vec![undated()]), Vec::<String>::new());
     assert_eq!(app.entry("A3").when, Some(when("02-08 23:59")));
-    assert_eq!(
-        app.check(vec![]),
-        Vec::<String>::new(),
-        "or when it is gone altogether"
-    );
+    assert_eq!(app.check(vec![]), Vec::<String>::new(), "or when it is gone altogether");
     assert_eq!(app.a3(), "02-08 23:59 ext from 02-05 23:59");
     // It comes back as it was, and then with another date.
     assert_eq!(app.check(vec![learn("02-05 23:59")]), Vec::<String>::new());
@@ -750,27 +637,17 @@ fn a_new_room_or_seat_is_never_hidden_by_hers() {
     };
     app.act("Midterm", room("QX 118"));
     let e = app.entry("Midterm");
-    assert_eq!(
-        (e.room.as_deref(), e.was.unwrap().room),
-        (Some("QX 118"), None)
-    );
+    assert_eq!((e.room.as_deref(), e.was.unwrap().room), (Some("QX 118"), None));
     assert_eq!(
         app.check(vec![exam("02-05 14:30-15:20", Some("qx  118"), None)]),
         Vec::<String>::new()
     );
     assert_eq!(
-        app.check(vec![exam(
-            "02-05 14:30-15:20",
-            Some("QX 204"),
-            Some("C-12")
-        )]),
+        app.check(vec![exam("02-05 14:30-15:20", Some("QX 204"), Some("C-12"))]),
         ["Differs Midterm"]
     );
     let e = app.entry("Midterm");
-    assert_eq!(
-        (e.room.as_deref(), e.seat.as_deref()),
-        (Some("QX 118"), Some("C-12"))
-    );
+    assert_eq!((e.room.as_deref(), e.seat.as_deref()), (Some("QX 118"), Some("C-12")));
     assert_eq!(
         e.differs,
         [Differs {
@@ -786,11 +663,7 @@ fn a_new_room_or_seat_is_never_hidden_by_hers() {
         (vec![], Some("QX 118".into()))
     );
     assert_eq!(
-        app.check(vec![exam(
-            "02-05 14:30-15:20",
-            Some("QX 300"),
-            Some("C-12")
-        )]),
+        app.check(vec![exam("02-05 14:30-15:20", Some("QX 300"), Some("C-12"))]),
         ["Differs Midterm"]
     );
     other.act("Midterm", Action::UseWritten(Fact::Room));
@@ -808,19 +681,11 @@ fn a_seat_that_is_given_out_is_news() {
         ["Place Midterm"]
     );
     assert_eq!(
-        app.check(vec![exam(
-            "02-05 14:30-15:20",
-            Some("QX 204"),
-            Some("C-12")
-        )]),
+        app.check(vec![exam("02-05 14:30-15:20", Some("QX 204"), Some("C-12"))]),
         ["Place Midterm"]
     );
     assert_eq!(
-        app.check(vec![exam(
-            "02-05 14:30-15:20",
-            Some("QX 204"),
-            Some("C-12")
-        )]),
+        app.check(vec![exam("02-05 14:30-15:20", Some("QX 204"), Some("C-12"))]),
         Vec::<String>::new()
     );
 }
@@ -881,10 +746,7 @@ fn not_knowing_yet_lasts_until_the_words_change() {
     app.act("Essay", Action::Later(true));
     let later = |app: &App| app.entry("Essay").need.unwrap().later;
     assert!(later(&app));
-    assert_eq!(
-        app.check(vec![essay("To be announced")]),
-        Vec::<String>::new()
-    );
+    assert_eq!(app.check(vec![essay("To be announced")]), Vec::<String>::new());
     assert!(later(&app));
     assert_eq!(app.check(vec![essay("Week 9")]), ["Needs Essay"]);
     assert!(!later(&app));
@@ -930,29 +792,17 @@ fn a_line_with_two_dates_stays_until_both_are_used() {
     app.try_to(&e, answer("Midterm 1", "02-05")).unwrap();
     let e = ask(&app).unwrap();
     assert_eq!(
-        e.need
-            .as_ref()
-            .unwrap()
-            .days
-            .iter()
-            .map(|s| s.day)
-            .collect::<Vec<_>>(),
+        e.need.as_ref().unwrap().days.iter().map(|s| s.day).collect::<Vec<_>>(),
         [day("03-09")]
     );
     app.try_to(&e, answer("Midterm 2", "03-09")).unwrap();
     assert_eq!(
         (ask(&app), app.all()),
-        (
-            None,
-            vec!["Midterm 1 02-05".into(), "Midterm 2 03-09".into()]
-        )
+        (None, vec!["Midterm 1 02-05".into(), "Midterm 2 03-09".into()])
     );
     // Taking back what she made of it asks about the line again.
     app.act("Midterm 2", Action::Unanswer);
-    assert_eq!(
-        (app.all().len(), app.gone(), app.mine.len()),
-        (2, vec![], 1)
-    );
+    assert_eq!((app.all().len(), app.gone(), app.mine.len()), (2, vec![], 1));
     app.act("Midterm 1", Action::Delete);
     assert_eq!(ask(&app).unwrap().need.unwrap().days.len(), 2);
 }
@@ -980,17 +830,9 @@ fn a_line_that_is_published_too_is_listed_once() {
             settle: false,
         },
     );
-    app.check(vec![from(
-        Source::LearnDropbox,
-        "LAB #1",
-        Some("02-05 23:59"),
-    )]);
+    app.check(vec![from(Source::LearnDropbox, "LAB #1", Some("02-05 23:59"))]);
     assert_eq!(app.all(), ["LAB #1 02-05 23:59"]);
-    app.check(vec![from(
-        Source::LearnDropbox,
-        "LAB #1",
-        Some("02-19 23:59"),
-    )]);
+    app.check(vec![from(Source::LearnDropbox, "LAB #1", Some("02-19 23:59"))]);
     assert_eq!(
         app.all(),
         ["LAB #1 02-19 23:59", "Lab 1 02-05"],
@@ -1019,10 +861,7 @@ fn what_she_adds_survives_every_check() {
         ("02-06 17:00", true, None, None)
     );
     app.act("Read chapter 5", Action::Extend(day("02-08")));
-    assert_eq!(
-        line(&app.entry("Read chapter 5")),
-        "02-08 17:00 ext from 02-06 17:00"
-    );
+    assert_eq!(line(&app.entry("Read chapter 5")), "02-08 17:00 ext from 02-06 17:00");
 }
 
 #[test]
@@ -1035,27 +874,15 @@ fn adding_needs_a_name_and_a_day() {
         room: Some(" QX 1 ".into()),
         seat: Some(" ".into()),
     };
-    assert_eq!(
-        add(&new(" ", "02-05", false), 1, winter()),
-        Err(Refused::NoName)
-    );
+    assert_eq!(add(&new(" ", "02-05", false), 1, winter()), Err(Refused::NoName));
     assert_eq!(
         add(&new("Test", "02-05", true), 1, winter()),
         Err(Refused::BadDate),
         "a test needs a time"
     );
     let test = add(&new("Test", "02-05 14:00-15:00", true), 1, winter()).unwrap();
-    assert_eq!(
-        (test.facts.room.as_deref(), test.facts.seat),
-        (Some("QX 1"), None)
-    );
-    assert_eq!(
-        add(&new("Work", "02-05", false), 1, winter())
-            .unwrap()
-            .facts
-            .room,
-        None
-    );
+    assert_eq!((test.facts.room.as_deref(), test.facts.seat), (Some("QX 1"), None));
+    assert_eq!(add(&new("Work", "02-05", false), 1, winter()).unwrap().facts.room, None);
 }
 
 #[test]
@@ -1064,10 +891,7 @@ fn something_she_added_joins_the_published_one() {
     let mut app = App::new(vec![]);
     app.add("Assignment 3", "02-05");
     app.check(vec![learn("02-05 23:59")]);
-    assert_eq!(
-        (app.all(), app.mine.len()),
-        (vec!["A3 02-05 23:59".to_owned()], 1)
-    );
+    assert_eq!((app.all(), app.mine.len()), (vec!["A3 02-05 23:59".to_owned()], 1));
     // Another day may be another thing.
     let mut app = App::new(vec![]);
     app.add("A3", "02-05");
@@ -1077,10 +901,7 @@ fn something_she_added_joins_the_published_one() {
     let mut app = App::new(vec![]);
     app.add("A3", "02-05 17:00");
     app.check(vec![learn("02-05 23:59")]);
-    assert_eq!(
-        app.a3(),
-        "02-05 17:00 clash[LEARN 02-05 23:59] was 02-05 23:59"
-    );
+    assert_eq!(app.a3(), "02-05 17:00 clash[LEARN 02-05 23:59] was 02-05 23:59");
     // An extension comes along.
     let mut app = App::new(vec![]);
     app.add("A3", "02-05 23:59");
@@ -1105,11 +926,7 @@ fn a_date_that_ends_a_question_answers_what_is_said_now() {
     app.act("A3", to("02-08 23:59"));
     // Crowdmark no longer said Feb 9 when she decided, so it is news again.
     assert_eq!(
-        app.check(vec![
-            outline("02-07 17:00"),
-            mark("02-08 23:59"),
-            learn("02-09 23:59")
-        ]),
+        app.check(vec![outline("02-07 17:00"), mark("02-08 23:59"), learn("02-09 23:59")]),
         ["Clash A3"]
     );
 }
@@ -1118,11 +935,7 @@ fn a_date_that_ends_a_question_answers_what_is_said_now() {
 
 /// The names of what she has ticked off.
 fn ticked(app: &App) -> Vec<String> {
-    app.view()
-        .iter()
-        .filter(|e| e.done)
-        .map(|e| e.title.clone())
-        .collect()
+    app.view().iter().filter(|e| e.done).map(|e| e.title.clone()).collect()
 }
 
 #[test]
@@ -1144,10 +957,7 @@ fn done_things_stay_done_and_keep_their_dates() {
     app.act("A3", Action::Done(false));
     assert_eq!(
         (ticked(&app), app.a3().as_str()),
-        (
-            vec![],
-            "02-08 23:59 ext from 02-05 23:59 clash[LEARN 02-10 23:59]"
-        )
+        (vec![], "02-08 23:59 ext from 02-05 23:59 clash[LEARN 02-10 23:59]")
     );
 }
 
@@ -1194,10 +1004,7 @@ fn work_that_turns_out_to_be_a_test_is_never_hidden_as_done() {
         source_id: "m".into(),
         ..from(Source::Outline, "Midterm", Some("02-08"))
     }]);
-    assert_eq!(
-        (ticked(&app), app.all()),
-        (vec![], vec!["Midterm 02-08".to_owned()])
-    );
+    assert_eq!((ticked(&app), app.all()), (vec![], vec!["Midterm 02-08".to_owned()]));
 }
 
 #[test]
@@ -1211,10 +1018,7 @@ fn finishing_a_copy_never_finishes_the_other() {
     for _ in 0..2 {
         // The outline uses LEARN's name now, so they are one.
         app.check(vec![learn("02-05 23:59"), other("A3")]);
-        assert_eq!(
-            (app.all(), ticked(&app)),
-            (vec!["A3 02-05 23:59".to_owned()], vec![])
-        );
+        assert_eq!((app.all(), ticked(&app)), (vec!["A3 02-05 23:59".to_owned()], vec![]));
     }
 }
 
@@ -1225,10 +1029,7 @@ fn what_she_wrote_herself_can_be_done_and_stays_so_once_published() {
     app.act("Read chapter 4", Action::Done(true));
     assert_eq!(ticked(&app), ["Read chapter 4"]);
     app.check(vec![from(Source::Outline, "Read chapter 4", Some("02-05"))]);
-    assert_eq!(
-        (app.all().len(), ticked(&app)),
-        (1, vec!["Read chapter 4".to_owned()])
-    );
+    assert_eq!((app.all().len(), ticked(&app)), (1, vec!["Read chapter 4".to_owned()]));
 }
 
 #[test]
@@ -1258,17 +1059,13 @@ fn deleted_things_stay_deleted() {
     }
     let e = app.view().remove(0);
     app.try_to(&e, Action::PutBack).unwrap();
-    assert_eq!(
-        (app.all(), app.mine.len()),
-        (vec!["A3 02-09".to_owned()], 0)
-    );
+    assert_eq!((app.all(), app.mine.len()), (vec!["A3 02-09".to_owned()], 0));
 }
 
 #[test]
 fn putting_something_back_brings_back_its_changes() {
     let mut app = App::new(vec![learn("02-05 23:59")]);
-    app.act("A3", Action::Extend(day("02-08")))
-        .act("A3", Action::Delete);
+    app.act("A3", Action::Extend(day("02-08"))).act("A3", Action::Delete);
     let e = app.view().remove(0);
     app.try_to(&e, Action::PutBack).unwrap();
     assert_eq!(app.a3(), "02-08 23:59 ext from 02-05 23:59");
@@ -1286,16 +1083,9 @@ fn deleting_a_copy_never_deletes_the_other() {
     assert_eq!(app.all(), ["A3 02-05 23:59"]);
     // Then the outline uses LEARN's name, so they become one.
     app.check(vec![learn("02-05 23:59"), other("A3")]);
-    assert_eq!(
-        (app.all(), app.gone()),
-        (vec!["A3 02-05 23:59".to_owned()], vec![])
-    );
+    assert_eq!((app.all(), app.gone()), (vec!["A3 02-05 23:59".to_owned()], vec![]));
     app.check(vec![learn("02-05 23:59"), other("A3")]);
-    assert_eq!(
-        app.all(),
-        ["A3 02-05 23:59"],
-        "and in every check after that"
-    );
+    assert_eq!(app.all(), ["A3 02-05 23:59"], "and in every check after that");
 }
 
 #[test]
@@ -1305,8 +1095,7 @@ fn two_changed_things_that_become_one_both_stay_visible() {
         ..from(Source::Outline, title, Some("02-05"))
     };
     let mut app = App::new(vec![learn("02-05 23:59"), other("Asst 3")]);
-    app.act("A3", Action::Extend(day("02-08")))
-        .act("Asst 3", to("02-04"));
+    app.act("A3", Action::Extend(day("02-08"))).act("Asst 3", to("02-04"));
     app.check(vec![learn("02-05 23:59"), other("A3")]);
     let mut all = app.all();
     all.sort();
@@ -1324,10 +1113,7 @@ fn a_rewritten_outline_keeps_her_changes() {
     app.check(vec![item("b", "02-05")]);
     assert_eq!(app.all(), ["Essay 02-08"]);
     app.check(vec![item("b", "02-06")]);
-    assert_eq!(
-        line(&app.entry("Essay")),
-        "02-08 ext from 02-05 clash[Outline 02-06]"
-    );
+    assert_eq!(line(&app.entry("Essay")), "02-08 ext from 02-05 clash[Outline 02-06]");
 }
 
 #[test]
@@ -1346,23 +1132,13 @@ fn things_of_one_name_are_kept_apart() {
     let mut twin = item("1", "02-05");
     twin.course = "STAT 230".into();
     app.check(vec![item("1", "02-05"), item("2", "02-12"), twin]);
-    assert_eq!(
-        app.all(),
-        ["Reflection 02-09", "Reflection 02-12", "Reflection 02-05"]
-    );
+    assert_eq!(app.all(), ["Reflection 02-09", "Reflection 02-12", "Reflection 02-05"]);
 }
 
 #[test]
 fn what_counts_as_a_test() {
     let test = |source, title: &str| is_test(&merge(vec![from(source, title, None)], vec![])[0]);
-    for yes in [
-        "Midterm",
-        "Midterm 1",
-        "Final Exam",
-        "Final",
-        "Test 2",
-        "Mid-term",
-    ] {
+    for yes in ["Midterm", "Midterm 1", "Final Exam", "Final", "Test 2", "Mid-term"] {
         assert!(test(Source::Outline, yes), "{yes}");
     }
     for no in [
@@ -1376,10 +1152,7 @@ fn what_counts_as_a_test() {
         assert!(!test(Source::Outline, no), "{no}");
     }
     assert!(!test(Source::LearnDropbox, "Midterm reflection"));
-    assert!(
-        test(Source::Odyssey, "Quiz 1")
-            || is_test(&merge(vec![exam("02-05 14:30-15:20", None, None)], vec![])[0])
-    );
+    assert!(test(Source::Odyssey, "Quiz 1") || is_test(&merge(vec![exam("02-05 14:30-15:20", None, None)], vec![])[0]));
 }
 
 // Anything can happen in any order
@@ -1437,22 +1210,14 @@ fn no_date_is_ever_lost_silently() {
                 let all = app.view();
                 assert_eq!(all.len(), 1, "seed {seed}: {story:#?}");
                 let e = all[0].clone();
-                let options = |e: &Entry| {
-                    e.two
-                        .iter()
-                        .chain(&e.clash)
-                        .map(|s| s.when.clone())
-                        .collect::<Vec<_>>()
-                };
+                let options = |e: &Entry| e.two.iter().chain(&e.clash).map(|s| s.when.clone()).collect::<Vec<_>>();
                 let day = day(&date(&mut dice)) + chrono::Days::new(dice.roll(5) as u64);
                 let action = match dice.roll(11) {
                     0 | 1 => Action::Extend(day),
                     2 => Action::Ask(day),
                     3 => Action::Approve,
                     4 => Action::Keep,
-                    5 | 6 if !options(&e).is_empty() => {
-                        Action::Use(options(&e)[dice.roll(options(&e).len())].clone())
-                    }
+                    5 | 6 if !options(&e).is_empty() => Action::Use(options(&e)[dice.roll(options(&e).len())].clone()),
                     7 => Action::EndExtension,
                     8 => Action::Date {
                         when: when(&date(&mut dice)),
@@ -1472,11 +1237,7 @@ fn no_date_is_ever_lost_silently() {
                 story.push(format!("{action:?} on {}", line(&e)));
                 let before = app.clone();
                 if app.try_to(&e, action.clone()).is_err() {
-                    assert_eq!(
-                        app.view(),
-                        before.view(),
-                        "a refused change changes nothing"
-                    );
+                    assert_eq!(app.view(), before.view(), "a refused change changes nothing");
                     continue;
                 }
                 let extended = app.view()[0].ext.is_some();
@@ -1490,11 +1251,7 @@ fn no_date_is_ever_lost_silently() {
                             decided[0] = decided[1].take();
                         }
                     }
-                    Action::Extend(_)
-                    | Action::Approve
-                    | Action::Keep
-                    | Action::Use(_)
-                    | Action::Date { .. } => {
+                    Action::Extend(_) | Action::Approve | Action::Keep | Action::Use(_) | Action::Date { .. } => {
                         decided[usize::from(extended)] = Some(app.saved[0].dates.clone());
                     }
                     _ => {}
@@ -1511,10 +1268,8 @@ fn no_date_is_ever_lost_silently() {
                     ends_at: None,
                 }
                 .show();
-                let same = |w: &When| {
-                    w.day == said.day
-                        && (w.time == said.time || said.time.is_none() || w.time.is_none())
-                };
+                let same =
+                    |w: &When| w.day == said.day && (w.time == said.time || said.time.is_none() || w.time.is_none());
                 e.when.as_ref().is_some_and(same)
                     || e.clash
                         .iter()
@@ -1531,9 +1286,8 @@ fn no_date_is_ever_lost_silently() {
                     .show()
                     .day
                 };
-                let vague = |k: &SourceDate| {
-                    k.all_day && !d.all_day && e.when.as_ref().is_some_and(|w| w.day == day(d))
-                };
+                let vague =
+                    |k: &SourceDate| k.all_day && !d.all_day && e.when.as_ref().is_some_and(|w| w.day == day(d));
                 let known = decided[usize::from(e.ext.is_some())]
                     .as_ref()
                     .is_some_and(|s| s.iter().any(|k| agree(k, d) && !vague(k)));
@@ -1638,10 +1392,7 @@ fn what_has_a_date_under_another_name_is_not_asked_about() {
         ),
         (
             "Final",
-            &[
-                "*Final Examination | 04-12 09:00",
-                "*Midterm 2 | 02-05 19:00",
-            ],
+            &["*Final Examination | 04-12 09:00", "*Midterm 2 | 02-05 19:00"],
             "Final Examination",
         ),
     ] {
@@ -1657,20 +1408,14 @@ fn what_may_be_something_else_is_still_asked_about() {
         ("Project 1", &["Project 1: Proposal | 02-05"]),
         ("Project 1", &["Project 1 abstract | 02-05"]),
         ("Essay 1", &["Essay 1 (draft) | 02-05"]),
-        (
-            "Assignment 3",
-            &["Assignment 30: Sets | 02-05", "Quiz 3: Sets | 02-05"],
-        ),
+        ("Assignment 3", &["Assignment 30: Sets | 02-05", "Quiz 3: Sets | 02-05"]),
         ("Lab 1 report", &["Lab 1: Sensors | 02-05"]),
         ("Quiz 2", &["Lab 1 and quiz 2 prep | 02-05"]),
         // Only one of them is there, so it may be the wrong one.
         ("Assignments", &["Assignment 1 | 02-05"]),
         ("Assignments and Quizzes", &["A1 | 02-05", "A2 | 02-12"]),
         ("Lab reports", &["Lab 1 | 02-05", "Lab 2 | 02-12"]),
-        (
-            "Python Assignments",
-            &["Assignment 1 | 02-05", "Assignment 2 | 02-12"],
-        ),
+        ("Python Assignments", &["Assignment 1 | 02-05", "Assignment 2 | 02-12"]),
         (
             "Reflection (Week 1) / Reflection (Week 9)",
             &["Reflection | 02-05", "Reflections: more | 02-06"],
@@ -1678,15 +1423,9 @@ fn what_may_be_something_else_is_still_asked_about() {
         ("Final Exam", &["*Test in the class schedule | 02-05 19:00"]),
         (
             "Midterm",
-            &[
-                "*Test in the class schedule | 02-05 19:00",
-                "*Lab exam | 02-06 19:00",
-            ],
+            &["*Test in the class schedule | 02-05 19:00", "*Lab exam | 02-06 19:00"],
         ),
-        (
-            "Midterm / Term test",
-            &["*Test in the class schedule | 02-05 19:00"],
-        ),
+        ("Midterm / Term test", &["*Test in the class schedule | 02-05 19:00"]),
         ("Lab exam", &["*Midterm | 02-05 19:00"]),
     ] {
         assert_eq!(noted(asked, dated), "", "{asked}");
@@ -1721,11 +1460,7 @@ fn a_line_about_something_on_the_calendar_is_not_asked_about() {
             &["Assignment 3 | 02-05"],
             "Assignment 3",
         ),
-        (
-            "> Quiz 2 in the week of Feb 8 to 12",
-            &["Quiz 2 | 02-10"],
-            "Quiz 2",
-        ),
+        ("> Quiz 2 in the week of Feb 8 to 12", &["Quiz 2 | 02-10"], "Quiz 2"),
         (
             "> The final exam is in the examination period, from April 9 to April 23",
             &["*Final Examination | 04-12 09:00"],
@@ -1735,30 +1470,15 @@ fn a_line_about_something_on_the_calendar_is_not_asked_about() {
         assert_eq!(noted(line, dated), is, "{line}");
     }
     for (line, dated) in [
-        (
-            "> Hand in the lab 1 report on Feb 5.",
-            &["Lab 1 report | 02-06"][..],
-        ),
-        (
-            "> Hand in the lab 1 report on Feb 5.",
-            &["Lab 2 report | 02-05"],
-        ),
-        (
-            "> Quiz 3 and assignment 3 are due Feb 5",
-            &["Quiz 3 | 02-05"],
-        ),
+        ("> Hand in the lab 1 report on Feb 5.", &["Lab 1 report | 02-06"][..]),
+        ("> Hand in the lab 1 report on Feb 5.", &["Lab 2 report | 02-05"]),
+        ("> Quiz 3 and assignment 3 are due Feb 5", &["Quiz 3 | 02-05"]),
         (
             "> Assignment 3 is due Feb 5 at 5:00 pm",
             &["Assignment 3 | 02-05 23:59"],
         ),
-        (
-            "> Assignment 3 is due Feb 5 at 5:00 pm",
-            &["Assignment 3 | 02-05"],
-        ),
-        (
-            "> Midterms are on Feb 5 and Mar 9",
-            &["*Midterm | 02-05 19:00"],
-        ),
+        ("> Assignment 3 is due Feb 5 at 5:00 pm", &["Assignment 3 | 02-05"]),
+        ("> Midterms are on Feb 5 and Mar 9", &["*Midterm | 02-05 19:00"]),
         ("> Hand everything in by Feb 5", &["Assignment 3 | 02-05"]),
         ("> Labs are due every Friday", &["Lab 1 | 02-05"]),
         (
@@ -1774,21 +1494,10 @@ fn a_line_about_something_on_the_calendar_is_not_asked_about() {
 fn an_extension_or_deletion_does_not_confuse_it() {
     let mut app = App::with_line(LINE);
     app.saved = merge(
-        vec![from(
-            Source::LearnDropbox,
-            "Lab 1 report",
-            Some("02-05 23:59"),
-        )],
+        vec![from(Source::LearnDropbox, "Lab 1 report", Some("02-05 23:59"))],
         vec![],
     );
-    let asked = |app: &App| {
-        app.view()
-            .into_iter()
-            .find_map(|e| e.need)
-            .unwrap()
-            .noted
-            .is_empty()
-    };
+    let asked = |app: &App| app.view().into_iter().find_map(|e| e.need).unwrap().noted.is_empty();
     assert!(!asked(&app));
     app.act("Lab 1 report", Action::Extend(day("02-12")));
     assert!(!asked(&app), "the line still means the date before");

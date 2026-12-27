@@ -23,11 +23,7 @@ impl TestServer {
                     .map_while(Result::ok)
                     .take_while(|line| !line.is_empty())
                     .collect();
-                let path = head
-                    .first()
-                    .and_then(|l| l.split(' ').nth(1))
-                    .unwrap_or("")
-                    .to_owned();
+                let path = head.first().and_then(|l| l.split(' ').nth(1)).unwrap_or("").to_owned();
                 let _ = stream.write_all(reply(&path).as_bytes());
                 let _ = tx.send(head.join("\n").to_lowercase());
             }

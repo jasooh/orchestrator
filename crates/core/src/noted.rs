@@ -39,12 +39,7 @@ fn of(e: &Entry, all: &[Entry], term: Term) -> Vec<String> {
         let undated: Vec<&str> = all
             .iter()
             .filter(|x| x.course == e.course && !x.gone)
-            .filter_map(|x| {
-                x.need
-                    .as_ref()
-                    .filter(|n| !n.line)
-                    .map(|_| x.title.as_str())
-            })
+            .filter_map(|x| x.need.as_ref().filter(|n| !n.line).map(|_| x.title.as_str()))
             .collect();
         item(&e.title, &undated, &dated)
     };
@@ -102,15 +97,10 @@ fn has_all(title: &str, wanted: &[String]) -> bool {
 fn item<'a>(title: &str, undated: &[&str], dated: &[&'a Entry]) -> Vec<&'a Entry> {
     let name = words(title);
     // Of two with the same name, nothing says which one has the date.
-    if name.iter().all(|w| w.is_empty()) || undated.iter().filter(|t| words(t) == name).count() > 1
-    {
+    if name.iter().all(|w| w.is_empty()) || undated.iter().filter(|t| words(t) == name).count() > 1 {
         return vec![];
     }
-    let same: Vec<_> = dated
-        .iter()
-        .filter(|d| is_named(&d.title, &name))
-        .copied()
-        .collect();
+    let same: Vec<_> = dated.iter().filter(|d| is_named(&d.title, &name)).copied().collect();
     if !same.is_empty() {
         return same;
     }
@@ -152,11 +142,7 @@ fn is_named(dated: &str, name: &[String]) -> bool {
     let [first, rest @ ..] = &list[..] else {
         return false;
     };
-    let Some(k) = first
-        .iter()
-        .rposition(|w| is_number(w))
-        .filter(|_| !rest.is_empty())
-    else {
+    let Some(k) = first.iter().rposition(|w| is_number(w)).filter(|_| !rest.is_empty()) else {
         return false;
     };
     // "Lab 1 and quiz 2" are two things of their own.
@@ -171,19 +157,13 @@ fn is_named(dated: &str, name: &[String]) -> bool {
 /// that each kind is known by. Empty if it is about one thing.
 fn group(title: &str) -> Vec<Vec<String>> {
     let plain = BRACKETS.replace_all(title, " ").to_lowercase();
-    let parts: Vec<&str> = LISTED
-        .split(&plain)
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .collect();
+    let parts: Vec<&str> = LISTED.split(&plain).map(str::trim).filter(|p| !p.is_empty()).collect();
     let many = |part: &&str| {
         let last = part
             .split(|c: char| !c.is_alphanumeric())
             .rfind(|w| !w.is_empty())
             .unwrap_or_default();
-        singular(last) != last
-            && last != "examination"
-            && !part.contains(|c: char| c.is_ascii_digit())
+        singular(last) != last && last != "examination" && !part.contains(|c: char| c.is_ascii_digit())
     };
     if parts.iter().all(many) {
         parts.iter().map(|p| words(p)).collect()
@@ -208,9 +188,7 @@ fn test<'a>(title: &str, undated: &[&str], dated: &[&'a Entry]) -> Option<&'a En
     {
         return None;
     }
-    let mut tests = dated
-        .iter()
-        .filter(|d| d.test && is_final(&d.title) == is_final(title));
+    let mut tests = dated.iter().filter(|d| d.test && is_final(&d.title) == is_final(title));
     tests
         .next()
         .filter(|d| plain(&d.title) && tests.next().is_none())
@@ -220,11 +198,9 @@ fn test<'a>(title: &str, undated: &[&str], dated: &[&'a Entry]) -> Option<&'a En
 /// A sentence of an outline. Everything it names has to be on the calendar, on
 /// each of its days.
 fn line<'a>(text: &str, dated: &[&'a Entry], term: Term) -> Vec<&'a Entry> {
-    static PERIOD: LazyLock<Regex> =
-        LazyLock::new(|| re(r"\bexam(?:ination)?s? period\b|\bregistrar"));
+    static PERIOD: LazyLock<Regex> = LazyLock::new(|| re(r"\bexam(?:ination)?s? period\b|\bregistrar"));
     static LATE: LazyLock<Regex> = LazyLock::new(|| re(r"\blate\b"));
-    static OUT: LazyLock<Regex> =
-        LazyLock::new(|| re(r"\b(?:released?|posted|available|assigned|opens?)\b"));
+    static OUT: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:released?|posted|available|assigned|opens?)\b"));
 
     let names = suggest::names(text);
     let mut found: BTreeSet<usize> = BTreeSet::new();
@@ -276,10 +252,7 @@ fn line<'a>(text: &str, dated: &[&'a Entry], term: Term) -> Vec<&'a Entry> {
         (LATE.is_match(text) && end(g) > last) || (OUT.is_match(text) && end(g) < first)
     };
     let all_days = !covered.is_empty() && open.iter().all(beside);
-    let all_names = !names.is_empty()
-        && names
-            .iter()
-            .all(|n| found.iter().any(|&i| about(dated[i], n)));
+    let all_names = !names.is_empty() && names.iter().all(|n| found.iter().any(|&i| about(dated[i], n)));
     if all_days && all_names {
         found.into_iter().map(|i| dated[i]).collect()
     } else {

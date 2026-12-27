@@ -54,9 +54,7 @@ pub fn session_client(app: &AppHandle, base: &Url) -> anyhow::Result<Access> {
     // All windows share one cookie store, so this works after the sign-in
     // window is closed. `cookies_for_url` is not used because on a Mac it
     // leaves out cookies set for a parent domain.
-    let window = app
-        .get_webview_window("main")
-        .context("the main window is closed")?;
+    let window = app.get_webview_window("main").context("the main window is closed")?;
     let all = window.cookies().context("could not read the session")?;
     let total = all.len();
     let cookies = cookies_for(all, base);
@@ -88,14 +86,8 @@ fn cookies_for(all: Vec<Cookie<'static>>, base: &Url) -> Vec<(String, String)> {
 }
 
 /// Sends the cookies to `base` and nowhere else, even after a redirect.
-pub(crate) fn client_with_cookies(
-    base: &Url,
-    cookies: &[(String, String)],
-) -> anyhow::Result<Client> {
-    let pairs: Vec<_> = cookies
-        .iter()
-        .map(|(name, value)| format!("{name}={value}"))
-        .collect();
+pub(crate) fn client_with_cookies(base: &Url, cookies: &[(String, String)]) -> anyhow::Result<Client> {
+    let pairs: Vec<_> = cookies.iter().map(|(name, value)| format!("{name}={value}")).collect();
     let mut header = HeaderValue::from_bytes(pairs.join("; ").as_bytes())
         .ok()
         .context("the session has an unreadable cookie")?;
@@ -194,20 +186,11 @@ fn describe(e: &serde_json::Error) -> String {
     let text = e.to_string();
     match text.split(" at line").next() {
         Some(missing) if missing.starts_with("missing field") => missing.to_owned(),
-        _ => format!(
-            "{:?} problem at line {} column {}",
-            e.classify(),
-            e.line(),
-            e.column()
-        ),
+        _ => format!("{:?} problem at line {} column {}", e.classify(), e.line(), e.column()),
     }
 }
 
-pub async fn get_json<T: DeserializeOwned>(
-    client: &Access,
-    url: Url,
-    accept: &str,
-) -> Result<T, Problem> {
+pub async fn get_json<T: DeserializeOwned>(client: &Access, url: Url, accept: &str) -> Result<T, Problem> {
     let body = get(client, url, accept).await?;
     serde_json::from_str(&body).map_err(|e| {
         log(|| format!("  not the expected JSON: {}", describe(&e)));
@@ -228,9 +211,7 @@ pub async fn get_page(client: &Access, url: Url) -> Result<String, Problem> {
 /// The body of a page that is not a sign-in page or a refusal.
 async fn get(client: &Access, url: Url, accept: &str) -> Result<String, Problem> {
     let (status, url, body) = fetch(client, url, accept).await?;
-    let sign_in = ["/d2l/login", "/oidc/"]
-        .iter()
-        .any(|p| url.path().starts_with(p));
+    let sign_in = ["/d2l/login", "/oidc/"].iter().any(|p| url.path().starts_with(p));
     if status.is_redirection() || status == StatusCode::UNAUTHORIZED || sign_in {
         return Err(Problem::SignedOut);
     }
@@ -246,11 +227,7 @@ async fn get(client: &Access, url: Url, accept: &str) -> Result<String, Problem>
 
 /// Sends a GET, trying again if the failure may be brief. Returns the final
 /// address too, because LEARN shows some errors by redirecting.
-async fn fetch(
-    access: &Access,
-    url: Url,
-    accept: &str,
-) -> Result<(StatusCode, Url, String), Problem> {
+async fn fetch(access: &Access, url: Url, accept: &str) -> Result<(StatusCode, Url, String), Problem> {
     let mut tries = 0;
     loop {
         let mut wait = pause(tries);
@@ -305,22 +282,14 @@ pub(crate) mod testing {
         {"ProductCode":"le","LatestVersion":"1.80","SupportedVersions":["1.80"]},
         {"ProductCode":"lp","LatestVersion":"1.50","SupportedVersions":["1.49","1.50"]}
     ]"#;
-    pub const USER: &str =
-        r#"{"Identifier":"7","FirstName":"Made","LastName":"Up","UniqueName":"mup"}"#;
+    pub const USER: &str = r#"{"Identifier":"7","FirstName":"Made","LastName":"Up","UniqueName":"mup"}"#;
     /// What an expired session gets, with status 200.
-    pub const EXPIRED: &str =
-        "<html><script>window.location='/d2l/login?sessionExpired=1'</script></html>";
+    pub const EXPIRED: &str = "<html><script>window.location='/d2l/login?sessionExpired=1'</script></html>";
 
     pub fn client(server: &TestServer) -> (Access, Url) {
         let base: Url = server.url.parse().unwrap();
-        let cookies = [
-            ("a".into(), "SECRET1".into()),
-            ("b".into(), "SECRET2".into()),
-        ];
-        (
-            Access::Direct(client_with_cookies(&base, &cookies).unwrap()),
-            base,
-        )
+        let cookies = [("a".into(), "SECRET1".into()), ("b".into(), "SECRET2".into())];
+        (Access::Direct(client_with_cookies(&base, &cookies).unwrap()), base)
     }
 }
 
@@ -351,9 +320,7 @@ mod tests {
         let (client, base) = client(&learn);
 
         http(&client).get(base).send().await.unwrap();
-        assert!(learn
-            .next_request()
-            .contains("cookie: a=secret1; b=secret2"));
+        assert!(learn.next_request().contains("cookie: a=secret1; b=secret2"));
 
         http(&client).get(&other.url).send().await.unwrap();
         assert!(!other.next_request().contains("cookie"));
@@ -368,11 +335,7 @@ mod tests {
             _ => response("302 Found", &to, ""),
         });
         let (client, base) = client(&learn);
-        let reply = http(&client)
-            .get(base.join("/here").unwrap())
-            .send()
-            .await
-            .unwrap();
+        let reply = http(&client).get(base.join("/here").unwrap()).send().await.unwrap();
         assert_eq!(reply.status(), 302);
         assert_eq!(reply.url().path(), "/away");
     }
@@ -396,10 +359,7 @@ mod tests {
         assert_eq!(names, ["own", "campus"]);
 
         let secure = vec![cookie("s=1; Domain=learn.uwaterloo.ca; Path=/; Secure")];
-        assert_eq!(
-            cookies_for(secure, &"http://learn.uwaterloo.ca".parse().unwrap()),
-            []
-        );
+        assert_eq!(cookies_for(secure, &"http://learn.uwaterloo.ca".parse().unwrap()), []);
     }
 
     #[tokio::test]
@@ -472,10 +432,7 @@ mod tests {
                 response("200 OK", "", "<html>Something else</html>"),
                 Problem::Unreadable,
             ),
-            (
-                response("200 OK", "", "{\"not\":\"a list\"}"),
-                Problem::Unreadable,
-            ),
+            (response("200 OK", "", "{\"not\":\"a list\"}"), Problem::Unreadable),
             (response("200 OK", "", ""), Problem::Unreadable),
         ] {
             let text = reply.clone();
@@ -484,10 +441,7 @@ mod tests {
         }
         let nobody = "http://127.0.0.1:1".parse::<Url>().unwrap();
         let client = Access::Direct(client_with_cookies(&nobody, &[]).unwrap());
-        assert_eq!(
-            get_json::<()>(&client, nobody, JSON).await,
-            Err(Problem::Offline)
-        );
+        assert_eq!(get_json::<()>(&client, nobody, JSON).await, Err(Problem::Offline));
     }
 
     #[tokio::test]

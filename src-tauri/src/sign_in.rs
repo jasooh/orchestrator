@@ -4,10 +4,7 @@
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
-use tauri::{
-    webview::NewWindowResponse, AppHandle, Manager, Url, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
-};
+use tauri::{webview::NewWindowResponse, AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::access::Access;
 use crate::crowdmark::{self, CROWDMARK, SIGN_IN};
@@ -52,10 +49,7 @@ impl Site {
         match self {
             Site::Learn => self.base(),
             // Straight to the sign-in, because the front page may open without it.
-            Site::Outline => self
-                .base()
-                .join("/oidc/login/?next=/viewer/")
-                .expect("a valid address"),
+            Site::Outline => self.base().join("/oidc/login/?next=/viewer/").expect("a valid address"),
             Site::Crowdmark => SIGN_IN.parse().expect("a valid address"),
             Site::Odyssey => self.base().join(SCHEDULE).expect("a valid address"),
         }
@@ -87,9 +81,7 @@ impl Site {
 /// only if borrowing the session was not enough.
 pub fn access(app: &AppHandle, site: Site) -> anyhow::Result<Access> {
     match app.get_webview_window(site.window()) {
-        Some(window) if window.url().is_ok_and(|u| site.arrived(&u)) => {
-            Ok(Access::Window(Box::new(window)))
-        }
+        Some(window) if window.url().is_ok_and(|u| site.arrived(&u)) => Ok(Access::Window(Box::new(window))),
         _ => session_client(app, &site.base()),
     }
 }
@@ -254,11 +246,7 @@ mod tests {
     fn only_the_sites_own_inside_pages_are_tested() {
         for (site, url, expected) in [
             (Site::Learn, "https://learn.uwaterloo.ca/d2l/home", true),
-            (
-                Site::Learn,
-                "https://learn.uwaterloo.ca/d2l/home/6606",
-                true,
-            ),
+            (Site::Learn, "https://learn.uwaterloo.ca/d2l/home/6606", true),
             (
                 Site::Learn,
                 "https://learn.uwaterloo.ca/d2l/login?sessionExpired=1",
@@ -272,22 +260,10 @@ mod tests {
                 "https://outline.uwaterloo.ca/oidc/login/?next=/viewer/",
                 false,
             ),
-            (
-                Site::Crowdmark,
-                "https://app.crowdmark.com/student/courses",
-                true,
-            ),
-            (
-                Site::Crowdmark,
-                "https://app.crowdmark.com/sign-in/waterloo",
-                false,
-            ),
+            (Site::Crowdmark, "https://app.crowdmark.com/student/courses", true),
+            (Site::Crowdmark, "https://app.crowdmark.com/sign-in/waterloo", false),
             (Site::Crowdmark, "https://learn.uwaterloo.ca/student", false),
-            (
-                Site::Odyssey,
-                "https://odyssey.uwaterloo.ca/teaching/schedule",
-                true,
-            ),
+            (Site::Odyssey, "https://odyssey.uwaterloo.ca/teaching/schedule", true),
             (
                 Site::Odyssey,
                 "https://odyssey.uwaterloo.ca/mellon/login?ReturnTo=x",

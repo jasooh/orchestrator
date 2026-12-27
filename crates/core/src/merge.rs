@@ -63,10 +63,7 @@ fn join_closing(items: &mut Vec<Deadline>) {
     let only_closes = |d: &Deadline| d.due_at.is_none() && d.closes_at.is_some();
     let mut i = 0;
     while i < items.len() {
-        let end = i + items[i..]
-            .iter()
-            .take_while(|d| d.source == items[i].source)
-            .count();
+        let end = i + items[i..].iter().take_while(|d| d.source == items[i].source).count();
         if end - i == 2 && only_closes(&items[i]) != only_closes(&items[i + 1]) {
             let closing = if only_closes(&items[i]) { i } else { i + 1 };
             let closes_at = items.remove(closing).closes_at;
@@ -130,9 +127,7 @@ pub fn reconcile(saved: &[Merged], fresh: &[Merged]) -> Vec<Update> {
         .into_iter()
         .zip(fresh)
         .map(|(before, f)| Update {
-            after: before
-                .iter()
-                .fold(f.clone(), |m, &i| carry_over(&saved[i], m, fresh)),
+            after: before.iter().fold(f.clone(), |m, &i| carry_over(&saved[i], m, fresh)),
             before,
         })
         .collect()
@@ -166,10 +161,7 @@ fn carry_over(saved: &Merged, fresh: Merged, all_fresh: &[Merged]) -> Merged {
                 // Two parts of LEARN that agreed before are one voice: the part that
                 // was read now speaks for both.
                 let spoken_for = main.as_ref().is_some_and(|m| agree(m, d))
-                    && fresh
-                        .sources
-                        .iter()
-                        .any(|(s, _)| site(*s) == site(d.source));
+                    && fresh.sources.iter().any(|(s, _)| site(*s) == site(d.source));
                 missing.iter().any(|(s, _)| *s == d.source) && !spoken_for
             })
             .cloned(),
@@ -183,9 +175,7 @@ fn carry_over(saved: &Merged, fresh: Merged, all_fresh: &[Merged]) -> Merged {
     sources.extend(missing);
     deadline.weight = deadline.weight.or_else(|| saved.deadline.weight.clone());
     deadline.closes_at = deadline.closes_at.or(saved.deadline.closes_at);
-    deadline.date_text = deadline
-        .date_text
-        .or_else(|| saved.deadline.date_text.clone());
+    deadline.date_text = deadline.date_text.or_else(|| saved.deadline.date_text.clone());
     deadline.sitting = deadline.sitting.or_else(|| saved.deadline.sitting.clone());
     build(deadline, sources, dates)
 }
@@ -205,12 +195,7 @@ pub fn saved(
     other_date: Option<SourceDate>,
     dates: Option<Vec<SourceDate>>,
 ) -> Merged {
-    let dates = dates.unwrap_or_else(|| {
-        source_date(&deadline)
-            .into_iter()
-            .chain(other_date.clone())
-            .collect()
-    });
+    let dates = dates.unwrap_or_else(|| source_date(&deadline).into_iter().chain(other_date.clone()).collect());
     Merged {
         deadline,
         sources,
@@ -221,10 +206,7 @@ pub fn saved(
 
 /// Combines items that are known to be the same deadline, most trusted first.
 fn combine(items: Vec<Deadline>) -> Merged {
-    let sources = items
-        .iter()
-        .map(|d| (d.source, d.source_id.clone()))
-        .collect();
+    let sources = items.iter().map(|d| (d.source, d.source_id.clone())).collect();
     let dates = items.iter().filter_map(source_date).collect();
     let weight = items.iter().find_map(|d| d.weight.clone());
     let closes_at = items.iter().find_map(|d| d.closes_at);
@@ -244,11 +226,7 @@ fn combine(items: Vec<Deadline>) -> Merged {
     )
 }
 
-fn build(
-    mut deadline: Deadline,
-    mut sources: Vec<(Source, String)>,
-    mut dates: Vec<SourceDate>,
-) -> Merged {
+fn build(mut deadline: Deadline, mut sources: Vec<(Source, String)>, mut dates: Vec<SourceDate>) -> Merged {
     sources.sort_by_key(|(s, _)| *s);
     dates.sort_by_key(|d| d.source);
 
@@ -305,11 +283,7 @@ pub fn key(d: &Deadline) -> Key {
 }
 
 pub fn key_of(course: &str, title: &str) -> Key {
-    let course = course
-        .to_lowercase()
-        .chars()
-        .filter(|c| c.is_alphanumeric())
-        .collect();
+    let course = course.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
     (course, normal_title(title))
 }
 
@@ -464,10 +438,7 @@ mod tests {
         assert_eq!(m[0].other_date, None);
         assert_eq!(
             m[0].sources,
-            [
-                (Source::LearnDropbox, "1".into()),
-                (Source::Outline, "o1".into())
-            ]
+            [(Source::LearnDropbox, "1".into()), (Source::Outline, "o1".into())]
         );
     }
 
@@ -517,10 +488,7 @@ mod tests {
             ("Quiz", "Quiz 1"),
             ("A1", "Q1"),
         ] {
-            let m = merge(
-                vec![learn("1", a, FEB3_LATE)],
-                vec![outline("o1", b, Some(FEB3_DAY))],
-            );
+            let m = merge(vec![learn("1", a, FEB3_LATE)], vec![outline("o1", b, Some(FEB3_DAY))]);
             assert_eq!(m.len(), 2, "{a} / {b}");
         }
     }
@@ -551,19 +519,13 @@ mod tests {
             course: "MATH 138".into(),
             ..outline("o1", "A3", None)
         };
-        assert_eq!(
-            merge(vec![learn("1", "A3", FEB3_LATE)], vec![other]).len(),
-            2
-        );
+        assert_eq!(merge(vec![learn("1", "A3", FEB3_LATE)], vec![other]).len(), 2);
     }
 
     #[test]
     fn repeated_titles_in_one_source_are_not_combined() {
         let m = merge(
-            vec![
-                learn("1", "Reflection", FEB3_LATE),
-                learn("2", "Reflection", FEB5_LATE),
-            ],
+            vec![learn("1", "Reflection", FEB3_LATE), learn("2", "Reflection", FEB5_LATE)],
             vec![outline("o1", "Reflection", None)],
         );
         assert_eq!(m.len(), 3);
@@ -623,10 +585,7 @@ mod tests {
             ..quiz()
         };
         let saved = merge(vec![quiz(), closes], vec![]);
-        assert_eq!(
-            (saved.len(), saved[0].deadline.closes_at),
-            (1, at(FEB5_LATE))
-        );
+        assert_eq!((saved.len(), saved[0].deadline.closes_at), (1, at(FEB5_LATE)));
         assert_eq!(saved[0].deadline.due_at, None);
         let after = &reconcile(&saved, &merge(vec![quiz()], vec![]))[0].after;
         assert_eq!(after.deadline.closes_at, at(FEB5_LATE));
@@ -654,16 +613,10 @@ mod tests {
 
     #[test]
     fn new_item_is_new_and_undated_item_needs_a_date() {
-        let fresh = merge(
-            vec![learn("1", "A3", FEB3_LATE)],
-            vec![outline("o1", "Essay", None)],
-        );
+        let fresh = merge(vec![learn("1", "A3", FEB3_LATE)], vec![outline("o1", "Essay", None)]);
         assert_eq!(
             diff(&[], &fresh),
-            [
-                Change::New(fresh[0].clone()),
-                Change::DateNeeded(fresh[1].clone())
-            ]
+            [Change::New(fresh[0].clone()), Change::DateNeeded(fresh[1].clone())]
         );
     }
 
@@ -732,14 +685,8 @@ mod tests {
 
     #[test]
     fn a_pair_that_splits_loses_neither_item() {
-        let saved = merge(
-            vec![learn("1", "A3", FEB3_LATE)],
-            vec![outline("o1", "A3", None)],
-        );
-        let fresh = merge(
-            vec![learn("1", "A4", FEB3_LATE)],
-            vec![outline("o1", "A3", None)],
-        );
+        let saved = merge(vec![learn("1", "A3", FEB3_LATE)], vec![outline("o1", "A3", None)]);
+        let fresh = merge(vec![learn("1", "A4", FEB3_LATE)], vec![outline("o1", "A3", None)]);
         assert_eq!(diff(&saved, &fresh), [Change::DateNeeded(fresh[1].clone())]);
     }
 
@@ -803,10 +750,7 @@ mod tests {
         );
         let moved = &reconcile(&saved, &merge(vec![learn("1", "A3", FEB5_LATE)], vec![]))[0].after;
         assert_eq!(moved.deadline.due_at, at(FEB5_LATE));
-        assert_eq!(
-            moved.other_date.as_ref().map(|o| Some(o.due_at)),
-            Some(at(FEB3_DAY))
-        );
+        assert_eq!(moved.other_date.as_ref().map(|o| Some(o.due_at)), Some(at(FEB3_DAY)));
     }
 
     #[test]

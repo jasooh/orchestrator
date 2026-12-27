@@ -109,14 +109,9 @@ fn codes(name: &str) -> Vec<String> {
 }
 
 pub async fn read(client: &Access, base: &Url) -> Result<Found, Problem> {
-    let (assignments, masters) = pages::<Assignment, Master>(
-        client,
-        base,
-        "/api/v2/student/assignments?include[]=exam-master",
-    )
-    .await?;
-    let (courses, _) =
-        pages::<Course, serde_json::Value>(client, base, "/api/v2/student/courses").await?;
+    let (assignments, masters) =
+        pages::<Assignment, Master>(client, base, "/api/v2/student/assignments?include[]=exam-master").await?;
+    let (courses, _) = pages::<Course, serde_json::Value>(client, base, "/api/v2/student/courses").await?;
 
     let mut found = vec![];
     let mut latest: HashMap<&str, DateTime<Utc>> = HashMap::new();
@@ -131,20 +126,14 @@ pub async fn read(client: &Access, base: &Url) -> Result<Found, Problem> {
         if due_at.is_none() && finished {
             continue;
         }
-        let course =
-            linked(&master.relationships.course).and_then(|id| courses.iter().find(|c| c.id == id));
+        let course = linked(&master.relationships.course).and_then(|id| courses.iter().find(|c| c.id == id));
         if let (Some(c), Some(at)) = (course, due_at) {
             let last = latest.entry(&c.id).or_insert(at);
             *last = at.max(*last);
         }
         let term = course.and_then(named_term);
         let course = course.map_or("Unknown course", |c| c.attributes.name.trim());
-        let title = master
-            .attributes
-            .title
-            .as_deref()
-            .unwrap_or("Untitled")
-            .trim();
+        let title = master.attributes.title.as_deref().unwrap_or("Untitled").trim();
         found.push((
             term,
             Deadline {
@@ -176,11 +165,7 @@ fn linked(link: &Option<Link>) -> Option<&str> {
     link.as_ref()?.data.as_ref().map(|d| d.id.as_str())
 }
 
-async fn pages<A, I>(
-    client: &Access,
-    base: &Url,
-    path: &str,
-) -> Result<(Vec<Record<A>>, Vec<Record<I>>), Problem>
+async fn pages<A, I>(client: &Access, base: &Url, path: &str) -> Result<(Vec<Record<A>>, Vec<Record<I>>), Problem>
 where
     A: for<'a> Deserialize<'a>,
     I: for<'a> Deserialize<'a>,
@@ -254,10 +239,7 @@ mod tests {
     async fn assignments_get_their_title_course_and_date() {
         let own = "\"2027-02-04T04:59:00.000Z\"";
         let body = page(
-            &[
-                assignment("1", own, "null"),
-                assignment("2", "null", "null"),
-            ],
+            &[assignment("1", own, "null"), assignment("2", "null", "null")],
             &[
                 master("1", "A3", "null"),
                 master("2", "A4", "\"2027-02-06T04:59:00.000Z\""),
@@ -267,29 +249,19 @@ mod tests {
         let server = server(move |_| response("200 OK", "", &body));
         let (client, base) = client(&server);
         let found = read(&client, &base).await.unwrap().deadlines;
-        assert!(found
-            .iter()
-            .all(|(term, _)| *term == Term::from_code("1271")));
+        assert!(found.iter().all(|(term, _)| *term == Term::from_code("1271")));
         let found: Vec<_> = found.into_iter().map(|(_, d)| d).collect();
         assert_eq!(found.len(), 2);
         assert_eq!(found[0].source, Source::Crowdmark);
         assert_eq!(found[0].source_id, "1");
-        assert_eq!(
-            (found[0].course.as_str(), found[0].title.as_str()),
-            ("MATH 138", "A3")
-        );
+        assert_eq!((found[0].course.as_str(), found[0].title.as_str()), ("MATH 138", "A3"));
         assert_eq!(found[0].due_at, at(FEB3_LATE));
-        assert_eq!(
-            found[1].due_at,
-            at(FEB5_LATE),
-            "falls back to the class date"
-        );
+        assert_eq!(found[1].due_at, at(FEB5_LATE), "falls back to the class date");
     }
 
     #[tokio::test]
     async fn every_course_is_listed_with_its_semester() {
-        let dated =
-            master("1", "Quiz", "\"2027-02-06T04:59:00.000Z\"").replace("math-138", "plain");
+        let dated = master("1", "Quiz", "\"2027-02-06T04:59:00.000Z\"").replace("math-138", "plain");
         let work = page(&[assignment("1", "null", "null")], &[dated], "null");
         let server = TestServer::start(move |path| {
             let courses = r#"{"data":[
@@ -297,26 +269,13 @@ mod tests {
                 {"id":"cs-245-winter-2027","attributes":{"name":"CS 245/SE 212"}},
                 {"id":"plain","attributes":{"name":"STAT 231 Section 2"}},
                 {"id":"old","attributes":{"name":"Practice"}}]}"#;
-            response(
-                "200 OK",
-                "",
-                if path.contains("/courses") {
-                    courses
-                } else {
-                    &work
-                },
-            )
+            response("200 OK", "", if path.contains("/courses") { courses } else { &work })
         });
         let (client, base) = client(&server);
         let found = read(&client, &base).await.unwrap().courses;
         let found: Vec<_> = found
             .iter()
-            .map(|c| {
-                (
-                    c.codes.join("+"),
-                    c.term.map(Term::code).unwrap_or_default(),
-                )
-            })
+            .map(|c| (c.codes.join("+"), c.term.map(Term::code).unwrap_or_default()))
             .collect();
         let expected = [
             ("CS 246", "1269"),
@@ -332,20 +291,14 @@ mod tests {
         // A marked midterm has no due date, and asking for one makes no sense.
         let done = "\"2027-01-20T15:00:00.000Z\"";
         let body = page(
-            &[
-                assignment("1", "null", "null"),
-                assignment("2", "null", done),
-            ],
+            &[assignment("1", "null", "null"), assignment("2", "null", done)],
             &[master("1", "Essay", "null"), master("2", "Midterm", "null")],
             "null",
         );
         let server = server(move |_| response("200 OK", "", &body));
         let (client, base) = client(&server);
         let found = read(&client, &base).await.unwrap().deadlines;
-        let titles: Vec<_> = found
-            .iter()
-            .map(|(_, d)| (d.title.as_str(), d.due_at))
-            .collect();
+        let titles: Vec<_> = found.iter().map(|(_, d)| (d.title.as_str(), d.due_at)).collect();
         assert_eq!(titles, [("Essay", None)]);
     }
 
@@ -356,22 +309,8 @@ mod tests {
             &[master("1", "A1", "null")],
             "\"/api/v2/student/assignments?page=2\"",
         );
-        let second = page(
-            &[assignment("2", "null", "null")],
-            &[master("2", "A2", "null")],
-            "null",
-        );
-        let server = server(move |path| {
-            response(
-                "200 OK",
-                "",
-                if path.contains("page=2") {
-                    &second
-                } else {
-                    &first
-                },
-            )
-        });
+        let second = page(&[assignment("2", "null", "null")], &[master("2", "A2", "null")], "null");
+        let server = server(move |path| response("200 OK", "", if path.contains("page=2") { &second } else { &first }));
         let (client, base) = client(&server);
         assert_eq!(read(&client, &base).await.unwrap().deadlines.len(), 2);
     }
@@ -383,11 +322,7 @@ mod tests {
             (response("401 Unauthorized", "", ""), Problem::SignedOut),
             (response("200 OK", "", "{}"), Problem::Unreadable),
             (
-                response(
-                    "200 OK",
-                    "",
-                    &page(&[assignment("1", "null", "null")], &[], "null"),
-                ),
+                response("200 OK", "", &page(&[assignment("1", "null", "null")], &[], "null")),
                 Problem::Unreadable,
             ),
             (
@@ -406,11 +341,7 @@ mod tests {
             let text = reply.clone();
             let server = server(move |_| reply.clone());
             let (client, base) = client(&server);
-            assert_eq!(
-                read(&client, &base).await.map(|_| ()),
-                Err(expected),
-                "{text}"
-            );
+            assert_eq!(read(&client, &base).await.map(|_| ()), Err(expected), "{text}");
         }
     }
 }

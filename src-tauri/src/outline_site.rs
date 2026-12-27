@@ -40,8 +40,7 @@ struct Row {
 
 impl Row {
     fn listed(self) -> Result<Listed, Problem> {
-        static PATH: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"^/viewer/view/[A-Za-z0-9-]+/?$").unwrap());
+        static PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^/viewer/view/[A-Za-z0-9-]+/?$").unwrap());
         let codes = course_codes(&self.courses);
         Ok(Listed {
             codes: if codes.is_empty() {
@@ -64,21 +63,13 @@ async fn search(access: &Access, base: &Url, words: &str) -> Result<Vec<Row>, Pr
 /// The student's own courses, which the site gives when there is nothing to
 /// search for. It can be empty even for a student with courses.
 pub async fn list(access: &Access, base: &Url) -> Result<Vec<Listed>, Problem> {
-    search(access, base, "")
-        .await?
-        .into_iter()
-        .map(Row::listed)
-        .collect()
+    search(access, base, "").await?.into_iter().map(Row::listed).collect()
 }
 
 /// Whether the student is signed in. The site may answer a visitor with an
 /// empty list, so then its front page has to offer signing out.
 pub async fn signed_in(access: &Access, base: &Url) -> Result<(), Problem> {
-    if !list(access, base).await?.is_empty()
-        || page(access, base, "/viewer/")
-            .await?
-            .contains("/oidc/logout")
-    {
+    if !list(access, base).await?.is_empty() || page(access, base, "/viewer/").await?.contains("/oidc/logout") {
         return Ok(());
     }
     log(|| "  the outline site's front page doesn't offer signing out".into());
@@ -87,12 +78,7 @@ pub async fn signed_in(access: &Access, base: &Url) -> Result<(), Problem> {
 
 /// Looks up one course in one semester, by any of its codes. More than one
 /// answer means that its sections have different outlines.
-pub async fn find(
-    access: &Access,
-    base: &Url,
-    codes: &[String],
-    term: Term,
-) -> Result<Vec<Listed>, Problem> {
+pub async fn find(access: &Access, base: &Url, codes: &[String], term: Term) -> Result<Vec<Listed>, Problem> {
     let is_code = |c: &&String| course_codes(c) == [(*c).clone()];
     for code in codes.iter().filter(is_code) {
         let mut found: Vec<Listed> = vec![];
@@ -119,12 +105,7 @@ pub async fn page(access: &Access, base: &Url, path: &str) -> Result<String, Pro
 }
 
 /// Reads one outline. `Ok(None)` means it gives no dates or marks.
-pub async fn read(
-    access: &Access,
-    base: &Url,
-    path: &str,
-    term: Term,
-) -> Result<Option<Outline>, Problem> {
+pub async fn read(access: &Access, base: &Url, path: &str, term: Term) -> Result<Option<Outline>, Problem> {
     match parse_outline(&page(access, base, path).await?) {
         Ok(outline) if outline.term == term.name() => Ok(Some(outline)),
         Err(OutlineProblem::NoDates) => Ok(None),
@@ -171,10 +152,7 @@ mod tests {
             }
         );
         let paths: Vec<_> = found[1..].iter().map(|l| l.path.as_deref()).collect();
-        assert_eq!(
-            paths, [None; 3],
-            "only this site's outline pages are opened"
-        );
+        assert_eq!(paths, [None; 3], "only this site's outline pages are opened");
     }
 
     #[tokio::test]
@@ -227,9 +205,8 @@ mod tests {
             ("[]", inside, Ok(())),
             ("[]", outside, Err(Problem::SignedOut)),
         ] {
-            let server = TestServer::start(move |path| {
-                response("200 OK", "", if path == "/viewer/" { front } else { list })
-            });
+            let server =
+                TestServer::start(move |path| response("200 OK", "", if path == "/viewer/" { front } else { list }));
             let (access, base) = client(&server);
             assert_eq!(signed_in(&access, &base).await, expected, "{list} {front}");
         }
@@ -244,11 +221,7 @@ mod tests {
             ),
             (response("403 Forbidden", "", ""), Problem::Refused),
             (
-                response(
-                    "200 OK",
-                    "",
-                    r#"[{"term":"soon","courses":"CS 1","title":""}]"#,
-                ),
+                response("200 OK", "", r#"[{"term":"soon","courses":"CS 1","title":""}]"#),
                 Problem::Unreadable,
             ),
             (response("200 OK", "", "{}"), Problem::Unreadable),
@@ -283,20 +256,9 @@ mod tests {
         });
         let (access, base) = client(&server);
         let read = |path, code| read(&access, &base, path, term(code));
-        assert_eq!(
-            read("/viewer/view/a1", "1269")
-                .await
-                .unwrap()
-                .unwrap()
-                .items
-                .len(),
-            8
-        );
+        assert_eq!(read("/viewer/view/a1", "1269").await.unwrap().unwrap().items.len(), 8);
         assert_eq!(read("/viewer/view/b2", "1269").await, Ok(None));
-        assert_eq!(
-            read("/viewer/view/c3", "1269").await,
-            Err(Problem::Unreadable)
-        );
+        assert_eq!(read("/viewer/view/c3", "1269").await, Err(Problem::Unreadable));
         assert_eq!(
             read("/viewer/view/a1", "1271").await,
             Err(Problem::Unreadable),

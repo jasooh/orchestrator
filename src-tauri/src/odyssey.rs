@@ -52,10 +52,7 @@ fn parse(html: &str) -> Result<Vec<Exam>, Problem> {
     if tables.is_empty() {
         return Ok(vec![]);
     }
-    tables
-        .into_iter()
-        .find_map(exams)
-        .ok_or(Problem::Unreadable)
+    tables.into_iter().find_map(exams).ok_or(Problem::Unreadable)
 }
 
 fn css(css: &str) -> Selector {
@@ -63,10 +60,7 @@ fn css(css: &str) -> Selector {
 }
 
 fn words(e: ElementRef) -> String {
-    e.text()
-        .flat_map(str::split_whitespace)
-        .collect::<Vec<_>>()
-        .join(" ")
+    e.text().flat_map(str::split_whitespace).collect::<Vec<_>>().join(" ")
 }
 
 /// Nothing, or a way to say that it is not known yet.
@@ -79,11 +73,7 @@ fn known(text: String) -> Option<String> {
 fn exams(table: ElementRef) -> Option<Vec<Exam>> {
     let (rows, cells) = (css("tr"), css("th, td"));
     let mut rows = table.select(&rows);
-    let heading: Vec<String> = rows
-        .next()?
-        .select(&cells)
-        .map(|c| words(c).to_lowercase())
-        .collect();
+    let heading: Vec<String> = rows.next()?.select(&cells).map(|c| words(c).to_lowercase()).collect();
     let column = |name: &str| heading.iter().position(|h| h == name);
     let (exam, when) = (column("exam")?, column("when")?);
 
@@ -105,8 +95,7 @@ fn exams(table: ElementRef) -> Option<Vec<Exam>> {
 
         let name = known(words(cell(exam)?.2))?;
         let (codes, title) = split_name(&name);
-        let (due_at, all_day, ends_at) =
-            cell(when).map_or((None, false, None), |c| times(&words(c.2)));
+        let (due_at, all_day, ends_at) = cell(when).map_or((None, false, None), |c| times(&words(c.2)));
         let mut sitting = Sitting {
             ends_at,
             sequence: text("sequence"),
@@ -144,8 +133,7 @@ fn exams(table: ElementRef) -> Option<Vec<Exam>> {
 /// "CS 136 Midterm 1" is the course and the name.
 fn split_name(name: &str) -> (Vec<String>, String) {
     static CODES: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^[A-Z]{2,8} ?\d{3}[A-Z]?(?:\s*[/,&]\s*[A-Z]{2,8} ?\d{3}[A-Z]?)*\b\s*[-:]?\s*")
-            .unwrap()
+        Regex::new(r"^[A-Z]{2,8} ?\d{3}[A-Z]?(?:\s*[/,&]\s*[A-Z]{2,8} ?\d{3}[A-Z]?)*\b\s*[-:]?\s*").unwrap()
     });
     match CODES.find(name) {
         Some(found) => {
@@ -163,8 +151,7 @@ fn split_name(name: &str) -> (Vec<String>, String) {
 /// the end.
 fn times(text: &str) -> (Option<DateTime<Utc>>, bool, Option<DateTime<Utc>>) {
     static WHEN: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(\d{4}-\d{2}-\d{2})(?:\s+(\d{1,2}:\d{2})(?:\s*[–—-]\s*(\d{1,2}:\d{2}))?)?$")
-            .unwrap()
+        Regex::new(r"^(\d{4}-\d{2}-\d{2})(?:\s+(\d{1,2}:\d{2})(?:\s*[–—-]\s*(\d{1,2}:\d{2}))?)?$").unwrap()
     });
     let Some(found) = WHEN.captures(text) else {
         return (None, false, None);
@@ -219,8 +206,7 @@ pub fn share_names(exams: &[Deadline], others: &mut [Deadline]) {
                             && number(&d.title) == number(&exam.title)
                     }
                 };
-                let mut found = (0..others.len())
-                    .filter(|&i| !used[i] && same(&others[i]) && matches(&others[i]));
+                let mut found = (0..others.len()).filter(|&i| !used[i] && same(&others[i]) && matches(&others[i]));
                 if let (Some(i), None) = (found.next(), found.next()) {
                     used[i] = true;
                     others[i].title = exam.title.clone();
@@ -275,10 +261,7 @@ mod tests {
         );
         let s = exam.deadline.sitting.unwrap();
         assert_eq!(s.directions, ["Go to the PAC", "Find seat UP Z-99"]);
-        assert_eq!(
-            (s.room, s.seat, s.sequence.as_deref()),
-            (None, None, Some("Xy34"))
-        );
+        assert_eq!((s.room, s.seat, s.sequence.as_deref()), (None, None, Some("Xy34")));
     }
 
     #[test]
@@ -307,9 +290,7 @@ mod tests {
     async fn an_empty_schedule_differs_from_a_failure() {
         let schedule = "<h1>Assessment Schedule (someone)</h1>";
         let none = format!("{schedule}<p>No assessments are currently scheduled.</p>");
-        let changed = format!(
-            "{schedule}<table><tr><th>Test</th><th>Time</th></tr><tr><td>1</td></tr></table>"
-        );
+        let changed = format!("{schedule}<table><tr><th>Test</th><th>Time</th></tr><tr><td>1</td></tr></table>");
         for (body, expected) in [
             (none.as_str(), Ok(vec![])),
             (changed.as_str(), Err(Problem::Unreadable)),
@@ -356,10 +337,7 @@ mod tests {
             ("Quiz 1", "Quiz #1"),
         ] {
             assert_eq!(
-                joined(
-                    vec![exam(ours, FEB3_LATE)],
-                    vec![outline("1", theirs, None)]
-                ),
+                joined(vec![exam(ours, FEB3_LATE)], vec![outline("1", theirs, None)]),
                 [format!("{ours} 2")]
             );
         }
@@ -376,17 +354,8 @@ mod tests {
 
     #[test]
     fn different_work_is_not_joined() {
-        for theirs in [
-            "Final project",
-            "Midterm 2",
-            "Quiz 1",
-            "Assignment 1",
-            "Midterm review",
-        ] {
-            let found = joined(
-                vec![exam("Midterm 1", FEB3_LATE)],
-                vec![outline("1", theirs, None)],
-            );
+        for theirs in ["Final project", "Midterm 2", "Quiz 1", "Assignment 1", "Midterm review"] {
+            let found = joined(vec![exam("Midterm 1", FEB3_LATE)], vec![outline("1", theirs, None)]);
             assert_eq!(found.len(), 2, "{theirs}");
         }
         let project = joined(

@@ -101,7 +101,7 @@ impl Bench {
     }
 
     fn check(&self, args: &Value) -> Result<Value, Failure> {
-        let db = desk(&self.folder)?;
+        let db = desk(&self.folder, &Key([0; 32]))?;
         let term = semester(&db)?.ok_or(Failure::NoSemester)?;
         let only = args["only"].as_str();
         let mut result = Check {
@@ -190,7 +190,7 @@ impl Bench {
         fn read<T: DeserializeOwned>(v: &Value) -> Result<T, Failure> {
             serde_json::from_value(v.clone()).map_err(|e| Failure::Internal(e.to_string()))
         }
-        let db = || desk(&self.folder);
+        let db = || desk(&self.folder, &Key([0; 32]));
         Ok(match name {
             "bench_reset" => {
                 let _ = std::fs::remove_dir_all(&self.folder);
@@ -241,18 +241,13 @@ impl Bench {
                 }
                 let list: Option<CourseList> = json_setting(&db, COURSES)?;
                 let choices = json_setting(&db, CHOICES)?;
-                json!(list.map(|l| courses::semesters(
-                    &l,
-                    &choices,
-                    "2027-02-01T12:00:00Z".parse().unwrap()
-                )))
+                json!(list.map(|l| courses::semesters(&l, &choices, "2027-02-01T12:00:00Z".parse().unwrap())))
             }
             "choose_semester" => {
                 let db = db()?;
                 choose(
                     &db,
-                    Term::from_code(args["term"].as_str().unwrap_or_default())
-                        .ok_or(Failure::NoSemester)?,
+                    Term::from_code(args["term"].as_str().unwrap_or_default()).ok_or(Failure::NoSemester)?,
                     read(&args["courses"])?,
                 )?;
                 json!(read_saved(&db)?)
@@ -280,12 +275,7 @@ fn answer(bench: &mut Bench, stream: &mut TcpStream) -> std::io::Result<()> {
         Err(e) => json!({ "error": e }),
     };
     stream.write_all(
-        crate::test_server::response(
-            "200 OK",
-            "Content-Type: application/json\r\n",
-            &reply.to_string(),
-        )
-        .as_bytes(),
+        crate::test_server::response("200 OK", "Content-Type: application/json\r\n", &reply.to_string()).as_bytes(),
     )
 }
 
@@ -353,8 +343,7 @@ mod random {
         json!({ "courses": ["CS 136"], "items": items, "failing": failing })
     }
     fn same(a: &Value, b: &Value) -> bool {
-        a["day"] == b["day"]
-            && (a["time"] == b["time"] || a["time"].is_null() || b["time"].is_null())
+        a["day"] == b["day"] && (a["time"] == b["time"] || a["time"].is_null() || b["time"].is_null())
     }
     fn of<'a>(entries: &'a [Value], title: &str) -> Vec<&'a Value> {
         entries.iter().filter(|e| e["title"] == title).collect()
@@ -372,8 +361,7 @@ mod random {
     }
 
     fn semester(seed: u64) {
-        let folder =
-            std::env::temp_dir().join(format!("planner random {} {seed}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("planner random {} {seed}", std::process::id()));
         let mut bench = Bench {
             folder: folder.clone(),
             sites: Sites::default(),
@@ -385,18 +373,11 @@ mod random {
             dates.insert((t, dice.roll(2)), Some(dice.when()));
         }
         let mut log: Vec<String> = vec![];
-        let run = |bench: &mut Bench, name: &str, args: Value| {
-            bench.run(name, &args).map_err(|e| json!(e))
-        };
+        let run = |bench: &mut Bench, name: &str, args: Value| bench.run(name, &args).map_err(|e| json!(e));
         let start = |bench: &mut Bench, dates: &Dates| {
             run(bench, "bench_sites", sites(dates, None)).unwrap();
             run(bench, "semesters", json!({ "replace": false })).unwrap();
-            run(
-                bench,
-                "choose_semester",
-                json!({ "term": "1271", "courses": {} }),
-            )
-            .unwrap();
+            run(bench, "choose_semester", json!({ "term": "1271", "courses": {} })).unwrap();
             run(bench, "check", json!({ "missing": false, "only": null })).unwrap();
         };
         start(&mut bench, &dates);
@@ -441,12 +422,7 @@ mod random {
                 let fails = [None, None, None, Some("Assignments"), Some("Outline")][dice.roll(5)];
                 log.push(format!("check {dates:?} without {fails:?}"));
                 run(&mut bench, "bench_sites", sites(&dates, fails)).unwrap();
-                let checked = run(
-                    &mut bench,
-                    "check",
-                    json!({ "missing": false, "only": null }),
-                )
-                .unwrap();
+                let checked = run(&mut bench, "check", json!({ "missing": false, "only": null })).unwrap();
                 let told = |e: &Value| {
                     checked["checked"]["news"]
                         .as_array()
@@ -479,10 +455,9 @@ mod random {
                     // Whatever is another date than before is told.
                     for e in &now {
                         let was = of(&before, title);
-                        let news =
-                            !e["when"].is_null() && !was.iter().any(|b| b["when"] == e["when"]);
-                        let asks = !e["clash"].as_array().unwrap().is_empty()
-                            && !was.iter().any(|b| b["clash"] == e["clash"]);
+                        let news = !e["when"].is_null() && !was.iter().any(|b| b["when"] == e["when"]);
+                        let asks =
+                            !e["clash"].as_array().unwrap().is_empty() && !was.iter().any(|b| b["clash"] == e["clash"]);
                         assert!(
                             told(e) || !(news || asks),
                             "{}",
@@ -499,11 +474,7 @@ mod random {
                         );
                     }
                     if let Some(w) = hers.get(title) {
-                        assert!(
-                            now.iter().any(|e| same(&e["when"], w)),
-                            "{}",
-                            say("her date is gone")
-                        );
+                        assert!(now.iter().any(|e| same(&e["when"], w)), "{}", say("her date is gone"));
                     }
                     for (s, w) in said(&fresh, t) {
                         // Another site saying what she had already seen is no news.
@@ -512,15 +483,8 @@ mod random {
                             all.iter().any(|(x, y)| (*x == s || !spoke) && same(y, &w))
                         });
                         let shown = now.iter().any(|e| {
-                            let among = |list: &Value| {
-                                list.as_array()
-                                    .unwrap()
-                                    .iter()
-                                    .any(|x| same(&x["when"], &w))
-                            };
-                            same(&e["when"], &w)
-                                || among(&e["clash"])
-                                || (among(&e["two"]) && e["open"] == true)
+                            let among = |list: &Value| list.as_array().unwrap().iter().any(|x| same(&x["when"], &w));
+                            same(&e["when"], &w) || among(&e["clash"]) || (among(&e["two"]) && e["open"] == true)
                         });
                         assert!(
                             known || shown,
@@ -537,10 +501,7 @@ mod random {
                 continue;
             }
             let e = before[dice.roll(before.len())].clone();
-            let title = *TITLES
-                .iter()
-                .find(|t| e["title"] == **t)
-                .expect("a known title");
+            let title = *TITLES.iter().find(|t| e["title"] == **t).expect("a known title");
             let t = TITLES.iter().position(|x| *x == title).unwrap();
             let day = format!("2027-02-{:02}", 10 + dice.roll(12));
             let action = match dice.roll(13) {
@@ -573,10 +534,7 @@ mod random {
                     "change",
                     json!({ "id": e["id"], "mark": "old", "action": action }),
                 );
-                assert!(
-                    old.is_err(),
-                    "seed {seed}: an old answer was taken: {action}"
-                );
+                assert!(old.is_err(), "seed {seed}: an old answer was taken: {action}");
             }
             let done = run(
                 &mut bench,
@@ -586,10 +544,7 @@ mod random {
             let after = entries(&mut bench);
             let done = match done {
                 Err(_) => {
-                    assert_eq!(
-                        before, after,
-                        "seed {seed}: refused, but something changed: {action}"
-                    );
+                    assert_eq!(before, after, "seed {seed}: refused, but something changed: {action}");
                     continue;
                 }
                 Ok(done) => done,
@@ -632,12 +587,7 @@ mod random {
                 "ask" | "refuse" | "keep" => {
                     assert_eq!(changed["when"], e["when"], "{}", say("the date moved"))
                 }
-                "approve" => assert_eq!(
-                    changed["when"]["day"],
-                    e["ask"]["day"],
-                    "{}",
-                    say("not approved")
-                ),
+                "approve" => assert_eq!(changed["when"]["day"], e["ask"]["day"], "{}", say("not approved")),
                 "date" => assert!(
                     same(&changed["when"], &action["date"]["when"]),
                     "{}",
@@ -669,10 +619,7 @@ mod random {
                 "extend" | "approve" | "keep" | "date" | "use" => {
                     // The date of the only site that gives one is not hers. It
                     // moves along with the site, and the check says so.
-                    if changed["was"].is_null()
-                        && changed["ext"].is_null()
-                        && changed["picked"] == false
-                    {
+                    if changed["was"].is_null() && changed["ext"].is_null() && changed["picked"] == false {
                         hers.remove(title);
                     } else {
                         hers.insert(title, changed["when"].clone());
@@ -689,10 +636,7 @@ mod random {
                 }
                 "end_extension" | "unanswer" | "restore" => {
                     hers.remove(title);
-                    if changed["was"].is_null()
-                        && changed["ext"].is_null()
-                        && changed["picked"] == false
-                    {
+                    if changed["was"].is_null() && changed["ext"].is_null() && changed["picked"] == false {
                         seen.remove(title);
                     }
                 }

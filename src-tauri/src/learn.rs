@@ -95,9 +95,7 @@ impl Learn {
         struct Availability {
             end_date: Option<DateTime<Utc>>,
         }
-        let folders: Vec<Folder> = self
-            .list(&format!("{}/dropbox/folders/", course.org_unit_id))
-            .await?;
+        let folders: Vec<Folder> = self.list(&format!("{}/dropbox/folders/", course.org_unit_id)).await?;
         Ok(folders
             .into_iter()
             .filter(|f| !f.is_hidden)
@@ -121,9 +119,7 @@ impl Learn {
             due_date: Option<DateTime<Utc>>,
             end_date: Option<DateTime<Utc>>,
         }
-        let quizzes: Vec<Quiz> = self
-            .list(&format!("{}/quizzes/", course.org_unit_id))
-            .await?;
+        let quizzes: Vec<Quiz> = self.list(&format!("{}/quizzes/", course.org_unit_id)).await?;
         Ok(quizzes
             .into_iter()
             .filter(|q| q.is_active)
@@ -136,11 +132,7 @@ impl Learn {
     }
 
     /// Finds exams and other dates that are only in the calendar.
-    pub async fn calendar(
-        &self,
-        courses: &[Course],
-        now: DateTime<Utc>,
-    ) -> Result<Vec<Deadline>, Problem> {
+    pub async fn calendar(&self, courses: &[Course], now: DateTime<Utc>) -> Result<Vec<Deadline>, Problem> {
         let time = |t: DateTime<Utc>| t.to_rfc3339_opts(SecondsFormat::Millis, true);
         let (from, to) = (time(now - Days::new(14)), time(now + Days::new(240)));
         let mut found = vec![];
@@ -178,20 +170,12 @@ impl Learn {
             let items: Vec<Item> = self
                 .list(&format!("content/myItems/?orgUnitIdsCSV={}", ids(batch)))
                 .await?;
-            for i in items
-                .into_iter()
-                .filter(|i| i.due_date.is_some() && !i.is_exempt)
-            {
+            for i in items.into_iter().filter(|i| i.due_date.is_some() && !i.is_exempt) {
                 let course = i.org_unit_id.find(batch)?;
                 found.push(Deadline {
                     due_at: i.due_date,
                     closes_at: i.end_date,
-                    ..undated(
-                        Source::LearnContent,
-                        i.item_id.to_string(),
-                        course,
-                        &i.item_name,
-                    )
+                    ..undated(Source::LearnContent, i.item_id.to_string(), course, &i.item_name)
                 });
             }
         }
@@ -211,10 +195,7 @@ impl Learn {
                 objects: Vec<T>,
             },
         }
-        let mut url = join(
-            &self.base,
-            &format!("/d2l/api/le/{}/{path}", self.versions.le),
-        )?;
+        let mut url = join(&self.base, &format!("/d2l/api/le/{}/{path}", self.versions.le))?;
         let mut found = vec![];
         for _ in 0..MAX_PAGES {
             match get_json(&self.access, url, JSON).await? {
@@ -348,10 +329,7 @@ impl Event {
     /// `None` for opening times, and for events that are not course work.
     fn deadline(self, course: &Course) -> Option<Deadline> {
         static WORK: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(
-                r"(?i)\b(exams?|midterms?|finals?|tests?|quiz(zes)?|due|deadline|assignments?)\b",
-            )
-            .unwrap()
+            Regex::new(r"(?i)\b(exams?|midterms?|finals?|tests?|quiz(zes)?|due|deadline|assignments?)\b").unwrap()
         });
         let (title, by_title) = entry_kind(self.title.trim());
         let kind = match self.event_type {
@@ -391,10 +369,7 @@ impl Event {
 /// Midnight in Toronto at the start of a day such as "2027-02-03T00:00:00.000".
 fn toronto_day(text: &str) -> Option<DateTime<Utc>> {
     let day: NaiveDate = text.get(..10)?.parse().ok()?;
-    let start = day
-        .and_time(NaiveTime::MIN)
-        .and_local_timezone(Toronto)
-        .single()?;
+    let start = day.and_time(NaiveTime::MIN).and_local_timezone(Toronto).single()?;
     Some(start.with_timezone(&Utc))
 }
 
@@ -417,9 +392,7 @@ pub(crate) mod testing {
     }
 
     pub fn enrolment(id: u64, name: &str, access: &str) -> String {
-        format!(
-            r#"{{"OrgUnit":{{"Id":{id},"Name":"{name}","Code":"x_{id}"}},"Access":{{{access}}}}}"#
-        )
+        format!(r#"{{"OrgUnit":{{"Id":{id},"Name":"{name}","Code":"x_{id}"}},"Access":{{{access}}}}}"#)
     }
 
     pub const OPEN: &str = r#""IsActive":true,"CanAccess":true,"StartDate":null,"EndDate":null"#;
@@ -466,15 +439,7 @@ mod tests {
             let first = enrolments(&[enrolment(11, "CS 136 - Winter 2027", OPEN)])
                 .replace("\"HasMoreItems\":false", "\"HasMoreItems\":true");
             let second = enrolments(&[enrolment(12, "Co-op Community", OPEN)]);
-            response(
-                "200 OK",
-                "",
-                if path.contains("bookmark=9") {
-                    &second
-                } else {
-                    &first
-                },
-            )
+            response("200 OK", "", if path.contains("bookmark=9") { &second } else { &first })
         });
         let found = learn_at(&server).list_courses(now()).await.unwrap();
         let codes: Vec<_> = found.iter().map(|c| c.code.as_str()).collect();
@@ -490,23 +455,17 @@ mod tests {
         ]);
         let server = TestServer::start(move |_| response("200 OK", "", &body));
         let found = learn_at(&server).list_courses(now()).await.unwrap();
-        assert_eq!(
-            (found[0].term, found[1].term),
-            (Term::from_code("1271"), None)
-        );
+        assert_eq!((found[0].term, found[1].term), (Term::from_code("1271"), None));
     }
 
     #[tokio::test]
     async fn a_page_that_repeats_is_an_error_not_a_loop() {
         let server = TestServer::start(|_| {
-            let page = enrolments(&[enrolment(11, "CS 136", OPEN)])
-                .replace("\"HasMoreItems\":false", "\"HasMoreItems\":true");
+            let page =
+                enrolments(&[enrolment(11, "CS 136", OPEN)]).replace("\"HasMoreItems\":false", "\"HasMoreItems\":true");
             response("200 OK", "", &page)
         });
-        assert_eq!(
-            learn_at(&server).list_courses(now()).await,
-            Err(Problem::Unreadable)
-        );
+        assert_eq!(learn_at(&server).list_courses(now()).await, Err(Problem::Unreadable));
     }
 
     #[tokio::test]
@@ -524,10 +483,7 @@ mod tests {
             (access(false, past, "null"), When::Closed),
             (access(false, future, "null"), When::OpensLater(Some(opens))),
             (access(true, future, "null"), When::OpensLater(Some(opens))),
-            (
-                OPEN.replace("\"IsActive\":true", "\"IsActive\":false"),
-                When::Older,
-            ),
+            (OPEN.replace("\"IsActive\":true", "\"IsActive\":false"), When::Older),
         ] {
             let body = enrolments(&[enrolment(11, "CS 136", &access)]);
             let server = TestServer::start(move |_| response("200 OK", "", &body));
@@ -552,10 +508,7 @@ mod tests {
         assert!(server
             .next_request()
             .contains("get /d2l/api/le/1.80/11/dropbox/folders/ "));
-        let shown = found[0]
-            .due_at
-            .unwrap()
-            .with_timezone(&chrono_tz::America::Toronto);
+        let shown = found[0].due_at.unwrap().with_timezone(&chrono_tz::America::Toronto);
         assert_eq!(shown.to_string(), "2027-02-03 23:59:00 EST");
     }
 
@@ -578,21 +531,10 @@ mod tests {
         let first = quiz(1, "\"/d2l/api/le/1.80/11/quizzes/?bookmark=1\"");
         let second = quiz(2, "null");
         let server = TestServer::start(move |path| {
-            response(
-                "200 OK",
-                "",
-                if path.contains("bookmark") {
-                    &second
-                } else {
-                    &first
-                },
-            )
+            response("200 OK", "", if path.contains("bookmark") { &second } else { &first })
         });
         let found = learn_at(&server).quizzes(&cs136()).await.unwrap();
-        let ids: Vec<_> = found
-            .iter()
-            .map(|d| (d.source, d.source_id.as_str()))
-            .collect();
+        let ids: Vec<_> = found.iter().map(|d| (d.source, d.source_id.as_str())).collect();
         assert_eq!(ids, [(Source::LearnQuiz, "1"), (Source::LearnQuiz, "2")]);
     }
 
@@ -601,10 +543,7 @@ mod tests {
         let other = TestServer::start(|_| response("200 OK", "", r#"{"Next":null,"Objects":[]}"#));
         let body = format!(r#"{{"Next":"{}/next","Objects":[]}}"#, other.url);
         let server = TestServer::start(move |_| response("200 OK", "", &body));
-        assert_eq!(
-            learn_at(&server).quizzes(&cs136()).await,
-            Err(Problem::Unreadable)
-        );
+        assert_eq!(learn_at(&server).quizzes(&cs136()).await, Err(Problem::Unreadable));
     }
 
     #[tokio::test]
@@ -689,10 +628,7 @@ mod tests {
                 "\"StartDateTime\":null",
             )
             .replace("\"IsAllDayEvent\":false", "\"IsAllDayEvent\":true")
-            .replace(
-                "\"StartDay\":null",
-                "\"StartDay\":\"2027-02-03T00:00:00.000\"",
-            );
+            .replace("\"StartDay\":null", "\"StartDay\":\"2027-02-03T00:00:00.000\"");
         let found = calendar(&[all_day]).await;
         assert_eq!((found[0].due_at, found[0].all_day), (at(FEB3_DAY), true));
     }
