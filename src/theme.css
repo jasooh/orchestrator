@@ -40,7 +40,8 @@
     cursor: default;
   }
   input,
-  .words {
+  .words,
+  [contenteditable] {
     user-select: text;
     -webkit-user-select: text;
   }
@@ -78,20 +79,10 @@
     color: var(--color-alert);
   }
 }
-/* Always the same width, so that nothing moves when there is more to see. */
+/* It scrolls, but shows no bar. */
 @utility scrolls {
-  overflow-y: scroll;
-  &::-webkit-scrollbar {
-    width: 10px;
-  }
-  &::-webkit-scrollbar-thumb {
-    border: 2px solid transparent;
-    border-radius: 5px;
-    background: var(--color-rule) content-box;
-  }
-  &::-webkit-scrollbar-thumb:hover {
-    background-color: var(--color-bar);
-  }
+  overflow-y: auto;
+  scrollbar-width: none;
 }
 /* The box to hit is larger than the word. */
 @utility reach {
@@ -104,4 +95,27 @@
 }
 @utility slant {
   clip-path: polygon(calc(100% - 378px) 0, 100% 0, 100% 100%, calc(100% - 460px) 100%);
+}
+
+/* What the notes editor writes. */
+.notes {
+  height: 100%;
+  padding: 16px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.notes:focus-visible {
+  outline-offset: -2px;
+  border-radius: 0 0 6px 6px;
+}
+.notes ul {
+  list-style: disc;
+  padding-left: 20px;
+}
+.notes li {
+  padding: 2px 0;
+}
+.notes ul + p {
+  margin-top: 16px;
 }

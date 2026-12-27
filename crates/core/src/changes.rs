@@ -77,6 +77,17 @@ fn insert(db: &Connection, kind: &str, item: &str, field: &str, value: &Value, n
     Ok(())
 }
 
+/// Drops the last change if it was to the same thing and made since then, for
+/// text that is saved while it is typed. Once there is another device, only what
+/// it hasn't been sent may go.
+pub fn replace_recent(db: &Connection, kind: &str, item: &str, since: DateTime<Utc>) -> Result<()> {
+    db.execute(
+        "DELETE FROM changes WHERE seq = (SELECT max(seq) FROM changes) AND kind = ?1 AND item = ?2 AND at > ?3",
+        params![kind, item, since],
+    )?;
+    Ok(())
+}
+
 /// Everything after `seq`, oldest first.
 pub fn since(db: &Connection, seq: i64) -> Result<Vec<Change>> {
     db.prepare("SELECT seq, device, at, kind, item, field, value FROM changes WHERE seq > ?1 ORDER BY seq")?

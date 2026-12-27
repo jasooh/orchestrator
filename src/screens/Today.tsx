@@ -34,7 +34,7 @@ export const Today = () => {
   const out = saved.sources.filter((s) => s.problem === "SignedOut");
 
   const today = useDays(now.day, now.day)?.[0].items ?? [];
-  const ahead = today.filter((i) => !i.done && (i.start ? (i.end ?? i.start) > now.time : i.kind === "event"));
+  const ahead = today.filter((i) => !i.done && (i.start ? (i.end ?? i.start) > now.time : i.kind === "event" || i.kind === "date"));
   // Being free until the next thing needs no line.
   const first = ahead.findIndex((i) => i.kind !== "free");
   const rest = first < 0 ? [] : ahead.filter((i, n) => n >= first || i.kind !== "free");

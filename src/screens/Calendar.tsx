@@ -1,18 +1,23 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { api, type DayItem } from "../api.ts";
 import { Button } from "../components/ui/button.tsx";
 import { dayNumber, firstOf, lastOf, long, mondayOf, monthDay, monthName, plus, weekday } from "../dates.ts";
 import { DayList } from "../parts/DayList.tsx";
+import { Typed, written } from "../parts/Typed.tsx";
 import { Figure, Screen } from "../parts/Shell.tsx";
 import { useDays, usePlanner } from "../state.tsx";
 
-type Kind = "school" | "events";
-const kindOf = (i: DayItem): Kind => (i.kind === "event" ? "events" : "school");
+const kinds = ["school", "relationship", "events"] as const;
+type Kind = (typeof kinds)[number];
+const kindOf = (i: DayItem): Kind => (i.kind === "event" ? "events" : i.kind === "date" ? "relationship" : "school");
 const count = (n: number, one: string, many = `${one}s`) => n > 0 && `${n} ${n === 1 ? one : many}`;
 const MOST = 3;
 
 const Dot = ({ kind }: { kind: Kind }) => (
-  <i aria-hidden className={`size-2 shrink-0 bg-current ${kind === "events" ? "rounded-full" : "rounded-[2px]"}`} />
+  <i
+    aria-hidden
+    className={`size-2 shrink-0 ${{ school: "rounded-[2px] bg-current", relationship: "rounded-full border-2 border-current", events: "rounded-full bg-current" }[kind]}`}
+  />
 );
 
 export const Calendar = () => {
@@ -68,7 +73,7 @@ export const Calendar = () => {
       panel={<Panel key={day} day={day} items={at(day).filter(seen)} all={at(day)} />}
     >
       <div role="group" aria-label="Show" className="mb-3.5 flex shrink-0 gap-2">
-        {(["school", "events"] as const).map((k) => (
+        {kinds.map((k) => (
           <button
             key={k}
             type="button"
@@ -136,6 +141,7 @@ const Panel = ({ day, items, all }: { day: string; items: DayItem[]; all: DayIte
     count(many("class"), "class", "classes"),
     many("due") > 0 && `${many("due")} due`,
     count(many("exam"), "exam"),
+    count(many("date"), "date"),
     count(many("event"), "event"),
   ];
   return (
@@ -169,51 +175,21 @@ const Events = ({ day, items }: { day: string; items: DayItem[] }) => {
   );
 };
 
-// Where to go on typing after a new line is saved.
-let goOn = false;
-
 const Line = ({ id, text, day, weekly }: { id: number | null; text: string; day: string; weekly: boolean }) => {
   const { saved, attempt, say } = usePlanner();
-  const [value, setValue] = useState(text);
-  const field = useRef<HTMLInputElement>(null);
-  useEffect(() => setValue(text), [text]);
-  useEffect(() => {
-    if (id === null && goOn) field.current?.focus();
-    if (id === null) goOn = false;
-  }, []);
-  const save = () => {
-    const now = value.trim();
-    if (now === text) return setValue(text);
-    void attempt(async () => {
+  const save = (now: string) =>
+    attempt(async () => {
       const next = await api.event(id, day, now);
       const mine = id ?? next.events.find((e) => !saved.events.some((o) => o.id === e.id))?.id;
       const start = saved.events.find((e) => e.id === id)?.day ?? day;
-      if (mine !== undefined)
-        say({ text: `${now || text} ${id === null ? "added" : now ? "saved" : "deleted"}`, undo: () => api.event(mine, start, text) });
+      if (mine !== undefined) say({ text: written(text, now), undo: () => api.event(mine, start, text) });
       return next;
     });
-  };
   const skip = () =>
     attempt(() => api.skip(id!, day, true), { text: `${text}: ${monthDay(day)} skipped`, undo: () => api.skip(id!, day, false) });
   return (
     <div className="flex h-[45px] items-center gap-3 border-t border-rule">
-      <input
-        ref={field}
-        value={value}
-        placeholder="New event"
-        aria-label={id === null ? "New event" : `Event: ${text}`}
-        maxLength={200}
-        onChange={(e) => setValue(e.target.value)}
-        onBlur={save}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") setValue(text);
-          if (e.key === "Enter") {
-            goOn = id === null && !!value.trim();
-            e.currentTarget.blur();
-          }
-        }}
-        className="h-full min-w-0 flex-1 bg-transparent font-semibold focus-visible:outline-0"
-      />
+      <Typed text={text} name="Event" empty="New event" save={save} />
       {weekly && (
         <button
           type="button"

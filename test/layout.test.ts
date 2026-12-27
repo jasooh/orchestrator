@@ -21,16 +21,31 @@ before(async () => {
   full.meetings!["CS 241"] = [lecture, { ...lecture, section: "002", days: [1, 3] }];
   await bench.seed(dayBefore(), full);
   await bench.call("set_event", { id: null, day: "2027-02-04", text: "Volleyball with everybody from the residence 7 pm weekly" });
+  const today = "2027-02-04";
+  for (const [kind, text] of [
+    ["date", "Anniversary Jun 12"],
+    ["date", "Dinner with both families at the place by the river that is always full Feb 4 7 pm"],
+    ["date", "No idea when"],
+    ["watch", "Allergic to peanuts"],
+    ["watch", "Being late, above all when nobody has said that it will be late, and by how much, and also why"],
+  ])
+    await bench.call("write_line", { kind, id: null, text, today });
+  await bench.call("set_note", { text: "<p><strong>Coffee</strong></p><ul><li><p>Oat milk latte</p></li></ul>" });
 });
 after(() => bench.stop());
 
-const names = ["Today", "School", "Calendar", "Settings"];
+const names = ["Today", "School", "Calendar", "Relationship", "Settings"];
 const go = (page: Page, name: string) => page.getByRole("navigation").getByRole("button", { name }).click();
 
 /** Text that is cut off, though nothing says so with "…", and boxes that stick out. */
 const cut = (page: Page) =>
   page.evaluate(() => {
     const bad: string[] = [];
+    for (const box of document.querySelectorAll<HTMLElement>("body *")) {
+      const { overflowY, borderLeftWidth, borderRightWidth } = getComputedStyle(box);
+      const bar = box.offsetWidth - box.clientWidth - parseFloat(borderLeftWidth) - parseFloat(borderRightWidth);
+      if (/auto|scroll/.test(overflowY) && bar > 1) bad.push(`${box.tagName} shows a scroll bar`);
+    }
     for (const box of [document.documentElement, ...document.querySelectorAll("main, aside")])
       if (box.scrollWidth > box.clientWidth) bad.push(`${box.tagName} scrolls sideways by ${box.scrollWidth - box.clientWidth}`);
     for (const area of document.querySelectorAll("main, aside")) {
@@ -148,7 +163,7 @@ test("everything can be reached with the keyboard", async () => {
     await go(page, name);
     await page.waitForTimeout(150);
     const all = await page.evaluate(() => {
-      const can = [...document.querySelectorAll<HTMLElement>("button, input, select, [role=slider]")].filter(
+      const can = [...document.querySelectorAll<HTMLElement>("button, input, select, [role=slider], [contenteditable=true]")].filter(
         (e) => !e.matches(":disabled, [tabindex='-1'], [data-day]") && e.checkVisibility(),
       );
       can.forEach((e, i) => (e.dataset.n = String(i)));
@@ -162,7 +177,7 @@ test("everything can be reached with the keyboard", async () => {
         const e = document.activeElement as HTMLElement,
           r = e.getBoundingClientRect(),
           s = getComputedStyle(e);
-        const line = e.closest("[aria-label=Events]") && e.matches("input");
+        const line = e.closest("[aria-label=Events], [aria-label=Dates], [aria-label='Watch out for']") && e.matches("input");
         return {
           n: e.dataset.n,
           shown: r.bottom > 0 && r.top < innerHeight,

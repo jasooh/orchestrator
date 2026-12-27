@@ -12,7 +12,7 @@ const side = (i: DayItem) => {
 
 /** A day from morning to night. What is for school opens it. */
 export const DayList = ({ items, urgent, wide }: { items: DayItem[]; urgent: boolean; wide?: boolean }) => {
-  const { edit } = usePlanner();
+  const { edit, go } = usePlanner();
   return (
     <ul>
       {items.map((i, n) => {
@@ -34,11 +34,15 @@ export const DayList = ({ items, urgent, wide }: { items: DayItem[]; urgent: boo
           </>
         );
         const row = `flex items-center ${wide ? "min-h-[34px]" : "min-h-10"} ${now ? "-mx-2 w-[calc(100%+16px)] rounded bg-row px-2" : "w-full"}`;
-        const opens = (i.kind === "due" || i.kind === "exam") && i.id;
+        const opens = (i.kind === "due" || i.kind === "exam" || i.kind === "date") && i.id;
         return (
           <li key={`${i.kind} ${i.id} ${n}`}>
             {opens ? (
-              <button type="button" className={`${row} hover:[&>span:nth-child(3)]:underline`} onClick={() => edit(i.id)}>
+              <button
+                type="button"
+                className={`${row} hover:[&>span:nth-child(3)]:underline`}
+                onClick={() => (i.kind === "date" ? go("relationship") : edit(i.id))}
+              >
                 {inside}
               </button>
             ) : (

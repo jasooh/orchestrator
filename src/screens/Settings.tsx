@@ -117,6 +117,7 @@ export const Settings = () => {
           <Times name="Assignments" value={now.assignment.map((minutes) => ({ minutes }))} set={(v) => put({ assignment: v.map(plain) })} />
           <Times name="Worth 15% or more" value={now.heavy.map((minutes) => ({ minutes }))} set={(v) => put({ heavy: v.map(plain) })} />
           <Times name="Exams" evening value={now.exam} set={(exam) => put({ exam })} />
+          <Times name="Relationship dates" evening value={now.dates} set={(dates) => put({ dates })} />
           <Clock
             name="Daily summary"
             on={now.summary !== null}

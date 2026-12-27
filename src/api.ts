@@ -75,9 +75,22 @@ export type Saved = {
   standings: Record<string, Aim>;
   unreadable: [string, string][];
   events: { id: number; text: string; day: string; skips: string[] }[];
+  watch: Line[];
+  dates: Line[];
+};
+export type Line = { id: number; text: string };
+/** A typed date. `next` is missing if none is in it, or if it is over. */
+export type Dated = {
+  id: number;
+  text: string;
+  title: string;
+  next: string | null;
+  over: boolean;
+  again: "never" | "week" | "year";
+  remind: boolean;
 };
 export type DayItem = {
-  kind: "class" | "due" | "exam" | "event" | "free";
+  kind: "class" | "due" | "exam" | "event" | "date" | "free";
   start: string | null;
   end: string | null;
   title: string;
@@ -99,6 +112,7 @@ export type Prefs = {
   assignment: number[];
   heavy: number[];
   exam: Before[];
+  dates: Before[];
   summary: string | null;
   quiet: [string, string] | null;
   changes: boolean;
@@ -139,6 +153,11 @@ export const api = {
   days: (from: string, to: string) => invoke<Day[]>("days", { from, to }),
   event: (id: number | null, day: string, text: string) => invoke<Saved>("set_event", { id, day, text }),
   skip: (id: number, day: string, skip: boolean) => invoke<Saved>("skip_event", { id, day, skip }),
+  dates: (today: string) => invoke<Dated[]>("dates", { today }),
+  line: (kind: "watch" | "date", id: number | null, text: string, today: string) => invoke<Saved>("write_line", { kind, id, text, today }),
+  remind: (id: number, on: boolean) => invoke<Saved>("remind", { id, on }),
+  note: () => invoke<string>("note"),
+  setNote: (text: string) => invoke("set_note", { text }),
   target: (course: string, percent: number) => invoke<Saved>("target", { course, percent }),
   options: () => invoke<{ alerts: Prefs; open_at_login: boolean }>("options"),
   setAlerts: (alerts: Prefs) => invoke("set_alerts", { alerts }),

@@ -20,7 +20,7 @@ export const Dialog = ({ title, open, onClose, children }: Props) => {
             e.preventDefault();
             if (opener.current instanceof HTMLElement && opener.current.isConnected) opener.current.focus();
           }}
-          className="fixed top-1/2 left-1/2 z-30 max-h-[calc(100vh-48px)] w-[480px] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-box bg-white p-6 shadow-[0_12px_40px_rgb(17_17_17/0.22)] outline-none"
+          className="fixed top-1/2 left-1/2 z-30 max-h-[calc(100vh-48px)] w-[480px] -translate-x-1/2 -translate-y-1/2 scrolls rounded-box bg-white p-6 shadow-[0_12px_40px_rgb(17_17_17/0.22)] outline-none"
         >
           <div className="mb-4 flex items-center justify-between gap-4">
             <Base.Title className="head">{title}</Base.Title>

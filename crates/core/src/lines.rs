@@ -3,7 +3,7 @@
 
 use std::sync::LazyLock;
 
-use chrono::{DateTime, Datelike, Days, NaiveDate, NaiveTime, Utc, Weekday};
+use chrono::{DateTime, Datelike, Days, NaiveDate, NaiveTime, TimeDelta, Utc, Weekday};
 use regex::Regex;
 use rusqlite::{params, types::Type, Connection, Error, OptionalExtension, Result};
 use serde::{Deserialize, Serialize};
@@ -297,6 +297,7 @@ pub fn set_note(db: &Connection, text: &str, now: DateTime<Utc>) -> Result<()> {
     store::atomically(db, || {
         let before = json!({ "text": note(db)? });
         db.execute("INSERT OR REPLACE INTO notes (id, text) VALUES (1, ?1)", [text])?;
+        changes::replace_recent(db, "note", "1", now - TimeDelta::minutes(10))?;
         changes::record(db, "note", "1", Some(&before), Some(&json!({ "text": text })), now)
     })
 }
@@ -411,6 +412,17 @@ mod tests {
         assert_eq!(note(&db).unwrap(), "<p>Coffee</p>");
         let kinds: Vec<_> = changes::since(&db, 0).unwrap().into_iter().map(|c| c.kind).collect();
         assert!(kinds.contains(&"line".to_owned()) && kinds.contains(&"note".to_owned()));
+    }
+
+    #[test]
+    fn typing_a_note_is_one_change_at_a_time() {
+        let db = store::open(std::path::Path::new(":memory:"), &store::Key([0; 32])).unwrap();
+        let at = |m: u32| format!("2027-02-04T12:{m:02}:00Z").parse().unwrap();
+        for (m, text) in [(0, "T"), (1, "Tu"), (4, "Tulips"), (30, "Tulips!")] {
+            set_note(&db, text, at(m)).unwrap();
+        }
+        let kept: Vec<_> = changes::since(&db, 0).unwrap().into_iter().map(|c| c.value).collect();
+        assert_eq!(kept, [json!("Tulips"), json!("Tulips!")]);
     }
 
     #[test]

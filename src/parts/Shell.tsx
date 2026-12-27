@@ -5,6 +5,7 @@ const icons: Record<Name, ReactNode> = {
   today: <path d="M4 6l2 2 3-4M4 16l2 2 3-4M13 7h8M13 17h8" />,
   school: <path d="M12 6c-2-2-5-2-9-2v14c4 0 7 0 9 2 2-2 5-2 9-2V4c-4 0-7 0-9 2zM12 6v14" />,
   calendar: <path d="M4 5h16v15H4zM4 10h16M8 3v4M16 3v4" />,
+  relationship: <path d="M12 20C5 15 3 12 3 8.500A4.500 4.500 0 0 1 12 7a4.500 4.500 0 0 1 9 1.500c0 3.500-2 6.500-9 11.500z" />,
   settings: (
     <>
       <path d="M4 7h9M19 7h1M4 17h1M11 17h9" />
@@ -44,6 +45,7 @@ const Nav = () => (
     <Tab name="today" />
     <Tab name="school" />
     <Tab name="calendar" />
+    <Tab name="relationship" />
     <div className="flex-1" />
     <Tab name="settings" />
   </nav>
@@ -56,14 +58,14 @@ export const Screen = ({ title, actions, panel, nav = true, children }: Props) =
   <div className="relative h-full">
     <div aria-hidden className="slant absolute inset-0 bg-panel" />
     {nav && <Nav />}
-    <main className="absolute inset-y-0 right-[460px] left-24 flex flex-col scrolls pt-[34px] pr-5 pb-6 pl-8">
+    <main className="absolute inset-y-0 right-[460px] left-24 flex flex-col scrolls pt-[34px] pr-[30px] pb-6 pl-8">
       <div className="mb-[18px] flex h-10 shrink-0 items-center justify-between gap-4">
         <h1 className="truncate font-head text-[25px] leading-[1.2] font-bold tracking-[-0.03em] uppercase">{title}</h1>
         {actions && <div className="flex shrink-0 items-center gap-3">{actions}</div>}
       </div>
       {children}
     </main>
-    <aside aria-label="Details" className="absolute inset-y-0 right-0 w-[378px] scrolls pt-10 pr-[30px] pb-6 pl-7">
+    <aside aria-label="Details" className="absolute inset-y-0 right-0 w-[378px] scrolls pt-10 pr-10 pb-6 pl-7">
       {panel}
     </aside>
   </div>

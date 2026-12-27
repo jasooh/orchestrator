@@ -5,13 +5,14 @@ import { api, why, type Saved } from "./api.ts";
 import { Button } from "./components/ui/button.tsx";
 import { Item } from "./parts/Item.tsx";
 import { Calendar } from "./screens/Calendar.tsx";
+import { Relationship } from "./screens/Relationship.tsx";
 import { School } from "./screens/School.tsx";
 import { Settings } from "./screens/Settings.tsx";
 import { Setup } from "./screens/Setup.tsx";
 import { Today } from "./screens/Today.tsx";
 import { Provider } from "./state.tsx";
 
-const screens = { today: Today, school: School, calendar: Calendar, settings: Settings };
+const screens = { today: Today, school: School, calendar: Calendar, relationship: Relationship, settings: Settings };
 
 const App = () => {
   const [saved, setSaved] = useState<Saved | null>(null);
