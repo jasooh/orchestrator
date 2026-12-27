@@ -1,0 +1,342 @@
+import { useEffect, useState } from "react";
+import { problems, siteNames, type Entry, type Part, type Source, type Update } from "../api.ts";
+import { api } from "../api.ts";
+import { Button } from "../components/ui/button.tsx";
+import { Slider } from "../components/ui/slider.tsx";
+import { full, monthDay, near, over, short, since } from "../dates.ts";
+import { siteName } from "../parts/Item.tsx";
+import { Figure, Heading, Screen, ToCalendar } from "../parts/Shell.tsx";
+import { Name } from "../parts/Tick.tsx";
+import { useEntries, usePlanner } from "../state.tsx";
+import { needsDate, percent, twoDates, updateText, weight, worth } from "../words.ts";
+
+const partNames: Partial<Record<Part, string>> = {
+  Submissions: "Submissions",
+  Grades: "Grades",
+  Announcements: "Announcements",
+  Files: "PDFs",
+};
+const FEW = 6;
+
+export const School = () => {
+  const { saved, now, checking, check } = usePlanner();
+  const [picked, pick] = useState<string | null>(null);
+  const course = saved.courses.find((c) => c === picked) ?? saved.courses.find((c) => saved.standings[c]) ?? saved.courses[0];
+  const reading = checking?.all.find((c) => !checking.read.includes(c));
+  return (
+    <Screen
+      title="School"
+      actions={
+        <Button onClick={() => void check()} disabled={!!checking}>
+          {checking ? (reading ? `${reading}, ${checking.read.length + 1} of ${checking.all.length}` : "Checking") : "Refresh"}
+        </Button>
+      }
+      panel={course && <Course course={course} />}
+    >
+      <section aria-label="Grades" className="shrink-0 rounded-box border border-line px-1.5 pt-3.5 pb-3">
+        <div className="mx-2.5 mb-2 flex min-h-6 items-center justify-between">
+          <h2 className="head">Grades</h2>
+          <span className="w-[130px] text-[14px] text-mid">Due next</span>
+        </div>
+        {saved.courses.map((c) => (
+          <GradeRow key={c} course={c} on={c === course} press={() => pick(c)} />
+        ))}
+        <div aria-hidden className="flex px-2.5 pt-1 text-[12px] text-mid">
+          <span className="w-[100px]" />
+          <span className="flex flex-1 justify-between">
+            <span>0%</span>
+            <span>50%</span>
+            <span>100%</span>
+          </span>
+          <span className="w-[218px]" />
+        </div>
+      </section>
+      <Questions />
+      <section aria-label="Updates" className="mt-6">
+        <h2 className="head mb-2">Updates</h2>
+        <Updates today={now.day} />
+      </section>
+      <section aria-label="Sources" className="mt-6">
+        <h2 className="head mb-2">Sources</h2>
+        {saved.sources.map((s) => (
+          <SourceRow key={s.site} source={s} />
+        ))}
+        {!saved.sources.length && <p className="border-t border-line pt-2.5 text-mid">Not checked</p>}
+      </section>
+      {saved.unreadable.length > 0 && (
+        <section aria-label="Unreadable PDFs" className="mt-6">
+          <h2 className="head mb-2">Unreadable PDFs</h2>
+          {saved.unreadable.map(([c, title]) => (
+            <div key={`${c} ${title}`} className="flex min-h-10 items-center border-t border-line">
+              <span className="w-40 shrink-0 font-semibold">{c}</span>
+              <span className="truncate text-mid">{title}</span>
+            </div>
+          ))}
+        </section>
+      )}
+    </Screen>
+  );
+};
+
+const GradeRow = ({ course, on, press }: { course: string; on: boolean; press: () => void }) => {
+  const { saved, now } = usePlanner();
+  const { dated } = useEntries();
+  const aim = saved.standings[course];
+  const next = dated.find((e) => e.course === course && !e.done && !over(e.when!, now));
+  const day = next && (next.when!.day === now.day ? "today" : short(next.when!.day, now.day));
+  return (
+    <button
+      type="button"
+      onClick={press}
+      aria-pressed={on}
+      className={`flex h-11 w-full items-center rounded px-2.5 text-left focus-visible:-outline-offset-2 ${on ? "bg-panel" : "hover:bg-row"}`}
+    >
+      <span className="w-[100px] shrink-0 truncate pr-2 font-semibold">{course}</span>
+      <span aria-hidden className="relative h-4 flex-1 border-x border-rule">
+        <span className="absolute inset-y-0 left-1/2 w-px bg-rule" />
+        {aim && (
+          <span
+            className={`relative block h-4 rounded-r-[3px] ${on ? "bg-ink" : "bg-bar"}`}
+            style={{ width: `${Math.min(100, aim.now.average)}%` }}
+          />
+        )}
+      </span>
+      <span className="w-16 shrink-0 text-right font-semibold">{aim ? percent(aim.now.average) : "–"}</span>
+      <span className="ml-6 w-[130px] shrink-0 truncate text-mid">{next ? `${next.title}, ${day}` : ""}</span>
+    </button>
+  );
+};
+
+/** What has no date, and what has two. */
+const Questions = () => {
+  const { now, change, edit } = usePlanner();
+  const { dated, undated } = useEntries();
+  const missing = undated.filter((e) => needsDate(e, now)),
+    two = dated.filter(twoDates);
+  return (
+    <>
+      {missing.length > 0 && (
+        <section aria-label="Needs a date" className="mt-6">
+          <h2 className="head mb-2">Needs a date</h2>
+          {missing.map((e) => (
+            <div key={e.id} className="flex items-center gap-5 border-t border-line py-2.5">
+              <div className="min-w-0 flex-1 leading-[1.4]">
+                <span className="font-semibold">{e.title || e.course}</span>{" "}
+                <span className="text-mid">{[e.title && e.course, siteName(e.from ?? "Outline")].filter(Boolean).join(", ")}</span>
+                {e.need!.says && <p className="words text-[14px] text-mid">{e.need!.says}</p>}
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  {e.need!.days.slice(0, 5).map((d) => (
+                    <button
+                      key={d.day}
+                      type="button"
+                      className="h-8 rounded border border-edge px-2.5 text-[14px] font-semibold hover:border-ink"
+                      onClick={() => {
+                        const when = { day: d.day, time: d.time };
+                        // A sentence needs a name first.
+                        if (!e.title) return edit(e.id, when);
+                        void change(e, { date: { when, ...(e.need!.line && { title: e.title }) } }, `${e.title}: ${full(d, now.day)}`);
+                      }}
+                    >
+                      {full(d, now.day)}
+                    </button>
+                  ))}
+                  <button type="button" className="link reach mr-1 text-[14px]" onClick={() => edit(e.id)}>
+                    {e.need!.days.length ? "Other date" : "Add date"}
+                  </button>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="link reach text-[14px]"
+                onClick={() => void change(e, "delete", `${e.title || "Question"} removed`)}
+              >
+                {e.need!.line ? "Not a deadline" : "Remove"}
+              </button>
+            </div>
+          ))}
+        </section>
+      )}
+      {two.length > 0 && (
+        <section aria-label="Two dates" className="mt-6">
+          <h2 className="head mb-2">Two dates</h2>
+          {two.map((e) => (
+            <Two key={e.id} entry={e} />
+          ))}
+        </section>
+      )}
+    </>
+  );
+};
+
+const Two = ({ entry: e }: { entry: Entry }) => {
+  const { now, change } = usePlanner();
+  const clash = e.clash.length > 0;
+  const button = "min-h-11 rounded border border-edge px-3 py-1 text-left leading-[1.3] hover:border-ink";
+  return (
+    <div className="flex items-center gap-4 border-t border-line py-2.5">
+      <div className="min-w-0 flex-1 leading-[1.4]">
+        <Name entry={e} className="block" />
+        <span className="text-[14px] text-mid">{e.course}</span>
+      </div>
+      {clash && (
+        <button type="button" className={button} onClick={() => void change(e, "keep", `${e.title}: ${full(e.when!, now.day)}`)}>
+          <span className="block font-semibold">{full(e.when!, now.day)}</span>
+          <span className="text-[14px] text-mid">Yours</span>
+        </button>
+      )}
+      {(clash ? e.clash : e.two).map((s) => (
+        <button
+          key={s.from}
+          type="button"
+          className={button}
+          onClick={() =>
+            void change(e, clash ? { use: s.when } : { date: { when: s.when, settle: true } }, `${e.title}: ${full(s.when, now.day)}`)
+          }
+        >
+          <span className="block font-semibold">{full(s.when, now.day)}</span>
+          <span className="text-[14px] text-mid">{siteName(s.from)}</span>
+        </button>
+      ))}
+    </div>
+  );
+};
+
+const Updates = ({ today }: { today: string }) => {
+  const { saved, edit } = usePlanner();
+  const [all, setAll] = useState(false);
+  const shown = saved.updates.filter((u) => u.kind !== "needs");
+  if (!shown.length) return <p className="border-t border-line pt-2.5 text-mid">None</p>;
+  const opens = (u: Update) => u.entry && saved.entries.some((e) => e.id === u.entry);
+  return (
+    <>
+      {(all ? shown : shown.slice(0, FEW)).map((u) => (
+        <div key={u.id} className="flex min-h-[50px] items-center gap-3 border-t border-line">
+          <div className="min-w-0 flex-1 leading-[1.3]">
+            <span className="block truncate font-semibold">{updateText(u, today)}</span>
+            <span className="text-[14px] text-mid">
+              {u.course}, {since(u.at, today)}
+            </span>
+          </div>
+          {opens(u) && (
+            <button type="button" className="link reach" aria-label={`View ${u.title}`} onClick={() => edit(u.entry)}>
+              View
+            </button>
+          )}
+        </div>
+      ))}
+      {shown.length > FEW && (
+        <div className="border-t border-line pt-3">
+          <button type="button" className="link reach text-[14px]" onClick={() => setAll(!all)}>
+            {all ? "Show fewer" : `Show all ${shown.length}`}
+          </button>
+        </div>
+      )}
+    </>
+  );
+};
+
+const SourceRow = ({ source: s }: { source: Source }) => {
+  const { now, signIn, signingIn } = usePlanner();
+  const at = s.checked && since(s.checked, now.day);
+  const missing = s.missing.map((p) => partNames[p] ?? p);
+  return (
+    <div className="flex min-h-10 items-center border-t border-line">
+      <span className="w-40 shrink-0 font-semibold">{siteNames[s.site]}</span>
+      <span className={`min-w-0 flex-1 ${s.problem ? "text-alert" : "text-mid"}`}>
+        {s.problem ? `${problems[s.problem]}${at ? `, last checked ${at}` : ""}` : (at ?? "Not checked")}
+        {missing.length > 0 && <span className="text-mid">. Not available: {missing.join(", ")}</span>}
+      </span>
+      {s.problem === "SignedOut" && (
+        <Button variant="solid" size="small" className="my-1" disabled={!!signingIn} onClick={() => void signIn(s.site)}>
+          Sign in
+        </Button>
+      )}
+    </div>
+  );
+};
+
+const Course = ({ course }: { course: string }) => {
+  const { saved, now, attempt } = usePlanner();
+  const { dated, undated } = useEntries();
+  const aim = saved.standings[course];
+  const [target, setTarget] = useState(aim?.target ?? 80);
+  useEffect(() => setTarget(aim?.target ?? 80), [course, aim?.target]);
+
+  const left = [
+    ...dated.filter((e) => e.course === course && !e.done && !(e.test && over(e.when!, now))),
+    ...undated.filter((e) => e.course === course && !e.need?.line && !e.need?.noted.length),
+  ];
+  const marks = saved.grades.filter((g) => g.course === course);
+  // As the Rust side works it out, to follow the handle while it moves.
+  const share = aim ? 100 - aim.now.graded : 0;
+  const needed = aim && share > 0 ? Math.max(0, (target * 100 - aim.now.average * aim.now.graded) / share) : null;
+  const longest = Math.max(50, ...left.map((e) => weight(e) ?? 0));
+  return (
+    <>
+      <Figure label={course} big={aim ? percent(aim.now.average) : "–"}>
+        <strong className="font-semibold">
+          {aim ? `${percent(aim.now.graded)} of course graded` : marks.length ? "No average" : "No grades"}
+        </strong>
+      </Figure>
+      {aim && needed !== null && (
+        <section aria-label="Target" className="mb-7">
+          <div className="flex justify-between">
+            <h2 className="head">Target</h2>
+            <strong className="font-semibold">{percent(target)}</strong>
+          </div>
+          <Slider
+            names={["Target"]}
+            say={percent}
+            filled
+            min={50}
+            max={100}
+            step={1}
+            value={[target]}
+            onValueChange={([t]) => setTarget(t)}
+            onValueCommit={([t]) => void attempt(() => api.target(course, t))}
+          />
+          <div className="flex justify-between">
+            <span className="text-mid">Average needed</span>
+            <strong className={`font-semibold ${needed > 100 ? "text-alert" : ""}`}>{percent(needed)}</strong>
+          </div>
+        </section>
+      )}
+      <section aria-label="Remaining">
+        <Heading side={<ToCalendar />}>Remaining</Heading>
+        <ul className="mt-2">
+          {left.map((e) => (
+            <li key={e.id} className="min-h-12 border-t border-rule pt-2 pb-1.5">
+              <div className="flex items-baseline">
+                <div className="min-w-0 flex-1 [&>button]:font-normal">
+                  <Name entry={e} className="block" />
+                </div>
+                {e.unlisted && <span className="ml-3 text-mid">Not listed</span>}
+                <span className={`ml-3 shrink-0 ${e.when && e.when.day <= now.day ? "text-alert" : "text-mid"}`}>
+                  {e.when ? (e.when.day <= now.day ? near({ day: e.when.day }, now.day) : monthDay(e.when.day)) : "No date"}
+                </span>
+                <strong className="w-12 shrink-0 text-right font-semibold">{worth(e)}</strong>
+              </div>
+              {weight(e) !== null && (
+                <div aria-hidden className="mt-1.5 h-1.5 rounded-r-[3px] bg-ink" style={{ width: `${(weight(e)! / longest) * 96}%` }} />
+              )}
+            </li>
+          ))}
+          {!left.length && <li className="border-t border-rule pt-2.5 text-mid">None</li>}
+        </ul>
+      </section>
+      {marks.length > 0 && (
+        <section aria-label="Graded" className="mt-7">
+          <h2 className="head mb-2">Graded</h2>
+          <ul>
+            {marks.map((g) => (
+              <li key={g.id} className="flex min-h-[38px] items-center gap-3 border-t border-rule">
+                <span className="min-w-0 flex-1 truncate">{g.title}</span>
+                <strong className="font-semibold">{g.percent === null ? g.shown : percent(g.percent)}</strong>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  );
+};

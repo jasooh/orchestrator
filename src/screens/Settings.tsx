@@ -1,0 +1,376 @@
+import { useEffect, useRef, useState } from "react";
+import { api, siteNames, type Before, type Prefs, type Site } from "../api.ts";
+import { Button } from "../components/ui/button.tsx";
+import { Dialog } from "../components/ui/dialog.tsx";
+import { Slider } from "../components/ui/slider.tsx";
+import { Switch } from "../components/ui/switch.tsx";
+import { clock, inWaterloo, since } from "../dates.ts";
+import { Select } from "../parts/fields.tsx";
+import { Figure, Screen } from "../parts/Shell.tsx";
+import { usePlanner } from "../state.tsx";
+
+const DAY = 1440;
+/** From long before on the left to just before on the right. */
+const stops: [string, Before][] = [
+  ["3 weeks", { minutes: 21 * DAY }],
+  ["2 weeks", { minutes: 14 * DAY }],
+  ["10 days", { minutes: 10 * DAY }],
+  ["7 days", { minutes: 7 * DAY }],
+  ["6 days", { minutes: 6 * DAY }],
+  ["5 days", { minutes: 5 * DAY }],
+  ["4 days", { minutes: 4 * DAY }],
+  ["3 days", { minutes: 3 * DAY }],
+  ["2 days", { minutes: 2 * DAY }],
+  ["1 day", { minutes: DAY }],
+  ["Evening before", "evening"],
+  ["12 hours", { minutes: 720 }],
+  ["8 hours", { minutes: 480 }],
+  ["6 hours", { minutes: 360 }],
+  ["4 hours", { minutes: 240 }],
+  ["3 hours", { minutes: 180 }],
+  ["2 hours", { minutes: 120 }],
+  ["1 hour", { minutes: 60 }],
+  ["30 min", { minutes: 30 }],
+  ["15 min", { minutes: 15 }],
+];
+const EVENING = 10;
+const ticks: [number, string][] = [
+  [0, "3 wk"],
+  [3, "1 wk"],
+  [9, "1 day"],
+  [14, "4 h"],
+  [19, "15 min"],
+];
+const MOST = 4;
+const stopOf = (b: Before) => {
+  if (b === "evening") return EVENING;
+  const exact = stops.findIndex(([, s]) => s !== "evening" && s.minutes === b.minutes);
+  return exact >= 0 ? exact : stops.findIndex(([, s]) => s !== "evening" && s.minutes <= b.minutes);
+};
+
+const count = (time: string) => +time.slice(0, 2) * 60 + +time.slice(3, 5);
+const time = (n: number) => `${String(Math.floor(n / 60) % 24).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}:00`;
+
+/** One setting, and what it is called when it has changed. */
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+export const Settings = () => {
+  const { say, guard } = usePlanner();
+  const [base, setBase] = useState<Prefs | null>(null);
+  const [now, setNow] = useState<Prefs | null>(null);
+  const [login, setLogin] = useState(false);
+  const [leaving, setLeaving] = useState<(() => void) | null>(null);
+  useEffect(() => {
+    void api.options().then((o) => {
+      setBase(o.alerts);
+      setNow(o.alerts);
+      setLogin(o.open_at_login);
+    });
+  }, []);
+  const changed = base && now ? (Object.keys(now) as (keyof Prefs)[]).filter((k) => !same(now[k], base[k])).length : 0;
+  const dirty = useRef(false);
+  dirty.current = changed > 0;
+  useEffect(() => {
+    guard((then) => {
+      if (dirty.current) setLeaving(() => then);
+      return !dirty.current;
+    });
+    return () => guard(null);
+  }, []);
+  const save = async () => {
+    try {
+      await api.setAlerts(now!);
+      setBase(now);
+      say({ text: "Settings saved" });
+      return true;
+    } catch {
+      say({ text: "Couldn't be saved", bad: true });
+      return false;
+    }
+  };
+  const put = (o: Partial<Prefs>) => setNow((n) => n && { ...n, ...o });
+
+  return (
+    <Screen title="Settings" panel={<Panel login={login} setLogin={setLogin} />}>
+      {now && (
+        <>
+          <div className="flex shrink-0 items-end gap-6 pb-2">
+            <h2 className="head w-[318px] shrink-0 max-[1300px]:w-[210px]">Alerts</h2>
+            <div aria-hidden className="relative h-4 flex-1 text-[12px] text-mid">
+              {ticks.map(([i, t]) => (
+                <span
+                  key={i}
+                  className="absolute whitespace-nowrap"
+                  style={
+                    i === 0
+                      ? { left: 0 }
+                      : i === 19
+                        ? { right: 0 }
+                        : { left: `calc(8px + (100% - 16px) * ${i / 19})`, transform: "translateX(-50%)" }
+                  }
+                >
+                  {t}
+                </span>
+              ))}
+            </div>
+          </div>
+          <Times name="Assignments" value={now.assignment.map((minutes) => ({ minutes }))} set={(v) => put({ assignment: v.map(plain) })} />
+          <Times name="Worth 15% or more" value={now.heavy.map((minutes) => ({ minutes }))} set={(v) => put({ heavy: v.map(plain) })} />
+          <Times name="Exams" evening value={now.exam} set={(exam) => put({ exam })} />
+          <Clock
+            name="Daily summary"
+            on={now.summary !== null}
+            turn={(on) => put({ summary: on ? (base?.summary ?? "08:30:00") : null })}
+            text={now.summary ? clock(now.summary) : "Off"}
+          >
+            <Slider
+              names={["Daily summary"]}
+              say={(n) => clock(time(n))}
+              filled
+              min={300}
+              max={780}
+              step={15}
+              disabled={!now.summary}
+              value={[now.summary ? count(now.summary) : 510]}
+              onValueChange={([n]) => put({ summary: time(n) })}
+            />
+          </Clock>
+          <Clock
+            name="Quiet hours"
+            on={now.quiet !== null}
+            turn={(on) => put({ quiet: on ? (base?.quiet ?? ["23:00:00", "08:00:00"]) : null })}
+            text={now.quiet ? `${clock(now.quiet[0])} – ${clock(now.quiet[1])}` : "Off"}
+          >
+            <Slider
+              names={["Quiet from", "Quiet until"]}
+              say={(n) => clock(time(n))}
+              filled
+              min={18 * 60}
+              max={36 * 60}
+              step={30}
+              disabled={!now.quiet}
+              value={(now.quiet ?? ["23:00:00", "08:00:00"]).map((t) => (count(t) < 18 * 60 ? count(t) + DAY : count(t)))}
+              onValueChange={([a, b]) => put({ quiet: [time(a), time(b)] })}
+            />
+          </Clock>
+          <Toggle name="Date changes" on={now.changes} turn={(changes) => put({ changes })} />
+          <Toggle name="Sign-in expired" on={now.signed_out} turn={(signed_out) => put({ signed_out })} />
+          <div className="sticky -bottom-6 -mb-6 flex h-[69px] shrink-0 items-center gap-3 border-t border-ink bg-white">
+            <span className="flex-1 text-mid">{changed ? `${changed} unsaved ${changed === 1 ? "change" : "changes"}` : "No changes"}</span>
+            {changed > 0 && <Button onClick={() => setNow(base)}>Discard</Button>}
+            <Button variant="solid" disabled={!changed} onClick={() => void save()}>
+              Save
+            </Button>
+          </div>
+          <Sections />
+        </>
+      )}
+      <Dialog title="Unsaved changes" open={!!leaving} onClose={() => setLeaving(null)}>
+        <div className="flex justify-end gap-3">
+          <Button onClick={() => leaving?.()}>Discard</Button>
+          <Button variant="solid" onClick={async () => ((await save()) ? leaving?.() : setLeaving(null))}>
+            Save
+          </Button>
+        </div>
+      </Dialog>
+    </Screen>
+  );
+};
+
+const plain = (b: Before) => (b === "evening" ? 720 : b.minutes);
+
+type TimesProps = { name: string; value: Before[]; evening?: boolean; set: (v: Before[]) => void };
+/** Any number of times before, each with a handle of its own. */
+const Times = ({ name, value, evening, set }: TimesProps) => {
+  const at = value.map(stopOf).sort((a, b) => a - b);
+  const put = (to: number[]) => set(to.map((i) => stops[i][1]));
+  const slide = (to: number[]) => {
+    // There is no evening before for assignments: go past it.
+    const from = at.find((v) => !to.includes(v)) ?? 0;
+    const next = to.map((v) => (v === EVENING && !evening ? (from < EVENING ? EVENING + 1 : EVENING - 1) : v));
+    if (new Set(next).size === next.length) put(next);
+  };
+  const free = [8, 14, 3, 9, 16, 5].find((i) => !at.includes(i));
+  return (
+    <div role="group" aria-label={name} className="flex min-h-[85px] shrink-0 items-center gap-6 border-t border-line">
+      <div className="w-[318px] shrink-0 py-2.5 max-[1300px]:w-[210px]">
+        <div className="flex min-h-7 items-center justify-between">
+          <span className="font-semibold">{name}</span>
+          {at.length < MOST && (
+            <Button size="icon" aria-label={`Add a time, ${name}`} onClick={() => put([...at, free!].sort((a, b) => a - b))}>
+              <svg aria-hidden viewBox="0 0 12 12" className="size-3 fill-none stroke-current stroke-[1.6]">
+                <path d="M6 1v10M1 6h10" />
+              </svg>
+            </Button>
+          )}
+        </div>
+        <div className="mt-[7px] flex min-h-7 flex-wrap items-center gap-1.5">
+          {at.map((i) => (
+            <span key={i} className="flex h-7 items-center rounded bg-panel pl-[9px] text-[14px] font-semibold whitespace-nowrap">
+              {stops[i][0]}
+              <button
+                type="button"
+                aria-label={`Remove ${stops[i][0]}, ${name}`}
+                className="flex h-7 w-7 items-center justify-center text-mid hover:text-ink focus-visible:-outline-offset-2"
+                onClick={() => put(at.filter((x) => x !== i))}
+              >
+                <svg aria-hidden viewBox="0 0 10 10" className="size-2.5 fill-none stroke-current stroke-[1.3]">
+                  <path d="M1 1 9 9M9 1 1 9" />
+                </svg>
+              </button>
+            </span>
+          ))}
+          {!at.length && <span className="text-mid">Off</span>}
+        </div>
+      </div>
+      <div className="flex-1">
+        <Slider
+          key={at.length}
+          names={at.map((_, i) => `${name}, time ${i + 1}`)}
+          say={(i) => (i === EVENING ? "Evening before" : `${stops[i][0]} before`)}
+          ticks={ticks.map(([i]) => i)}
+          min={0}
+          max={19}
+          step={1}
+          value={at}
+          onValueChange={slide}
+        />
+      </div>
+    </div>
+  );
+};
+
+type ClockProps = { name: string; text: string; on: boolean; turn: (on: boolean) => void; children: React.ReactNode };
+const Clock = ({ name, text, on, turn, children }: ClockProps) => (
+  <div className="flex min-h-[63px] shrink-0 items-center gap-6 border-t border-line">
+    <div className="w-[318px] shrink-0 leading-[1.35] max-[1300px]:w-[210px]">
+      <span className="block font-semibold">{name}</span>
+      <span className="text-[14px] text-mid">{text}</span>
+    </div>
+    <div className={`flex-1 ${on ? "" : "opacity-40"}`}>{children}</div>
+    <Switch checked={on} onCheckedChange={turn} aria-label={name} />
+  </div>
+);
+
+const Toggle = ({ name, on, turn }: { name: string; on: boolean; turn: (on: boolean) => void }) => (
+  <label className="flex min-h-[45px] shrink-0 items-center border-t border-line font-semibold">
+    <span className="flex-1">{name}</span>
+    <Switch checked={on} onCheckedChange={turn} />
+  </label>
+);
+
+/** Which lecture or tutorial it is, where there are several. */
+export const Sections = ({ heading = "Sections" }: { heading?: string }) => {
+  const { saved, attempt } = usePlanner();
+  if (!saved.sections.length) return null;
+  const days = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  return (
+    <section aria-label="Sections" className="mt-10 shrink-0 pb-4">
+      <h2 className="head mb-2">{heading}</h2>
+      {saved.sections.map((s) => (
+        <label key={`${s.course} ${s.kind}`} className="flex min-h-14 items-center gap-6 border-t border-line">
+          <span className="flex-1">
+            <span className="font-semibold">{s.course}</span> <span className="text-mid">{s.kind}</span>
+          </span>
+          <Select
+            className="w-[340px] max-[1300px]:w-[270px]"
+            value={s.chosen ?? ""}
+            onChange={(e) => void attempt(() => api.section(s.course, s.kind, e.target.value || null))}
+          >
+            <option value="">Choose</option>
+            {s.sections.map(([name, meetings]) => (
+              <option key={name} value={name}>
+                {name}: {meetings.map((m) => `${m.days.map((d) => days[d]).join(" ")} ${clock(m.from)}`).join(", ")}
+              </option>
+            ))}
+          </Select>
+        </label>
+      ))}
+    </section>
+  );
+};
+
+const Panel = ({ login, setLogin }: { login: boolean; setLogin: (on: boolean) => void }) => {
+  const { saved, now, signIn, signingIn, setup, attempt } = usePlanner();
+  const [sure, setSure] = useState(false);
+  const checked = saved.last_checked;
+  const next = checked && inWaterloo(new Date(Date.parse(checked) + 4 * 3600_000));
+  const sites: Site[] = ["LEARN", "Outline", "Odyssey", "Crowdmark"];
+  return (
+    <>
+      <Figure label="Last checked" big={checked ? since(checked, now.day) : "Never"}>
+        {next && next.day === now.day && next.time > now.time && <strong className="font-semibold">Next at {clock(next.time)}</strong>}
+      </Figure>
+      <section aria-label="Accounts">
+        <h2 className="head mb-3">Accounts</h2>
+        {sites.map((site) => {
+          const s = saved.sources.find((x) => x.site === site);
+          const out = s?.problem === "SignedOut" || !s;
+          return (
+            <div key={site} className="flex min-h-[46px] items-center border-t border-rule">
+              <span className="flex-1 font-semibold">
+                {siteNames[site]}
+                {s && out && <span className="block text-[14px] font-normal text-alert">Expired</span>}
+              </span>
+              {out ? (
+                <Button variant="solid" size="small" className="my-1.5" disabled={!!signingIn} onClick={() => void signIn(site)}>
+                  Sign in
+                </Button>
+              ) : (
+                <span className="font-semibold">Connected</span>
+              )}
+            </div>
+          );
+        })}
+      </section>
+      <section aria-label="Courses" className="mt-7">
+        <h2 className="head mb-3">Courses</h2>
+        <div className="flex min-h-[46px] items-center gap-4 border-t border-rule">
+          <div className="min-w-0 flex-1 py-1.5">
+            <span className="block font-semibold">{saved.semester?.name}</span>
+            <span className="block text-[14px] text-mid">{saved.courses.join(", ")}</span>
+          </div>
+          <button type="button" className="link reach" onClick={setup}>
+            Change
+          </button>
+        </div>
+      </section>
+      <section aria-label="This Mac" className="mt-7">
+        <h2 className="head mb-3">This Mac</h2>
+        <label className="flex min-h-[46px] items-center border-t border-rule font-semibold">
+          <span className="flex-1">Open at login</span>
+          <Switch
+            checked={login}
+            onCheckedChange={async (on) => {
+              if (await attempt(() => api.openAtLogin(on).then(() => {}))) setLogin(on);
+            }}
+          />
+        </label>
+        <div className="flex min-h-[46px] items-center gap-3 border-t border-rule">
+          <span className="flex-1 font-semibold">{sure ? "Delete everything?" : "Saved data"}</span>
+          {sure ? (
+            <>
+              <button type="button" className="link reach mr-2" onClick={() => setSure(false)}>
+                Cancel
+              </button>
+              <Button
+                variant="alert"
+                size="small"
+                className="my-1.5"
+                onClick={async () => {
+                  if (await attempt(() => api.forget().then(() => {}))) location.reload();
+                }}
+              >
+                Delete
+              </Button>
+            </>
+          ) : (
+            <button type="button" className="link reach" onClick={() => setSure(true)}>
+              Delete everything
+            </button>
+          )}
+        </div>
+      </section>
+    </>
+  );
+};

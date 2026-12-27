@@ -1,0 +1,174 @@
+import { useState } from "react";
+import { api, siteNames, type Action, type Entry, type Site } from "../api.ts";
+import { Button } from "../components/ui/button.tsx";
+import { Checkbox } from "../components/ui/checkbox.tsx";
+import { Dialog } from "../components/ui/dialog.tsx";
+import { full, type When } from "../dates.ts";
+import { usePlanner } from "../state.tsx";
+import { Field, Input } from "./fields.tsx";
+
+export const siteName = (from: string) => siteNames[from as Site] ?? from;
+
+/** Everything about one thing, to read or change. */
+export const Item = () => {
+  const { saved, editing, edit } = usePlanner();
+  const entry = saved.entries.find((e) => e.id === editing?.id);
+  return (
+    <Dialog title={entry?.course ?? ""} open={!!entry} onClose={() => edit(null)}>
+      {entry && <Form key={entry.id} entry={entry} offered={editing?.when} close={() => edit(null)} />}
+    </Dialog>
+  );
+};
+
+const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; close: () => void }) => {
+  const { saved, now, change, attempt, say, edit } = usePlanner();
+  const [title, setTitle] = useState(e.title);
+  const [day, setDay] = useState(offered?.day ?? e.when?.day ?? "");
+  const [time, setTime] = useState(offered?.time ?? e.when?.time ?? "");
+  const [until, setUntil] = useState(e.when?.until ?? "");
+  const [room, setRoom] = useState(e.room ?? "");
+  const [seat, setSeat] = useState(e.seat ?? "");
+  const line = !!e.need?.line;
+
+  const actions: Action[] = [];
+  const when: When = { day, time: time || null, until: (e.test && time && until) || null };
+  const moved = day !== (e.when?.day ?? "") || time !== (e.when?.time ?? "") || (e.test && until !== (e.when?.until ?? ""));
+  if (moved && day) actions.push({ date: { when, ...(line && { title }) } });
+  if (!line && title !== e.title) actions.push({ write: { what: "title", value: title } });
+  if (room !== (e.room ?? "")) actions.push({ write: { what: "room", value: room } });
+  if (seat !== (e.seat ?? "")) actions.push({ write: { what: "seat", value: seat } });
+
+  const save = () =>
+    attempt(async () => {
+      const { saved, undo } = await api.changeAll(e, actions);
+      say({ text: `${title || e.title} saved`, undo: () => api.undo(undo) });
+      return saved;
+    });
+
+  const one = async (action: Action, text: string) => {
+    if (await change(e, action, text)) close();
+  };
+  const choices = e.clash.length ? e.clash : e.open ? e.two : [];
+  const details = [
+    e.worth && ["Worth", e.worth],
+    e.from && ["Source", siteName(e.from)],
+    e.submitted && ["LEARN", "Submitted"],
+    e.unlisted && ["Status", "No longer listed"],
+    e.ext && ["Before extension", full(e.ext, now.day)],
+    e.was?.when && ["Original", full(e.was.when, now.day)],
+  ].filter((x): x is string[] => !!x);
+  const range = { min: saved.span?.first, max: saved.span?.last };
+
+  return (
+    <form
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (!actions.length || (await save())) close();
+      }}
+    >
+      {e.need?.says && <p className="words mb-4 rounded bg-row px-3 py-2.5">{e.need.says}</p>}
+      {choices.length > 0 && (
+        <div className="mb-5">
+          {choices.map((c) => (
+            <div key={c.from} className="flex min-h-12 items-center gap-4 border-t border-line">
+              <span className="w-28 font-semibold">{siteName(c.from)}</span>
+              <span className="flex-1">{full(c.when, now.day)}</span>
+              <Button
+                size="small"
+                onClick={() =>
+                  void one(
+                    e.clash.length ? { use: c.when } : { date: { when: c.when, settle: true } },
+                    `${e.title}: ${full(c.when, now.day)}`,
+                  )
+                }
+              >
+                Use
+              </Button>
+            </div>
+          ))}
+          {e.clash.length > 0 && e.when && (
+            <div className="flex min-h-12 items-center gap-4 border-y border-line">
+              <span className="w-28 font-semibold">Yours</span>
+              <span className="flex-1">{full(e.when, now.day)}</span>
+              <Button size="small" onClick={() => void one("keep", `${e.title}: ${full(e.when!, now.day)}`)}>
+                Keep
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+      <div className="grid grid-cols-2 gap-4">
+        <div className="col-span-2">
+          <Field label="Name">
+            <Input autoFocus={line && !e.title} value={title} onChange={(x) => setTitle(x.target.value)} maxLength={200} />
+          </Field>
+        </div>
+        <Field label="Date">
+          <Input type="date" value={day} {...range} onChange={(x) => setDay(x.target.value)} />
+        </Field>
+        <div className={e.test ? "grid grid-cols-2 gap-2" : ""}>
+          <Field label={e.test ? "From" : "Time"}>
+            <Input type="time" value={time} onChange={(x) => setTime(x.target.value)} className={e.test ? "px-1.5" : ""} />
+          </Field>
+          {e.test && (
+            <Field label="Until">
+              <Input type="time" value={until} onChange={(x) => setUntil(x.target.value)} className="px-1.5" />
+            </Field>
+          )}
+        </div>
+        {e.test && (
+          <>
+            <Field label="Room">
+              <Input value={room} onChange={(x) => setRoom(x.target.value)} />
+            </Field>
+            <Field label="Seat">
+              <Input value={seat} onChange={(x) => setSeat(x.target.value)} />
+            </Field>
+          </>
+        )}
+      </div>
+      {!e.test && !e.need && (
+        <label className="mt-3 -ml-[11px] flex w-fit items-center">
+          <Checkbox checked={e.done} onCheckedChange={() => void one({ done: !e.done }, `${e.title} ${e.done ? "not done" : "done"}`)} />
+          Done
+        </label>
+      )}
+      {details.length > 0 && (
+        <dl className="mt-4 border-b border-line">
+          {details.map(([k, v]) => (
+            <div key={k} className="flex min-h-10 items-center border-t border-line">
+              <dt className="w-40 text-mid">{k}</dt>
+              <dd className="words flex-1">{v}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      <div className="mt-6 flex items-center gap-5">
+        <button
+          type="button"
+          className="link reach"
+          onClick={async () => {
+            edit(null);
+            await change(e, "delete", `${e.title || "Question"} deleted`);
+          }}
+        >
+          {line ? "Not a deadline" : "Delete"}
+        </button>
+        {e.was && !e.need && (
+          <button type="button" className="link reach" onClick={() => void one("restore", `${e.title}: original`)}>
+            Use original
+          </button>
+        )}
+        {e.need && !e.need.later && (
+          <button type="button" className="link reach" onClick={() => void one({ later: true }, `${e.title || "Question"}: no date yet`)}>
+            No date yet
+          </button>
+        )}
+        <span className="flex-1" />
+        <Button type="submit" variant="solid" disabled={!actions.length || (line ? !day || !title.trim() : !title.trim())}>
+          Save
+        </Button>
+      </div>
+    </form>
+  );
+};

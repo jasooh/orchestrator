@@ -1,0 +1,139 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { dayBefore, on, semester, startBench, type Bench } from "./bench.ts";
+
+let bench: Bench;
+before(async () => void (bench = await startBench()));
+after(() => bench.stop());
+
+test("what is left today", async () => {
+  const sites = semester();
+  sites.items.push(
+    { source: "LearnDropbox", course: "CS 241", title: "Late lab", when: on("02-02 17:00") },
+    { source: "LearnDropbox", course: "MATH 239", title: "Reading", when: on("02-04 20:00") },
+  );
+  await bench.seed(sites);
+  const { page, wrong } = await bench.open();
+  await page.getByRole("heading", { name: "Thursday, February 4" }).waitFor();
+  const box = page.locator("section").first();
+  await box.getByText("3left today").waitFor();
+  const todo = page.getByRole("region", { name: "To do" });
+  // Late first, and red. Nothing late is among what comes later.
+  const names = await todo.locator("button:not([role])").allTextContents();
+  assert.deepEqual(names, ["Late lab", "Reading", "Quiz 3", "A3"]);
+  assert.equal(await todo.getByText("Tue 2").evaluate((e) => getComputedStyle(e).color), "rgb(176, 13, 38)");
+  assert.equal(await page.getByRole("region", { name: "Later" }).getByText("Late lab").count(), 0);
+
+  const bar = page.getByRole("img", { name: /of 3 done/ });
+  assert.equal(await bar.getAttribute("aria-label"), "0 of 3 done");
+  await todo.getByRole("checkbox", { name: /^Quiz 3/ }).click();
+  await box.getByText("2left today").waitFor();
+  assert.equal(await bar.getAttribute("aria-label"), "1 of 3 done");
+  await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+  await box.getByText("3left today").waitFor();
+  assert.deepEqual(wrong, []);
+});
+
+test("rest of day starts with what is on now or next", async () => {
+  await bench.seed(semester());
+  const rows = async (now: string) => {
+    const { page } = await bench.open({ now });
+    const list = page.locator("section").first().getByRole("listitem");
+    await list.first().waitFor();
+    const all = await list.allTextContents();
+    await page.context().close();
+    return all;
+  };
+  assert.deepEqual(await rows("2027-02-04T14:10:00-05:00"), ["2:30CS 241 lectureMC 4045", "11:59Quiz 3 dueSTAT 231"]);
+  assert.equal((await rows("2027-02-04T10:30:00-05:00"))[0], "10:00PHYS 121 lectureDC 1351");
+  assert.deepEqual(await rows("2027-02-04T15:50:00-05:00"), ["11:59Quiz 3 dueSTAT 231"]);
+});
+
+test("a signed-out site is something to do", async () => {
+  await bench.seed(semester(), { ...semester(), problems: [{ part: "Crowdmark", problem: "SignedOut" }] });
+  const { page } = await bench.open();
+  const row = page.getByRole("region", { name: "To do" });
+  await row.getByText("Crowdmark sign-in").waitFor();
+  await bench.call("bench_sites", semester());
+  await row.getByRole("button", { name: "Sign in" }).click();
+  await row.getByText("Crowdmark sign-in").waitFor({ state: "detached" });
+  const calls = await page.evaluate(() => (window as any).fake.calls.filter((c: any) => c[0] === "sign_in"));
+  assert.deepEqual(calls, [["sign_in", { site: "crowdmark" }]]);
+});
+
+test("the next exam", async () => {
+  await bench.seed(semester());
+  const panel = async (now?: string) => {
+    const { page } = await bench.open({ now });
+    await page.getByRole("heading", { name: "Updates" }).waitFor();
+    const text = await page.getByRole("complementary").innerText();
+    await page.context().close();
+    return text;
+  };
+  const ahead = await panel();
+  for (const t of ["6 days", "MATH 239 midterm", "Wed 10, 7:00 pm, MC 4021, seat 112"]) assert.ok(ahead.includes(t), t);
+  assert.ok((await panel("2027-02-10T12:00:00-05:00")).includes("Today"));
+  assert.ok((await panel("2027-02-10T20:00:00-05:00")).includes("Today"), "still on");
+  assert.ok((await panel("2027-02-10T20:51:00-05:00")).includes("STAT 231 midterm"));
+  const none = semester();
+  none.items = none.items.filter((i) => !i.test);
+  await bench.seed(none);
+  assert.ok(!/next exam/i.test(await panel()));
+});
+
+test("updates since the last check", async () => {
+  await bench.seed(dayBefore(), semester());
+  const { page } = await bench.open();
+  const panel = page.getByRole("complementary");
+  for (const t of ["A3 moved to Fri 5", "Midterm: MC 4021, seat 112", "Lab 1 graded: 88%", "No date: 2"])
+    await panel.getByText(t).waitFor();
+  await panel.getByRole("button", { name: "Add dates" }).click();
+  await page.getByRole("heading", { name: "Needs a date" }).waitFor();
+});
+
+test("nothing due, and midnight", async () => {
+  const sites = semester();
+  sites.items = sites.items.filter((i) => i.title !== "Quiz 3");
+  await bench.seed(sites);
+  const { page } = await bench.open({ now: "2027-02-04T23:59:30-05:00" });
+  await page.getByText("0left today").or(page.locator("section").first().getByText("0")).first().waitFor();
+  await page.clock.setFixedTime(new Date("2027-02-05T00:00:10-05:00"));
+  await page.getByRole("heading", { name: "Friday, February 5" }).waitFor({ timeout: 8000 });
+  await page.getByRole("img", { name: "0 of 1 done" }).waitFor();
+});
+
+test("adding something", async () => {
+  await bench.seed(semester());
+  const { page } = await bench.open();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  const save = page.getByRole("button", { name: "Save" });
+  assert.equal(await save.isDisabled(), true);
+  await page.getByLabel("Name").fill("Study plan");
+  assert.equal(await page.getByLabel("Course").inputValue(), "Other");
+  await page.getByLabel("Date", { exact: true }).fill("2027-02-05");
+  await save.click();
+  await page.getByRole("region", { name: "To do" }).getByRole("button", { name: "Study plan", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await page.getByRole("button", { name: "Study plan", exact: true }).waitFor({ state: "detached" });
+
+  // One outside the term stays open, and says so.
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  await page.getByLabel("Name").fill("Essay");
+  await page.getByLabel("Course").selectOption("CS 241");
+  await page.getByLabel("Date", { exact: true }).fill("2027-02-08");
+  await page.keyboard.press("Enter");
+  await page.getByRole("region", { name: "Next 7 days" }).getByRole("button", { name: "Essay" }).waitFor();
+});
+
+test("later is short until asked", async () => {
+  const sites = semester();
+  for (let i = 0; i < 9; i++)
+    sites.items.push({ source: "LearnDropbox", course: "CS 241", title: `Lab ${10 + i}`, when: on(`03-${10 + i} 17:00`) });
+  await bench.seed(sites);
+  const { page } = await bench.open();
+  const later = page.getByRole("region", { name: "Later" });
+  await later.getByRole("listitem").first().waitFor();
+  assert.equal(await later.getByRole("listitem").count(), 5);
+  await later.getByRole("button", { name: /^Show all/ }).click();
+  await later.getByText("Lab 18").waitFor();
+});

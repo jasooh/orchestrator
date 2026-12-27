@@ -25,6 +25,9 @@ struct Sites {
     /// Problems by course.
     failing: BTreeMap<String, Vec<Trouble>>,
     newer: Option<String>,
+    grades: Vec<Grade>,
+    posts: BTreeMap<String, Vec<Line>>,
+    files: BTreeMap<String, Vec<check::PdfRead>>,
 }
 
 #[derive(Default, Deserialize)]
@@ -74,6 +77,12 @@ impl Item {
 struct Bench {
     folder: PathBuf,
     sites: Sites,
+    now: DateTime<Utc>,
+}
+
+/// Thursday, 2:10 pm in Waterloo.
+fn start() -> DateTime<Utc> {
+    "2027-02-04T19:10:00Z".parse().unwrap()
 }
 
 impl Bench {
@@ -102,6 +111,14 @@ impl Bench {
         }
     }
 
+    fn marks(&self) -> Grades {
+        let mut all = Grades::new();
+        for g in &self.sites.grades {
+            all.entry(g.course.clone()).or_default().push(g.clone());
+        }
+        all
+    }
+
     fn check(&self, args: &Value) -> Result<Value, Failure> {
         let db = desk(&self.folder, &Key([0; 32]))?;
         let term = semester(&db)?.ok_or(Failure::NoSemester)?;
@@ -110,13 +127,13 @@ impl Bench {
             deadlines: vec![],
             outlines: vec![],
             courses: vec![],
-            hidden: vec![],
+            hidden: json_setting(&db, &of(term, HIDDEN))?,
             read: vec![],
             list: self.list(),
             meetings: self.sites.meetings.clone(),
-            grades: BTreeMap::new(),
-            posts: BTreeMap::new(),
-            files: BTreeMap::new(),
+            grades: self.marks(),
+            posts: self.sites.posts.clone(),
+            files: self.sites.files.clone(),
             problems: self.sites.problems.clone(),
             newer: self.sites.newer.as_deref().and_then(Term::from_code),
         };
@@ -124,7 +141,7 @@ impl Bench {
             .sites
             .courses
             .iter()
-            .filter(|c| only.is_none_or(|o| o == *c))
+            .filter(|c| only.is_none_or(|o| o == *c) && !result.hidden.contains(c))
             .collect();
         for course in &reading {
             let problems = self.sites.failing.get(*course).cloned().unwrap_or_default();
@@ -187,7 +204,7 @@ impl Bench {
             id: "1".into(),
             name: "Made Up".into(),
         };
-        let checked = keep(&db, term, &user, result, only.is_none().then(Utc::now))?;
+        let checked = keep(&db, term, &user, result, self.now, only.is_none())?;
         Ok(json!({ "events": events, "checked": checked }))
     }
 
@@ -201,6 +218,7 @@ impl Bench {
                 let _ = std::fs::remove_dir_all(&self.folder);
                 std::fs::create_dir_all(&self.folder).map_err(anyhow::Error::from)?;
                 self.sites = Sites::default();
+                self.now = start();
                 Value::Null
             }
             "bench_sites" => {
@@ -213,6 +231,12 @@ impl Bench {
                 &read::<String>(&args["id"])?,
                 &read::<String>(&args["mark"])?,
                 &read(&args["action"])?
+            )?),
+            "change_together" => json!(change_all(
+                &db()?,
+                &read::<String>(&args["id"])?,
+                &read::<String>(&args["mark"])?,
+                &read::<Vec<_>>(&args["actions"])?
             )?),
             "add" => json!(add_one(&db()?, &read(&args["new"])?)?),
             "undo" => json!(undo_one(&db()?, read(&args["what"])?)?),
@@ -257,6 +281,44 @@ impl Bench {
                 )?;
                 json!(read_saved(&db)?)
             }
+            "bench_now" => {
+                self.now = read(args)?;
+                Value::Null
+            }
+            "days" => json!(days_between(&db()?, read(&args["from"])?, read(&args["to"])?)?),
+            "set_event" => {
+                let db = db()?;
+                events::set(
+                    &db,
+                    read(&args["id"])?,
+                    read(&args["day"])?,
+                    &read::<String>(&args["text"])?,
+                    self.now,
+                )?;
+                json!(read_saved(&db)?)
+            }
+            "skip_event" => {
+                let db = db()?;
+                events::skip(
+                    &db,
+                    read(&args["id"])?,
+                    read(&args["day"])?,
+                    read(&args["skip"])?,
+                    self.now,
+                )?;
+                json!(read_saved(&db)?)
+            }
+            "target" => {
+                let db = db()?;
+                set_target(&db, &read::<String>(&args["course"])?, read(&args["percent"])?)?;
+                json!(read_saved(&db)?)
+            }
+            "options" => json!(Options {
+                alerts: json_setting(&db()?, notify::PREFS)?,
+                open_at_login: false
+            }),
+            "set_alerts" => json!(set_json(&db()?, notify::PREFS, &read::<Prefs>(&args["alerts"])?)?),
+            "forget_everything" => json!(store::clear(&db()?)?),
             "check" => self.check(args)?,
             _ => return Err(Failure::Internal(format!("the bench has no {name}"))),
         })
@@ -300,6 +362,7 @@ fn bench() {
     let mut bench = Bench {
         folder,
         sites: Sites::default(),
+        now: start(),
     };
     for stream in listener.incoming() {
         let _ = answer(&mut bench, &mut stream.unwrap());
@@ -370,6 +433,7 @@ mod random {
         let mut bench = Bench {
             folder: folder.clone(),
             sites: Sites::default(),
+            now: start(),
         };
         bench.run("bench_reset", &json!({})).ok().unwrap();
         let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);

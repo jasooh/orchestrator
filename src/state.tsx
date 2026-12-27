@@ -1,0 +1,224 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { api, siteNames, why, type Action, type Day, type Entry, type New, type Saved, type Site } from "./api.ts";
+import { inWaterloo, type When } from "./dates.ts";
+
+export type Screen = "today" | "school" | "calendar" | "settings";
+type Toast = { text: string; undo?: () => Promise<Saved>; bad?: boolean };
+type Checking = { all: string[]; read: string[] };
+
+type Planner = {
+  saved: Saved;
+  setSaved: (s: Saved) => void;
+  now: { day: string; time: string };
+  screen: Screen;
+  /** Opens a screen, unless what is on this one has to be saved first. */
+  go: (to: Screen) => void;
+  /** Asked before leaving a screen. `false` stays. */
+  guard: (ask: ((then: () => void) => boolean) | null) => void;
+  /** The entry that is open for editing. */
+  editing: { id: string; when?: When } | null;
+  /** Opens it, with a date filled in if one is offered. */
+  edit: (id: string | null, when?: When) => void;
+  say: (t: Toast) => void;
+  /** Runs one change, and says why if it didn't work. */
+  attempt: (work: () => Promise<Saved | void>, done?: Toast) => Promise<boolean>;
+  change: (e: Entry, action: Action, text: string) => Promise<boolean>;
+  add: (item: New) => Promise<boolean>;
+  checking: Checking | null;
+  check: () => Promise<void>;
+  signIn: (site: Site) => Promise<void>;
+  signingIn: Site | null;
+  /** Opens the semester and course choice. */
+  setup: () => void;
+};
+
+const Context = createContext<Planner | null>(null);
+export const usePlanner = () => useContext(Context)!;
+
+const clockNow = () => inWaterloo(new Date());
+
+export function Provider({
+  first,
+  setup,
+  children,
+}: {
+  first: Saved;
+  setup: () => void;
+  children: (p: Planner, toast: ReactNode) => ReactNode;
+}) {
+  const [saved, setSaved] = useState(first);
+  const [now, setNow] = useState(clockNow);
+  const [screen, setScreen] = useState<Screen>("today");
+  const [editing, setEditing] = useState<Planner["editing"]>(null);
+  const edit: Planner["edit"] = (id, when) => setEditing(id === null ? null : { id, when });
+  const [toast, say] = useState<Toast | null>(null);
+  const [checking, setChecking] = useState<Checking | null>(null);
+  const [signingIn, setSigningIn] = useState<Site | null>(null);
+  const ask = useRef<((then: () => void) => boolean) | null>(null);
+  const guard = useCallback((f: typeof ask.current) => void (ask.current = f), []);
+
+  // Looks at the clock often, so that midnight is noticed after a sleep too.
+  useEffect(() => {
+    const tick = () => setNow((old) => (old.time === clockNow().time && old.day === clockNow().day ? old : clockNow()));
+    const timer = setInterval(tick, 5000);
+    addEventListener("focus", tick);
+    return () => {
+      clearInterval(timer);
+      removeEventListener("focus", tick);
+    };
+  }, []);
+  useEffect(() => {
+    const stop = api.onChanged(() => void api.saved().then(setSaved));
+    return () => void stop.then((f) => f());
+  }, []);
+  useEffect(() => {
+    const stop = api.onProgress((p) => {
+      if (p.step === "listed") setChecking({ all: p.courses, read: [] });
+      if (p.step === "course") setChecking((c) => c && { ...c, read: [...c.read, p.report.course] });
+    });
+    return () => void stop.then((f) => f());
+  }, []);
+
+  const attempt: Planner["attempt"] = async (work, done) => {
+    try {
+      const next = await work();
+      if (next) setSaved(next);
+      if (done) say(done);
+      return true;
+    } catch (e) {
+      say({ text: why(e), bad: true });
+      return false;
+    }
+  };
+  const undo = () => {
+    const back = toast?.undo;
+    if (!back) return;
+    say(null);
+    void attempt(back);
+  };
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => say(null), 8000);
+    const key = (e: KeyboardEvent) => {
+      const typing = e.target instanceof HTMLInputElement;
+      if (e.key === "z" && (e.metaKey || e.ctrlKey) && !e.shiftKey && !typing && toast.undo) {
+        e.preventDefault();
+        undo();
+      }
+    };
+    addEventListener("keydown", key);
+    return () => {
+      clearTimeout(timer);
+      removeEventListener("keydown", key);
+    };
+  }, [toast]);
+
+  const check = async () => {
+    if (checking) return;
+    setChecking({ all: [], read: [] });
+    try {
+      setSaved((await api.check(false)).saved);
+    } catch (e) {
+      say({ text: why(e), bad: true });
+      await api.saved().then(setSaved, () => {});
+    } finally {
+      setChecking(null);
+    }
+  };
+  const signIn = async (site: Site) => {
+    if (signingIn) return;
+    setSigningIn(site);
+    const done = await attempt(async () => {
+      if (!(await api.signIn(site))) throw null;
+      if (site === "Crowdmark") await api.crowdmark(true);
+    }).catch(() => false);
+    setSigningIn(null);
+    if (done) await check();
+  };
+
+  const planner: Planner = {
+    saved,
+    setSaved,
+    now,
+    screen,
+    go: (to) => {
+      const leave = () => {
+        ask.current = null;
+        edit(null);
+        setScreen(to);
+      };
+      if (to === screen || !ask.current || ask.current(leave)) leave();
+    },
+    guard,
+    editing,
+    edit,
+    say,
+    attempt,
+    change: (e, action, text) =>
+      attempt(async () => {
+        const { saved, undo } = await api.change(e, action);
+        say({ text, undo: () => api.undo(undo) });
+        return saved;
+      }),
+    add: (item) =>
+      attempt(async () => {
+        const { saved, undo } = await api.add(item);
+        say({ text: `${item.title} added`, undo: () => api.undo(undo) });
+        return saved;
+      }),
+    checking,
+    check,
+    signIn,
+    signingIn,
+    setup,
+  };
+  const shown = (
+    <div role="status" className="fixed bottom-6 left-32 z-40">
+      {signingIn && !toast ? (
+        <Bubble text={`${siteNames[signingIn]} sign-in open`} button="Cancel" press={() => void api.cancelSignIn()} />
+      ) : (
+        toast && <Bubble text={toast.text} bad={toast.bad} button={toast.undo && "Undo"} press={undo} />
+      )}
+    </div>
+  );
+  return <Context value={planner}>{children(planner, shown)}</Context>;
+}
+
+const Bubble = ({ text, bad, button, press }: { text: string; bad?: boolean; button?: string; press: () => void }) => (
+  <div
+    className={`flex h-11 items-center gap-5 rounded px-4 font-semibold text-white shadow-[0_6px_20px_rgb(17_17_17/0.25)] ${bad ? "bg-alert" : "bg-ink"}`}
+  >
+    {text}
+    {button && (
+      <button type="button" onClick={press} className="reach font-semibold underline underline-offset-3 focus-visible:outline-white">
+        {button}
+      </button>
+    )}
+  </div>
+);
+
+/** What is on each day, kept up with every change. */
+export function useDays(from: string, to: string): Day[] | null {
+  const { saved } = usePlanner();
+  const [days, setDays] = useState<{ key: string; days: Day[] } | null>(null);
+  const key = `${from} ${to}`;
+  useEffect(() => {
+    let current = true;
+    void api.days(from, to).then((d) => current && setDays({ key, days: d }));
+    return () => void (current = false);
+  }, [key, saved]);
+  return days?.key === key ? days.days : null;
+}
+
+/** Things that are still to be done or written, in order of time. */
+export const useEntries = () => {
+  const { saved } = usePlanner();
+  return useMemo(() => {
+    const at = (e: Entry) => `${e.when!.day} ${e.when!.time ?? "99"}`;
+    const here = saved.entries.filter((e) => !e.gone);
+    return {
+      dated: here.filter((e) => e.when).sort((a, b) => (at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0)),
+      undated: here.filter((e) => !e.when && !e.done),
+    };
+  }, [saved]);
+};

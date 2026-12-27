@@ -4,6 +4,7 @@ fn main() {
     let commands = tauri_build::AppManifest::new().commands(&[
         "saved",
         "change",
+        "change_together",
         "add",
         "undo",
         "choose_section",

@@ -11,6 +11,7 @@
     "core:window:allow-close",
     "allow-saved",
     "allow-change",
+    "allow-change-together",
     "allow-add",
     "allow-undo",
     "allow-choose-section",

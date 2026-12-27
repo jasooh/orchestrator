@@ -400,12 +400,29 @@ fn save_list(db: &Connection, list: &CourseList) -> Result<(), Failure> {
 
 /// Changes what she decided about one entry in the chosen semester.
 fn change_one(db: &Connection, id: &str, mark: &str, action: &Action) -> Result<Done, Failure> {
+    change_all(db, id, mark, std::slice::from_ref(action))
+}
+
+/// Several changes to one entry, saved and undone as one.
+fn change_all(db: &Connection, id: &str, mark: &str, actions: &[Action]) -> Result<Done, Failure> {
     let term = semester(db)?.ok_or(Failure::NoSemester)?;
     store::atomically(db, || {
-        let shelf = Shelf::read(db, term)?;
+        let mut shelf = Shelf::read(db, term)?;
         let next = store::next_id(db)?;
-        let (record, now) = own::change(&shelf.items, &shelf.mine, &shelf.lines, term, next, id, mark, action)?;
-        put(db, term, record, now.as_ref(), Some(id))
+        let (mut at, mut mark, mut last) = (id.to_owned(), mark.to_owned(), None);
+        for action in actions {
+            let (record, now) = own::change(&shelf.items, &shelf.mine, &shelf.lines, term, next, &at, &mark, action)?;
+            // The next one goes by what this one made of it.
+            shelf.mine.retain(|r| r.id != record);
+            shelf.mine.extend(now.clone());
+            let all = own::view(&shelf.items, &shelf.mine, &shelf.lines, term);
+            if let Some(e) = all.iter().find(|e| e.is_record(record)).or(all.iter().find(|e| e.id == at)) {
+                (at, mark) = (e.id.clone(), e.mark.clone());
+            }
+            last = Some((record, now));
+        }
+        let (record, now) = last.ok_or(Failure::Changed)?;
+        put(db, term, record, now.as_ref(), Some(&at))
     })
 }
 
@@ -551,6 +568,11 @@ fn saved(app: AppHandle) -> Result<Saved, Failure> {
 #[tauri::command]
 fn change(app: AppHandle, id: String, mark: String, action: Action) -> Result<Done, Failure> {
     change_one(&database(&app)?, &id, &mark, &action)
+}
+
+#[tauri::command]
+fn change_together(app: AppHandle, id: String, mark: String, actions: Vec<Action>) -> Result<Done, Failure> {
+    change_all(&database(&app)?, &id, &mark, &actions)
 }
 
 #[tauri::command]
@@ -751,17 +773,18 @@ async fn read_sites(app: &AppHandle, missing: bool, only: Option<String>) -> Res
     .await?;
     sign_in::close_all(app)?;
     let db = database(app)?;
-    keep(&db, term, &user, result, whole.then_some(now))
+    keep(&db, term, &user, result, now, whole)
 }
 
 /// Saves a check, all of it or nothing, and says what it changed. `whole` is
-/// when it was, if it read everything.
+/// whether it read every course.
 fn keep(
     db: &Connection,
     term: Term,
     user: &User,
     result: Check,
-    whole: Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+    whole: bool,
 ) -> Result<Checked, Failure> {
     let code = term.code();
     store::atomically(db, || {
@@ -769,11 +792,10 @@ fn keep(
         if store::setting(db, USER)?.is_some_and(|id| id != user.id) {
             return Err(Failure::Changed);
         }
-        let now = whole.unwrap_or_else(Utc::now);
         let before = Shelf::read(db, term)?;
         set_json(db, &of(term, HIDDEN), &result.hidden)?;
         save_list(db, &result.list)?;
-        let mut read: Vec<String> = if whole.is_some() {
+        let mut read: Vec<String> = if whole {
             vec![]
         } else {
             json_setting(db, &of(term, READ))?
@@ -837,7 +859,7 @@ fn keep(
         let mut meetings: BTreeMap<String, Vec<Meeting>> = json_setting(db, &of(term, MEETINGS))?;
         meetings.extend(result.meetings);
         set_json(db, &of(term, MEETINGS), &meetings)?;
-        let mut reports: Vec<CourseReport> = if whole.is_some() {
+        let mut reports: Vec<CourseReport> = if whole {
             vec![]
         } else {
             json_setting(db, &of(term, REPORTS))?
@@ -849,9 +871,9 @@ fn keep(
         set_json(db, &of(term, PROBLEMS), &result.problems)?;
         let states: Vec<SourceState> = json_setting(db, &of(term, SOURCES))?;
         let crowdmark = store::setting(db, CROWDMARK)?.as_deref() == Some("yes");
-        let states = found::sources(&states, &reports, &result.problems, crowdmark, whole.is_some(), now);
+        let states = found::sources(&states, &reports, &result.problems, crowdmark, whole, now);
         set_json(db, &of(term, SOURCES), &states)?;
-        if let Some(now) = whole {
+        if whole {
             store::set_setting(db, &of(term, LAST_CHECKED), &now.to_rfc3339())?;
         }
 
@@ -1037,6 +1059,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             saved,
             change,
+            change_together,
             add,
             undo,
             choose_section,
@@ -1164,7 +1187,8 @@ mod tests {
             term("1271"),
             &user("1"),
             result(vec![learn("1", "A3", due)]),
-            Some(now),
+            now,
+            true,
         )
         .unwrap()
     }
@@ -1360,10 +1384,61 @@ mod tests {
             term("1271"),
             &user("1"),
             result(vec![learn("1", "A3", FEB3_LATE)]),
-            None,
+            Utc::now(),
+            false,
         );
         assert!(matches!(late, Err(Failure::Changed)));
         assert_eq!(read_saved(&db).unwrap().entries, []);
+    }
+
+    #[test]
+    fn several_changes_are_saved_and_undone_as_one() {
+        let db = winter();
+        let test = types::Deadline {
+            sitting: Some(types::Sitting {
+                room: Some("MC 4021".into()),
+                ..Default::default()
+            }),
+            ..learn("1", "Midterm", FEB5_LATE)
+        };
+        keep(&db, term("1271"), &user("1"), result(vec![test]), Utc::now(), true).unwrap();
+        let before = read_saved(&db).unwrap().entries;
+        let e = &before[0];
+        let write = |what, value: &str| Action::Write {
+            what,
+            value: value.into(),
+        };
+        let feb8: own::When = serde_json::from_str(r#"{"day":"2027-02-08","time":"19:00"}"#).unwrap();
+        let move_it = Action::Date {
+            when: feb8.clone(),
+            title: None,
+            settle: false,
+        };
+        let actions = [
+            move_it,
+            write(own::Fact::Room, "DC 1350"),
+            write(own::Fact::Seat, "7"),
+            write(own::Fact::Title, "Test 1"),
+        ];
+        let done = change_all(&db, &e.id, &e.mark, &actions).unwrap();
+        let now = &done.saved.entries[0];
+        assert_eq!(done.id.as_deref(), Some(now.id.as_str()));
+        assert_eq!(
+            (now.title.as_str(), now.when.clone(), now.room.as_deref(), now.seat.as_deref()),
+            ("Test 1", Some(feb8), Some("DC 1350"), Some("7"))
+        );
+        assert_eq!(undo_one(&db, done.undo).unwrap().entries, before);
+
+        // Back to what the site says and on, with nothing kept in between.
+        let back = [
+            write(own::Fact::Room, "DC 1350"),
+            write(own::Fact::Room, "MC 4021"),
+            write(own::Fact::Seat, "7"),
+        ];
+        let done = change_all(&db, &e.id, &e.mark, &back).unwrap();
+        assert_eq!(done.saved.entries[0].room.as_deref(), Some("MC 4021"));
+        assert_eq!(done.saved.entries[0].seat.as_deref(), Some("7"));
+        assert_eq!(undo_one(&db, done.undo).unwrap().entries, before);
     }
 
     #[test]
@@ -1381,7 +1456,7 @@ mod tests {
             meetings: BTreeMap::from([("CS 136".into(), vec![])]),
             ..result(vec![learn("1", "A3", FEB3_LATE), stat(FEB3_LATE)])
         };
-        keep(&db, term("1271"), &user("1"), both, Some(Utc::now())).unwrap();
+        keep(&db, term("1271"), &user("1"), both, Utc::now(), true).unwrap();
         let saved = read_saved(&db).unwrap();
         assert_eq!(
             (saved.entries.len(), saved.unread.clone(), saved.reports.len()),
@@ -1392,7 +1467,7 @@ mod tests {
             read: vec!["1271 STAT 230".into()],
             ..result(vec![stat(FEB5_LATE)])
         };
-        let checked = keep(&db, term("1271"), &user("1"), one, None).unwrap();
+        let checked = keep(&db, term("1271"), &user("1"), one, Utc::now(), false).unwrap();
         assert_eq!(checked.news.len(), 1);
         assert_eq!((checked.saved.entries.len(), checked.saved.unread.len()), (3, 0));
         assert_eq!(
@@ -1414,7 +1489,7 @@ mod tests {
             ..result(vec![])
         };
         let titles = |c: Check| {
-            let saved = keep(&db, term("1271"), &user("1"), c, None).unwrap().saved;
+            let saved = keep(&db, term("1271"), &user("1"), c, Utc::now(), false).unwrap().saved;
             saved.entries.into_iter().map(|e| e.title).collect::<Vec<_>>()
         };
         assert_eq!(titles(read(&["Lab 1 is due Feb 3."])), ["Lab 1"]);
@@ -1443,14 +1518,17 @@ mod tests {
                 meetings,
                 ..result(vec![])
             },
-            None,
+            Utc::now(),
+            false,
         )
         .unwrap()
         .saved;
         assert_eq!((saved.lessons.len(), saved.sections.len()), (0, 1));
         set_section(&db, "CS 136", "LEC", Some("002".into())).unwrap();
         // A check that couldn't read the outline keeps the classes.
-        let saved = keep(&db, term("1271"), &user("1"), result(vec![]), None).unwrap().saved;
+        let saved = keep(&db, term("1271"), &user("1"), result(vec![]), Utc::now(), false)
+            .unwrap()
+            .saved;
         assert_eq!(saved.lessons[0].meeting.section, "002");
         set_section(&db, "CS 136", "LEC", None).unwrap();
         assert_eq!(read_saved(&db).unwrap().lessons.len(), 0);
@@ -1477,7 +1555,7 @@ mod tests {
 
     fn check_at(db: &Connection, day: &str, found: Check) -> Checked {
         let now = format!("2027-02-{day}T12:00:00Z").parse().unwrap();
-        keep(db, term("1271"), &user("1"), found, Some(now)).unwrap()
+        keep(db, term("1271"), &user("1"), found, now, true).unwrap()
     }
 
     #[test]

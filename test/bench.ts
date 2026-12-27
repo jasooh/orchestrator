@@ -4,8 +4,11 @@ import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join } from "node:path";
-import { chromium, type Page } from "playwright";
-import type { Saved } from "../src/plan.ts";
+import { createRequire } from "node:module";
+import type { Grade, Saved } from "../src/api.ts";
+
+// Found also where it is installed for every project.
+const { chromium } = createRequire(import.meta.url)("playwright") as typeof import("playwright");
 
 const root = join(import.meta.dirname, "..");
 type When = { day: string; time?: string; until?: string };
@@ -20,6 +23,7 @@ export type Item = {
   test?: boolean;
   room?: string;
   seat?: string;
+  submitted?: boolean;
 };
 type Trouble = { part: string; problem: string };
 export type Sites = {
@@ -30,6 +34,9 @@ export type Sites = {
   problems?: Trouble[];
   failing?: Record<string, Trouble[]>;
   newer?: string;
+  grades?: Partial<Grade>[];
+  posts?: Record<string, { text: string; from: string }[]>;
+  files?: Record<string, { id: number; title: string; changed: null; lines: string[]; unreadable: boolean }[]>;
   meetings?: Record<
     string,
     { section: string; kind: string; days: number[]; dates: [string, string][]; from: string; until: string; room: string | null }[]
@@ -44,8 +51,8 @@ export function on(text: string): When {
 }
 
 export async function startBench() {
-  const child = spawn("cargo", ["test", "--quiet", "--lib", "bench::bench", "--", "--ignored", "--nocapture"], {
-    cwd: join(root, "src-tauri"),
+  const child = spawn("cargo", ["test", "--quiet", "-p", "planner", "--lib", "bench::bench", "--", "--ignored", "--nocapture"], {
+    cwd: root,
     stdio: ["pipe", "pipe", "inherit"],
   });
   const port = await new Promise<string>((done, fail) => {
@@ -83,9 +90,9 @@ export async function startBench() {
   type Look = { now?: string; width?: number; height?: number; motion?: boolean; agent?: string; scale?: number; zone?: string };
   /** What went wrong on a page: errors, and anything the CSP blocked. */
   const open = async ({
-    now = "2027-02-03T10:00:00-05:00",
-    width = 1120,
-    height = 780,
+    now = "2027-02-04T14:10:00-05:00",
+    width = 1360,
+    height = 850,
     motion,
     agent,
     scale,
@@ -129,7 +136,7 @@ export async function startBench() {
             return ++last;
           }
           if (name.startsWith("plugin:")) return null;
-          if (["open_site", "show_sign_in", "disconnect"].includes(name)) return null;
+          if (["open_site", "show_sign_in", "disconnect", "open_at_login"].includes(name)) return null;
           if (name === "cancel_sign_in") {
             w.fake.cancel?.();
             return null;
@@ -152,15 +159,21 @@ export async function startBench() {
     return { page, wrong };
   };
 
-  /** A planner that has been set up and checked, and shown around. */
-  const seed = async (sites: Sites, toured = true) => {
+  /** A planner that has been set up, and checked once for each state of the sites. */
+  const seed = async (...states: Sites[]) => {
     await call("bench_reset");
-    await call("bench_sites", sites);
-    await call("include_crowdmark", { include: true });
-    await call("semesters", { replace: false });
-    await call("choose_semester", { term: "1271", courses: {} });
-    await call("check", { missing: false, only: null });
-    return toured ? call("practise", { start: false }) : call("saved");
+    for (const [n, sites] of states.entries()) {
+      await call("bench_sites", sites);
+      // The last check is at 2:10 pm of February 4, and each other a day before the next.
+      await call("bench_now", new Date(Date.parse("2027-02-04T19:10:00Z") - (states.length - 1 - n) * 86_400_000).toISOString());
+      if (n === 0) {
+        await call("include_crowdmark", { include: true });
+        await call("semesters", { replace: false });
+        await call("choose_semester", { term: "1271", courses: {} });
+      }
+      await call("check", { missing: false, only: null });
+    }
+    return call("saved");
   };
   const stop = async () => {
     await browser.close();
@@ -171,35 +184,63 @@ export async function startBench() {
 }
 export type Bench = Awaited<ReturnType<typeof startBench>>;
 
-/** Waits until a check that runs behind the page is over. */
-export const settled = (page: Page) =>
-  page.waitForFunction(() => document.querySelector("#check")?.textContent === "Check for changes" && !document.querySelector(".leaving"));
-
 const every: [string, string][] = [
   ["2027-01-05", "2027-02-12"],
   ["2027-02-22", "2027-04-06"],
 ];
-/** A made-up semester. */
+/** A made-up semester, as it is on February 4. */
 export const semester = (): Sites => ({
-  courses: ["CS 136", "EARTH 121", "ENGL 119", "STAT 230"],
+  courses: ["CS 241", "MATH 239", "PHYS 121", "STAT 231"],
   items: [
-    { source: "LearnDropbox", course: "CS 136", title: "Assignment 3", when: on("02-03 21:00"), worth: "4%" },
-    { source: "Crowdmark", course: "STAT 230", title: "Assignment 2", when: on("02-04 23:59"), worth: "5%" },
-    { source: "Odyssey", course: "STAT 230", title: "Midterm", when: on("02-08 19:00-20:50"), test: true, room: "QX 204", worth: "25%" },
-    { source: "LearnDropbox", course: "EARTH 121", title: "Lab report 1", when: on("02-09 17:00") },
-    { source: "LearnDropbox", course: "CS 136", title: "Lab 5", when: on("02-10 23:59") },
-    { source: "Outline", course: "CS 136", title: "Lab 5", when: on("02-12") },
-    { source: "Outline", course: "ENGL 119", title: "Essay draft", says: "Week 6, Feb 8-12", worth: "10%" },
-    { source: "LearnDropbox", course: "ENGL 119", title: "Peer review", when: on("01-20 23:59") },
-    { source: "Outline", course: "ENGL 119", title: "Final essay", when: on("04-01 23:59"), worth: "30%" },
+    { source: "LearnDropbox", course: "STAT 231", title: "Quiz 3", when: on("02-04 23:59"), worth: "4%" },
+    { source: "LearnDropbox", course: "CS 241", title: "A3", when: on("02-05 23:59"), worth: "8%" },
+    { source: "LearnDropbox", course: "PHYS 121", title: "Lab 2", when: on("02-09 17:00"), worth: "2%" },
+    {
+      source: "Odyssey",
+      course: "MATH 239",
+      title: "Midterm",
+      when: on("02-10 19:00-20:50"),
+      test: true,
+      room: "MC 4021",
+      seat: "112",
+      worth: "30%",
+    },
+    { source: "Outline", course: "CS 241", title: "Project proposal", when: on("02-12 23:59"), worth: "5%" },
+    { source: "LearnDropbox", course: "STAT 231", title: "Quiz 4", when: on("02-16 23:59"), worth: "4%" },
+    { source: "Crowdmark", course: "MATH 239", title: "Assignment 5", when: on("02-18 17:00"), worth: "3%" },
+    { source: "Odyssey", course: "STAT 231", title: "Midterm", when: on("03-03 19:00-20:30"), test: true, worth: "25%" },
+    { source: "Outline", course: "STAT 231", title: "Final", when: on("04-15 09:00"), test: true, worth: "50%" },
+    { source: "Outline", course: "CS 241", title: "Group contract", says: "Early in the term, with your group", worth: "1%" },
   ],
-  lines: { "EARTH 121": ["Field trip form due the week of March 1"] },
+  lines: { "PHYS 121": ["Reading log is due the week of February 22"] },
+  posts: {},
+  grades: [
+    { id: "1", course: "STAT 231", title: "Quiz 1", shown: "8.2 / 10", percent: 82, weight: 4 },
+    { id: "2", course: "STAT 231", title: "Quiz 2", shown: "7.4 / 10", percent: 74, weight: 4 },
+    { id: "3", course: "CS 241", title: "A1", shown: "84 %", percent: 84, weight: 8 },
+    { id: "4", course: "MATH 239", title: "Assignment 1", shown: "71 %", percent: 71, weight: 3 },
+    { id: "5", course: "PHYS 121", title: "Lab 1", shown: "88%", percent: 88, weight: 2 },
+  ],
   meetings: {
-    "CS 136": [{ section: "001", kind: "LEC", days: [2, 4], dates: every, from: "10:00", until: "11:20", room: "QX 2012" }],
-    "ENGL 119": [{ section: "001", kind: "LEC", days: [1, 3], dates: every, from: "13:00", until: "14:20", room: "QX 3410" }],
-    "STAT 230": [
-      { section: "001", kind: "LEC", days: [1, 3, 5], dates: every, from: "11:30", until: "12:20", room: "QX 0350" },
-      { section: "002", kind: "LEC", days: [1, 3, 5], dates: every, from: "14:30", until: "15:20", room: "QX 0350" },
-    ],
+    "CS 241": [{ section: "001", kind: "LEC", days: [2, 4], dates: every, from: "14:30", until: "15:50", room: "MC 4045" }],
+    "PHYS 121": [{ section: "001", kind: "LEC", days: [2, 4], dates: every, from: "10:00", until: "11:20", room: "DC 1351" }],
+    "MATH 239": [{ section: "001", kind: "LEC", days: [1, 3, 5], dates: every, from: "09:30", until: "10:20", room: "MC 4021" }],
+    "STAT 231": [{ section: "001", kind: "LEC", days: [1, 3, 5], dates: every, from: "11:30", until: "12:20", room: "STC 1012" }],
   },
 });
+
+/** The same one a day before: a date, a room and a mark are still to come. */
+export const dayBefore = (): Sites => {
+  const s = semester();
+  s.items = s.items.map((i) =>
+    i.title === "A3"
+      ? { ...i, when: on("02-03 23:59") }
+      : i.title === "Midterm" && i.course === "MATH 239"
+        ? { ...i, room: undefined, seat: undefined }
+        : i,
+  );
+  s.grades = s
+    .grades!.filter((g) => g.title !== "Lab 1")
+    .concat({ id: "0", course: "PHYS 121", title: "Lab 0", shown: "Pass", percent: null, weight: null });
+  return s;
+};
