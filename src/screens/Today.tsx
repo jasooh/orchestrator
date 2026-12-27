@@ -13,7 +13,7 @@ import { examName, needsDate, place, updateText, worth } from "../words.ts";
 const FEW = 5;
 
 export const Today = () => {
-  const { saved, now, signIn, signingIn } = usePlanner();
+  const { saved, now, signIn, signingIn, nextTerm, setup } = usePlanner();
   const { dated } = useEntries();
   const [all, setAll] = useState(false);
   // What was ticked just now stays where it is, to be seen and taken back.
@@ -64,7 +64,7 @@ export const Today = () => {
         </div>
       </section>
 
-      {(soon.length > 0 || out.length > 0) && (
+      {(soon.length > 0 || out.length > 0 || nextTerm) && (
         <section aria-label="To do" className="mt-[26px]">
           <h2 className="head mb-2">To do</h2>
           {soon.map((e) => {
@@ -80,6 +80,17 @@ export const Today = () => {
               </div>
             );
           })}
+          {nextTerm && (
+            <div className="mb-1 flex min-h-[52px] items-center rounded bg-row py-1 pr-2 pl-[47px]">
+              <div className="min-w-0 flex-1">
+                <span className="block font-semibold">{nextTerm}</span>
+                <span className="block text-[14px] text-mid">Courses</span>
+              </div>
+              <Button size="small" onClick={setup}>
+                Choose
+              </Button>
+            </div>
+          )}
           {out.map((s) => (
             <div key={s.site} className="mb-1 flex min-h-[52px] items-center rounded bg-row py-1 pr-2 pl-[47px]">
               <div className="min-w-0 flex-1">

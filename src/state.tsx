@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, siteNames, why, type Action, type Day, type Entry, type New, type Saved, type Site } from "./api.ts";
+import { api, siteNames, why, type Action, type Day, type Entry, type New, type Saved, type Site, type Term } from "./api.ts";
 import { inWaterloo, type When } from "./dates.ts";
 
 export type Screen = "today" | "school" | "calendar" | "settings";
@@ -28,6 +28,8 @@ type Planner = {
   check: () => Promise<void>;
   signIn: (site: Site) => Promise<void>;
   signingIn: Site | null;
+  /** The next term, once LEARN has it or this one is over. */
+  nextTerm: string | null;
   /** Opens the semester and course choice. */
   setup: () => void;
 };
@@ -53,6 +55,7 @@ export function Provider({
   const edit: Planner["edit"] = (id, when) => setEditing(id === null ? null : { id, when });
   const [toast, say] = useState<Toast | null>(null);
   const [checking, setChecking] = useState<Checking | null>(null);
+  const [newer, setNewer] = useState<Term | null>(null);
   const [signingIn, setSigningIn] = useState<Site | null>(null);
   const ask = useRef<((then: () => void) => boolean) | null>(null);
   const guard = useCallback((f: typeof ask.current) => void (ask.current = f), []);
@@ -73,7 +76,8 @@ export function Provider({
   }, []);
   useEffect(() => {
     const stop = api.onProgress((p) => {
-      if (p.step === "listed") setChecking({ all: p.courses, read: [] });
+      // One in the background says so too, but keeps nobody waiting.
+      if (p.step === "listed") setChecking((c) => c && { all: p.courses, read: [] });
       if (p.step === "course") setChecking((c) => c && { ...c, read: [...c.read, p.report.course] });
     });
     return () => void stop.then((f) => f());
@@ -117,7 +121,9 @@ export function Provider({
     if (checking) return;
     setChecking({ all: [], read: [] });
     try {
-      setSaved((await api.check(false)).saved);
+      const { saved, newer } = await api.check(false);
+      setSaved(saved);
+      setNewer(newer);
     } catch (e) {
       say({ text: why(e), bad: true });
       await api.saved().then(setSaved, () => {});
@@ -128,10 +134,11 @@ export function Provider({
   const signIn = async (site: Site) => {
     if (signingIn) return;
     setSigningIn(site);
-    const done = await attempt(async () => {
-      if (!(await api.signIn(site))) throw null;
-      if (site === "Crowdmark") await api.crowdmark(true);
-    }).catch(() => false);
+    let done = false;
+    await attempt(async () => {
+      done = await api.signIn(site);
+      if (done && site === "Crowdmark") await api.crowdmark(true);
+    });
     setSigningIn(null);
     if (done) await check();
   };
@@ -170,6 +177,7 @@ export function Provider({
     check,
     signIn,
     signingIn,
+    nextTerm: newer?.name ?? (saved.span && now.day > saved.span.last ? "New term" : null),
     setup,
   };
   const shown = (

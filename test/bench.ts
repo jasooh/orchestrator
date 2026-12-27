@@ -122,6 +122,8 @@ export async function startBench() {
       let last = 0;
       // The tests set these to hold up or change what the app gets.
       w.fake = { calls, signIn: {}, slow: 0, before: undefined };
+      // As if the background did something.
+      w.fake.tell = (event: string, payload: unknown) => back.get(heard.get(event)!)!({ event, id: 1, payload });
       w.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
       w.__TAURI_INTERNALS__ = {
         metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },

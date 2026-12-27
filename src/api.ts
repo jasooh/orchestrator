@@ -158,6 +158,8 @@ export function why(error: unknown): string {
       return "Already checking";
     case "BadDate":
       return "Outside the term";
+    case "DifferentStudent":
+      return "Another student's sign-in";
     case "NoName":
       return "Name needed";
     case "Changed":
