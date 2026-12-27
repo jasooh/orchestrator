@@ -1,0 +1,6 @@
+fixtures/private/
+target/
+dist/
+node_modules/
+.superpowers/
+src-tauri/gen/
