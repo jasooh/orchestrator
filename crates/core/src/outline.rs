@@ -862,6 +862,7 @@ impl Reader<'_> {
             weight,
             date_text,
             sitting: None,
+            submitted: false,
         }
     }
 

@@ -124,6 +124,7 @@ fn exams(table: ElementRef) -> Option<Vec<Exam>> {
             weight: None,
             date_text: None,
             sitting: Some(sitting),
+            submitted: false,
         };
         Some(Exam { codes, deadline })
     };

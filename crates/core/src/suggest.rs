@@ -163,7 +163,7 @@ pub fn names(line: &str) -> Vec<String> {
 fn named_work(line: &str) -> Vec<(bool, String)> {
     static NAME: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
-            r"(?i)\b(?:mini-\s?)?{TASK}\b(?P<n>\s*#?\s*\d{{1,2}}\b(?P<not>\s*(?:[:/%]\d?|am\b|pm\b))?)?"
+            r"(?-i:\b(?:A|HW|PS)\d{{1,2}}\b)|(?i)\b(?:mini-\s?)?{TASK}\b(?P<n>\s*#?\s*\d{{1,2}}\b(?P<not>\s*(?:[:/%]\d?|am\b|pm\b))?)?"
         ))
         .unwrap()
     });
@@ -174,7 +174,9 @@ fn named_work(line: &str) -> Vec<(bool, String)> {
         let end = number.map_or(c.name("n").map_or(c[0].len(), |n| c[0].len() - n.len()), |_| {
             c[0].len() - c.name("not").map_or(0, |n| n.len())
         });
-        (number.is_some(), c[0][..end].to_owned())
+        // "A3" is a number by itself.
+        let short = c.name("n").is_none() && c[0].ends_with(|l: char| l.is_ascii_digit());
+        (number.is_some() || short, c[0][..end].to_owned())
     });
     names.collect()
 }
@@ -195,6 +197,13 @@ mod tests {
             .map(|g| g.iter().map(show).collect::<Vec<_>>().join(" | "))
             .collect::<Vec<_>>()
             .join(" / ")
+    }
+
+    #[test]
+    fn short_names_are_names() {
+        assert_eq!(names("A3 is due before quiz 2"), ["A3", "quiz 2"]);
+        assert_eq!(title("The final A3 is due").as_deref(), Some("A3"));
+        assert_eq!(names("a 3 page essay"), ["essay"]);
     }
 
     #[test]

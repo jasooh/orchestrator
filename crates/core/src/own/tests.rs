@@ -1,6 +1,6 @@
 use super::*;
 use crate::merge::merge;
-use crate::types::{Deadline, Sitting};
+use crate::types::Sitting;
 
 const LINE: &str = "Hand in the lab 1 report on Feb 5.";
 const TWO: &str = "Midterms are on Feb 5 and Mar 9";
@@ -44,6 +44,7 @@ fn from(source: Source, title: &str, date: Option<&str>) -> Deadline {
         weight: None,
         date_text: (source == Source::Outline && date.is_none()).then(|| "Week 5, Feb 1-5".into()),
         sitting: None,
+        submitted: false,
     }
 }
 
@@ -89,7 +90,7 @@ impl App {
 
     fn with_line(line: &str) -> App {
         App {
-            lines: Lines::from([("CS 136".into(), vec![line.into()])]),
+            lines: Lines::from([("CS 136".into(), vec![Line::new(line, "Outline")])]),
             next: 1,
             ..App::default()
         }
@@ -1519,4 +1520,92 @@ fn what_is_noted_is_no_news() {
         ]
     };
     assert_eq!(app.check(both()), Vec::<String>::new());
+}
+
+#[test]
+fn submitted_marks_done_until_she_says_otherwise() {
+    let handed_in = || Deadline {
+        submitted: true,
+        ..learn("02-05 23:59")
+    };
+    let mut app = App::new(vec![learn("02-05 23:59")]);
+    assert_eq!(app.check(vec![handed_in()]), Vec::<String>::new());
+    assert_eq!((ticked(&app), app.entry("A3").submitted), (vec!["A3".to_owned()], true));
+    // Unticking wins over it, and still does after another check.
+    app.act("A3", Action::Done(false));
+    assert_eq!(ticked(&app), Vec::<String>::new());
+    app.check(vec![handed_in()]);
+    assert_eq!(ticked(&app), Vec::<String>::new());
+    app.act("A3", Action::Done(true));
+    assert_eq!((ticked(&app), app.mine.len()), (vec!["A3".to_owned()], 0));
+}
+
+#[test]
+fn an_announcement_never_moves_a_date() {
+    const SAYS: &str = "A3 is now due Friday, February 5 at 5pm.";
+    let mut app = App::new(vec![learn("02-04 23:59")]);
+    app.lines = Lines::from([("CS 136".into(), vec![Line::new(SAYS, "Announcement, Feb 2")])]);
+    assert_eq!(app.a3(), "02-04 23:59");
+    let asked: Vec<Entry> = app.view().into_iter().filter(|e| e.need.is_some()).collect();
+    let need = asked[0].need.as_ref().unwrap();
+    assert_eq!(
+        (asked.len(), need.noted.len(), asked[0].from.as_deref()),
+        (1, 0, Some("Announcement, Feb 2"))
+    );
+    assert_eq!(
+        (need.days[0].day, need.days[0].time.as_deref()),
+        (day("02-05"), Some("17:00"))
+    );
+    // One that says what is known already isn't asked about.
+    let mut app = App::new(vec![learn("02-05 17:00")]);
+    app.lines = Lines::from([("CS 136".into(), vec![Line::new(SAYS, "Announcement, Feb 2")])]);
+    let asked: Vec<Entry> = app.view().into_iter().filter(|e| e.need.is_some()).collect();
+    assert_eq!(asked[0].need.as_ref().unwrap().noted.len(), 1);
+}
+
+#[test]
+fn an_edited_announcement_asks_again_and_keeps_the_answer() {
+    let line = |text: &str| Lines::from([("CS 136".into(), vec![Line::new(text, "Announcement, Feb 2")])]);
+    let mut app = App {
+        lines: line("Quiz 2 is on February 5."),
+        ..App::with_line("")
+    };
+    let e = app.view().remove(0);
+    let when = When {
+        day: day("02-05"),
+        time: None,
+        until: None,
+    };
+    app.try_to(
+        &e,
+        Action::Date {
+            when,
+            title: Some("Quiz 2".into()),
+            settle: false,
+        },
+    )
+    .unwrap();
+    let titles = |app: &App| {
+        app.view()
+            .iter()
+            .map(|e| (e.title.clone(), e.need.is_some()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(titles(&app), [("Quiz 2".to_owned(), false)]);
+    app.lines = line("Quiz 2 is on February 9, not February 5.");
+    let asked = app.view().iter().filter(|e| e.need.is_some()).count();
+    assert_eq!((asked, app.entry("Quiz 2").when.unwrap().day), (1, day("02-05")));
+    // It was taken down.
+    app.lines.clear();
+    assert_eq!(titles(&app), [("Quiz 2".to_owned(), false)]);
+}
+
+#[test]
+fn a_sentence_in_two_places_is_asked_about_once() {
+    let mut app = App::with_line("Quiz 2 is on February 5.");
+    app.lines
+        .get_mut("CS 136")
+        .unwrap()
+        .push(Line::new("Quiz 2 is on February 5.", "Week 1.pdf"));
+    assert_eq!(app.view().len(), 1);
 }

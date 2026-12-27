@@ -40,6 +40,7 @@ struct Item {
     test: bool,
     room: Option<String>,
     seat: Option<String>,
+    submitted: bool,
 }
 
 impl Item {
@@ -65,6 +66,7 @@ impl Item {
             weight: self.worth.clone(),
             date_text: self.says.clone(),
             sitting: self.test.then_some(sitting),
+            submitted: self.submitted,
         }
     }
 }
@@ -112,6 +114,9 @@ impl Bench {
             read: vec![],
             list: self.list(),
             meetings: self.sites.meetings.clone(),
+            grades: BTreeMap::new(),
+            posts: BTreeMap::new(),
+            files: BTreeMap::new(),
             problems: self.sites.problems.clone(),
             newer: self.sites.newer.as_deref().and_then(Term::from_code),
         };

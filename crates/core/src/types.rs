@@ -51,6 +51,9 @@ pub struct Deadline {
     pub date_text: Option<String>,
     /// Where to go, for an assessment written in person.
     pub sitting: Option<Sitting>,
+    /// The student has handed something in.
+    #[serde(default)]
+    pub submitted: bool,
 }
 
 /// Whatever is not known yet is empty. Seats are given out a few days before.

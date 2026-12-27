@@ -41,7 +41,8 @@ pub fn open(path: &Path, key: &Key) -> Result<Connection> {
             sources    TEXT NOT NULL,    -- JSON
             other_date TEXT,             -- JSON, set when sources disagree
             sitting    TEXT,             -- JSON, for tests written in person
-            dates      TEXT              -- JSON, what each source says
+            dates      TEXT,             -- JSON, what each source says
+            submitted  INTEGER NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS mine (
             term   TEXT NOT NULL,
@@ -175,8 +176,8 @@ fn save_items(tx: &Connection, term: &str, approved: &[Merged]) -> Result<()> {
         let d = &m.deadline;
         tx.execute(
             "INSERT INTO deadlines
-                (id, source, source_id, course, title, due_at, all_day, closes_at, weight, date_text, sources, other_date, term, sitting, dates)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                (id, source, source_id, course, title, due_at, all_day, closes_at, weight, date_text, sources, other_date, term, sitting, dates, submitted)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
             params![
                 id,
                 json(&d.source)?,
@@ -193,6 +194,7 @@ fn save_items(tx: &Connection, term: &str, approved: &[Merged]) -> Result<()> {
                 term,
                 d.sitting.as_ref().map(json).transpose()?,
                 json(&m.dates)?,
+                d.submitted,
             ],
         )?;
     }
@@ -259,6 +261,7 @@ fn rows(db: &Connection, term: &str) -> Result<Vec<(i64, Merged)>> {
                         weight: r.get("weight")?,
                         date_text: r.get("date_text")?,
                         sitting: sitting.as_deref().map(from_json).transpose()?,
+                        submitted: r.get("submitted")?,
                     },
                     from_json(&r.get::<_, String>("sources")?)?,
                     other.as_deref().map(from_json).transpose()?,

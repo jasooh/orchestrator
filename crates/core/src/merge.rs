@@ -134,7 +134,9 @@ pub fn reconcile(saved: &[Merged], fresh: &[Merged]) -> Vec<Update> {
 }
 
 /// Keeps what the saved item knew from sources that this check did not see.
-fn carry_over(saved: &Merged, fresh: Merged, all_fresh: &[Merged]) -> Merged {
+fn carry_over(saved: &Merged, mut fresh: Merged, all_fresh: &[Merged]) -> Merged {
+    // It isn't asked about again once it is handed in.
+    fresh.deadline.submitted |= saved.deadline.submitted;
     let missing: Vec<_> = saved
         .sources
         .iter()
@@ -212,6 +214,7 @@ fn combine(items: Vec<Deadline>) -> Merged {
     let closes_at = items.iter().find_map(|d| d.closes_at);
     let date_text = items.iter().find_map(|d| d.date_text.clone());
     let sitting = items.iter().find_map(|d| d.sitting.clone());
+    let submitted = items.iter().any(|d| d.submitted);
     let first = items.into_iter().next().expect("combine needs an item");
     build(
         Deadline {
@@ -219,6 +222,7 @@ fn combine(items: Vec<Deadline>) -> Merged {
             closes_at,
             date_text,
             sitting,
+            submitted,
             ..first
         },
         sources,
@@ -403,6 +407,7 @@ pub mod testing {
             weight: None,
             date_text: None,
             sitting: None,
+            submitted: false,
         }
     }
 

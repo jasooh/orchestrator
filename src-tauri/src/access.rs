@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use base64::{prelude::BASE64_STANDARD, Engine};
 use reqwest::{Client, StatusCode};
 use serde::Deserialize;
 use tauri::{Url, WebviewWindow};
@@ -54,6 +55,64 @@ impl Access {
     }
 }
 
+impl Access {
+    /// Downloads a file, but stops as soon as it is bigger than `most`. `None`
+    /// means that it is.
+    pub async fn get_bytes(&self, url: &Url, most: usize) -> Result<Option<Vec<u8>>, Problem> {
+        let (status, bytes) = match self {
+            Access::Direct(client) => direct_bytes(client, url, most).await?,
+            Access::Window(window) => {
+                let reply = ask_window(window, url, "*/*", Some(most)).await?;
+                let bytes = match reply.body.as_str() {
+                    TOO_BIG => None,
+                    text => Some(BASE64_STANDARD.decode(text).map_err(|_| Problem::Unreadable)?),
+                };
+                (reply.status, bytes)
+            }
+        };
+        log(|| {
+            format!(
+                "file: {}{} -> {}",
+                url.host_str().unwrap_or_default(),
+                url.path(),
+                status.as_u16()
+            )
+        });
+        match status {
+            s if s.is_success() => Ok(bytes),
+            StatusCode::UNAUTHORIZED => Err(Problem::SignedOut),
+            s if s.is_server_error() || s == StatusCode::TOO_MANY_REQUESTS => Err(Problem::Down),
+            _ => Err(Problem::Refused),
+        }
+    }
+}
+
+/// Stands for a file that was not downloaded. Not something base64 can be.
+const TOO_BIG: &str = "-";
+
+async fn direct_bytes(client: &Client, url: &Url, most: usize) -> Result<(StatusCode, Option<Vec<u8>>), Problem> {
+    let failed = |e: reqwest::Error| {
+        if e.is_timeout() {
+            Problem::Down
+        } else {
+            Problem::Offline
+        }
+    };
+    let mut reply = client.get(url.clone()).send().await.map_err(failed)?;
+    let status = reply.status();
+    if reply.content_length().is_some_and(|n| n > most as u64) {
+        return Ok((status, None));
+    }
+    let mut bytes = vec![];
+    while let Some(part) = reply.chunk().await.map_err(failed)? {
+        if bytes.len() + part.len() > most {
+            return Ok((status, None));
+        }
+        bytes.extend_from_slice(&part);
+    }
+    Ok((status, Some(bytes)))
+}
+
 async fn direct(client: &Client, url: &Url, accept: &str) -> Result<Reply, Problem> {
     let failed = |e: reqwest::Error| {
         if e.is_timeout() {
@@ -78,6 +137,11 @@ async fn direct(client: &Client, url: &Url, accept: &str) -> Result<Reply, Probl
 }
 
 async fn in_window(window: &WebviewWindow, url: &Url, accept: &str) -> Result<Reply, Problem> {
+    ask_window(window, url, accept, None).await
+}
+
+/// With `most`, the body is a file of at most that many bytes, in base64.
+async fn ask_window(window: &WebviewWindow, url: &Url, accept: &str, most: Option<usize>) -> Result<Reply, Problem> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
 
@@ -87,7 +151,7 @@ async fn in_window(window: &WebviewWindow, url: &Url, accept: &str) -> Result<Re
         return Err(Problem::SignedOut);
     }
     window
-        .eval(start_script(id, url, accept))
+        .eval(start_script(id, url, accept, most))
         .map_err(|_| Problem::SignedOut)?;
 
     // A script's result can't be waited for, so ask until it is there.
@@ -109,7 +173,28 @@ async fn in_window(window: &WebviewWindow, url: &Url, accept: &str) -> Result<Re
 }
 
 /// Starts one request and leaves its answer on the page.
-fn start_script(id: u64, url: &Url, accept: &str) -> String {
+fn start_script(id: u64, url: &Url, accept: &str, most: Option<usize>) -> String {
+    let body = match most {
+        None => "await r.text()".to_owned(),
+        Some(most) => format!(
+            r#"await (async () => {{
+                const parts = []; let size = 0;
+                const reader = r.body.getReader();
+                for (;;) {{
+                    const {{ done, value }} = await reader.read();
+                    if (done) break;
+                    size += value.length;
+                    if (size > {most}) {{ reader.cancel(); return "{TOO_BIG}"; }}
+                    parts.push(value);
+                }}
+                const file = new FileReader();
+                const read = new Promise((ok) => (file.onload = ok));
+                file.readAsDataURL(new Blob(parts));
+                await read;
+                return file.result.split(",")[1] ?? "";
+            }})()"#
+        ),
+    };
     let text = |s: &str| serde_json::Value::from(s).to_string();
     let origin = text(&url.origin().ascii_serialization());
     let (url, accept) = (text(url.as_str()), text(accept));
@@ -126,7 +211,7 @@ fn start_script(id: u64, url: &Url, accept: &str) -> String {
                 if (r.type === "opaqueredirect") r = await ask("follow").catch(() => null);
                 all[{id}] = r === null ? {{ redirect: true }} : {{
                     status: r.status, url: r.url,
-                    retry: r.headers.get("Retry-After"), body: await r.text(),
+                    retry: r.headers.get("Retry-After"), body: {body},
                 }};
             }}).catch(() => {{ all[{id}] = {{ failed: true }}; }});
         }}"#
@@ -195,7 +280,7 @@ mod tests {
     #[test]
     fn the_script_only_reads_and_only_on_the_right_site() {
         let quote: Url = "https://learn.uwaterloo.ca/a?b=\"');alert(1)//".parse().unwrap();
-        let script = start_script(7, &quote, "application/json");
+        let script = start_script(7, &quote, "application/json", None);
         assert!(script.contains(r#"location.origin === "https://learn.uwaterloo.ca""#));
         assert!(script.contains(r#"method: "GET""#));
         assert!(script.contains(&serde_json::to_string(quote.as_str()).unwrap()));

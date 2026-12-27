@@ -6,12 +6,13 @@ mod key;
 mod learn;
 mod odyssey;
 mod outline_site;
+mod pdf;
 mod session;
 mod sign_in;
 #[cfg(test)]
 mod test_server;
 
-pub(crate) use planner_core::{exam, lessons, merge, outline, own, store, term, types};
+pub(crate) use planner_core::{dated, exam, grades, lessons, merge, outline, own, store, term, types};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -29,7 +30,7 @@ use courses::{Choices, Course, CourseList, Semesters};
 use learn::Learn;
 use lessons::{Choice, Lesson, Meeting, Sections};
 use merge::Merged;
-use own::{Action, Entry, Lines, Mine, New, News, Refused};
+use own::{Action, Entry, Line, Lines, Mine, New, News, Refused};
 use session::{Problem, User};
 use sign_in::Site;
 use term::Term;
@@ -353,7 +354,8 @@ fn save_lines(db: &Connection, term: Term, courses: &[CourseReport]) -> Result<(
     for c in courses {
         let failed = c.problems.iter().any(|t| t.part == Part::Outline);
         if !failed && matches!(c.outline, OutlineState::Read { .. } | OutlineState::NoDates) {
-            lines.insert(c.course.clone(), c.mentions.clone());
+            let mentions = c.mentions.iter().map(|m| Line::new(m, "Outline")).collect();
+            lines.insert(c.course.clone(), mentions);
         }
     }
     let text = serde_json::to_string(&lines).map_err(anyhow::Error::from)?;
@@ -577,13 +579,18 @@ async fn check(
             None => vec![],
         }
     };
-    let result = check::check(&opened.sites(), term, &choices, &skip, now, |progress| {
+    let whole = skip.is_empty();
+    let known = check::Known {
+        already: skip,
+        ..Default::default()
+    };
+    let result = check::check(&opened.sites(), term, &choices, &known, now, |progress| {
         let _ = app.emit_to("main", "progress", progress);
     })
     .await?;
     sign_in::close_all(&app)?;
     let db = database(&app)?;
-    keep(&db, term, &user, result, skip.is_empty().then_some(now))
+    keep(&db, term, &user, result, whole.then_some(now))
 }
 
 /// Saves a check, all of it or nothing, and says what it changed. `whole` is
@@ -681,6 +688,10 @@ async fn disconnect(app: AppHandle, running: State<'_, Running>) -> Result<(), F
 }
 
 pub fn run() {
+    // This is a copy that only reads a PDF.
+    if std::env::args().nth(1).as_deref() == Some(pdf::READER) {
+        return pdf::read_input();
+    }
     tauri::Builder::default()
         .manage(Running::default())
         .on_window_event(|window, event| {
@@ -795,6 +806,9 @@ mod tests {
             read: vec!["1271 CS 136".into()],
             list: list(&["CS 136", "STAT 230"], None),
             meetings: BTreeMap::new(),
+            grades: BTreeMap::new(),
+            posts: BTreeMap::new(),
+            files: BTreeMap::new(),
             problems: vec![],
             newer: None,
         }

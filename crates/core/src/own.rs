@@ -17,7 +17,7 @@ use crate::merge::{self, agree, Merged, SourceDate};
 use crate::noted;
 use crate::suggest;
 use crate::term::Term;
-use crate::types::Source;
+use crate::types::{Deadline, Source};
 
 /// A date in Waterloo time, for the main window. Times are like "23:59".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,9 +184,9 @@ pub struct Mine {
     pub ask: Option<At>,
     #[serde(default)]
     pub gone: bool,
-    /// She has finished it. No check changes that.
+    /// Whether she says it is finished. No check changes that.
     #[serde(default)]
-    pub done: bool,
+    pub done: Option<bool>,
     /// She doesn't know the date yet. Holds what the outline said then.
     #[serde(default)]
     pub later: Option<String>,
@@ -206,7 +206,7 @@ impl Mine {
             ext: None,
             ask: None,
             gone: false,
-            done: false,
+            done: None,
             later: None,
         }
     }
@@ -225,8 +225,25 @@ impl Mine {
     }
 }
 
-/// The unclear lines of each course's outline.
-pub type Lines = BTreeMap<String, Vec<String>>;
+/// A sentence with a date that the app could not place.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Line {
+    pub text: String,
+    /// Such as "Outline", "Announcement, Feb 2" or the name of a PDF.
+    pub from: String,
+}
+
+impl Line {
+    pub fn new(text: impl Into<String>, from: impl Into<String>) -> Line {
+        Line {
+            text: text.into(),
+            from: from.into(),
+        }
+    }
+}
+
+/// The unclear lines of each course.
+pub type Lines = BTreeMap<String, Vec<Line>>;
 
 /// A date and who says so.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -309,8 +326,13 @@ pub struct Entry {
     pub differs: Vec<Differs>,
     pub added: bool,
     pub gone: bool,
-    /// She has finished it. Never a test, which is over by itself.
+    /// Finished, as she says, or as LEARN does if she hasn't said. Never a test,
+    /// which is over by itself.
     pub done: bool,
+    /// Handed in on LEARN.
+    pub submitted: bool,
+    /// Its site doesn't list it any more.
+    pub unlisted: bool,
     pub closes: Option<When>,
     pub need: Option<Need>,
     #[serde(skip)]
@@ -490,6 +512,7 @@ fn need(text: Option<&str>, used: &[NaiveDate], term: Term, later: bool, line: b
 
 fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
     let deadline = m.map(|m| &m.deadline);
+    let submitted = deadline.is_some_and(|d| d.submitted);
     let published = m
         .map(facts)
         .or_else(|| mine.map(|r| r.facts.clone()))
@@ -554,7 +577,7 @@ fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
         need(text, &[], term, later, false)
     });
     let id = match (deadline, mine) {
-        (Some(d), _) => format!("{:?}/{}/{}", d.source, d.source_id, d.course),
+        (Some(d), _) => id_of(d),
         (None, mine) => format!("own/{}", mine.map_or(0, |r| r.id)),
     };
     Entry {
@@ -585,7 +608,9 @@ fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
         differs: news,
         added: !item,
         gone: false,
-        done: !published.test && mine.is_some_and(|r| r.done),
+        done: !published.test && mine.and_then(|r| r.done).unwrap_or(submitted),
+        submitted,
+        unlisted: false,
         closes: deadline.and_then(|d| d.closes_at).map(|t| {
             At {
                 due_at: t,
@@ -599,6 +624,11 @@ fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
         record: mine.map(|r| r.id),
         line: None,
     }
+}
+
+/// The ID that the entry of a saved item has.
+pub fn id_of(d: &Deadline) -> String {
+    format!("{:?}/{}/{}", d.source, d.source_id, d.course)
 }
 
 fn mark(of: &impl std::fmt::Debug) -> String {
@@ -681,7 +711,7 @@ pub fn view(saved: &[Merged], mine: &[Mine], lines: &Lines, term: Term) -> Vec<E
         }
     }
     for (course, lines) in lines {
-        for line in lines {
+        for Line { text: line, from } in lines {
             let state = mine
                 .iter()
                 .find(|r| r.course == *course && r.about == About::Line(line.clone()) && r.facts.at.is_none());
@@ -693,6 +723,10 @@ pub fn view(saved: &[Merged], mine: &[Mine], lines: &Lines, term: Term) -> Vec<E
                 continue;
             }
             let id = format!("line/{course}/{line}");
+            // An announcement may quote the outline.
+            if all.iter().any(|e| e.id == id) {
+                continue;
+            }
             let title = suggest::title(line).unwrap_or_default();
             let blank = Mine::new(
                 0,
@@ -708,7 +742,7 @@ pub fn view(saved: &[Merged], mine: &[Mine], lines: &Lines, term: Term) -> Vec<E
                 id,
                 gone: state.is_some_and(|r| r.gone),
                 need: Some(need),
-                from: Some("Outline".into()),
+                from: Some(from.clone()),
                 added: false,
                 record: state.map(|r| r.id),
                 line: Some(line.clone()),
@@ -993,7 +1027,8 @@ pub fn change(
             if *yes && (e.test || e.when.is_none()) {
                 return Err(Refused::Changed);
             }
-            r.done = *yes;
+            // Going back to what LEARN says leaves nothing of hers.
+            r.done = (*yes != e.submitted).then_some(*yes);
         }
         Action::Restore => {
             if !item {
@@ -1147,7 +1182,9 @@ pub fn follow(before: &[Merged], saved: &[Merged], mine: &mut [Mine]) {
             continue;
         }
         // Nor is one that was still to do finished with it.
-        r.done &= !m.sources.iter().any(|s| !known.contains(s) && shown_before(s));
+        if r.done == Some(true) && m.sources.iter().any(|s| !known.contains(s) && shown_before(s)) {
+            r.done = None;
+        }
         r.about = About::Item(with(known, m));
         r.facts = facts(m);
     }
@@ -1232,6 +1269,8 @@ pub enum Kind {
     Differs,
     /// A room or seat was given out or changed.
     Place,
+    /// There is a mark for it.
+    Graded,
 }
 
 pub fn news(before: &[Entry], after: &[Entry]) -> Vec<News> {

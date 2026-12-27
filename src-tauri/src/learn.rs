@@ -5,11 +5,14 @@ use std::{collections::HashSet, sync::LazyLock};
 
 use chrono::{DateTime, Days, NaiveDate, NaiveTime, SecondsFormat, Utc};
 use chrono_tz::America::Toronto;
+use ego_tree::iter::Edge;
 use regex::Regex;
+use scraper::{Html, Node};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use tauri::Url;
 
 use crate::access::Access;
+use crate::grades::Grade;
 use crate::session::{get_json, join, Problem, Versions, JSON};
 use crate::term::Term;
 use crate::types::{course_code, entry_kind, Deadline, EntryKind, Source};
@@ -36,6 +39,22 @@ pub enum When {
     /// The student is enrolled but may not open it.
     Closed,
     Older,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Announcement {
+    pub id: u64,
+    pub title: String,
+    /// A line for each paragraph and list item.
+    pub text: String,
+    pub at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PdfTopic {
+    pub id: u64,
+    pub title: String,
+    pub changed: Option<DateTime<Utc>>,
 }
 
 pub struct Learn {
@@ -182,6 +201,152 @@ impl Learn {
         Ok(found)
     }
 
+    /// Whether the student has handed anything in to this folder.
+    pub async fn submitted(&self, course: &Course, folder: &str) -> Result<bool, Problem> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Entity {
+            submissions: Vec<serde::de::IgnoredAny>,
+        }
+        let path = format!(
+            "{}/dropbox/folders/{folder}/submissions/mysubmissions/",
+            course.org_unit_id
+        );
+        let found: Vec<Entity> = self.list(&path).await?;
+        Ok(found.iter().any(|e| !e.submissions.is_empty()))
+    }
+
+    pub async fn grades(&self, course: &Course) -> Result<Vec<Grade>, Problem> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Value {
+            grade_object_identifier: String,
+            grade_object_name: String,
+            #[serde(default)]
+            grade_object_type: u8,
+            #[serde(default)]
+            displayed_grade: Option<String>,
+            points_numerator: Option<f64>,
+            points_denominator: Option<f64>,
+            weighted_denominator: Option<f64>,
+            released_date: Option<DateTime<Utc>>,
+        }
+        /// A category, and three kinds of total.
+        const SUMS: [u8; 5] = [5, 6, 7, 8, 9];
+        let path = format!("{}/grades/values/myGradeValues/", course.org_unit_id);
+        let values: Vec<Value> = self.list(&path).await?;
+        let grades = values.into_iter().filter(|v| !SUMS.contains(&v.grade_object_type));
+        let grades = grades.filter_map(|v| {
+            let shown = v.displayed_grade.filter(|g| !g.trim().is_empty())?;
+            let percent = v.points_numerator.zip(v.points_denominator);
+            let percent = percent.filter(|(_, of)| *of > 0.0).map(|(got, of)| got / of * 100.0);
+            Some(Grade {
+                id: v.grade_object_identifier,
+                course: course.code.clone(),
+                title: v.grade_object_name.trim().to_owned(),
+                shown: shown.trim().to_owned(),
+                percent,
+                weight: v.weighted_denominator.filter(|w| *w > 0.0),
+                released: v.released_date,
+            })
+        });
+        Ok(grades.collect())
+    }
+
+    pub async fn announcements(&self, course: &Course) -> Result<Vec<Announcement>, Problem> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Item {
+            id: u64,
+            title: String,
+            #[serde(default)]
+            is_hidden: bool,
+            #[serde(default)]
+            body: Option<Body>,
+            start_date: Option<DateTime<Utc>>,
+            created_date: Option<DateTime<Utc>>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Body {
+            text: Option<String>,
+            html: Option<String>,
+        }
+        let items: Vec<Item> = self.list(&format!("{}/news/", course.org_unit_id)).await?;
+        let shown = items.into_iter().filter(|i| !i.is_hidden);
+        let shown = shown.filter_map(|i| {
+            let body = i.body.unwrap_or(Body { text: None, html: None });
+            let html = body.html.filter(|h| !h.trim().is_empty());
+            Some(Announcement {
+                id: i.id,
+                title: i.title.trim().to_owned(),
+                text: html.map_or_else(|| body.text.unwrap_or_default(), |h| plain(&h)),
+                at: i.start_date.or(i.created_date)?,
+            })
+        });
+        Ok(shown.collect())
+    }
+
+    /// Every PDF in the course's content, whatever module it is in.
+    pub async fn pdfs(&self, course: &Course) -> Result<Vec<PdfTopic>, Problem> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Module {
+            #[serde(default)]
+            modules: Vec<Module>,
+            #[serde(default)]
+            topics: Vec<Topic>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Topic {
+            topic_id: u64,
+            title: String,
+            url: Option<String>,
+            #[serde(default)]
+            type_identifier: String,
+            last_modified_date: Option<DateTime<Utc>>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "PascalCase")]
+        struct Contents {
+            modules: Vec<Module>,
+        }
+        let path = format!("/d2l/api/le/{}/{}/content/toc", self.versions.le, course.org_unit_id);
+        let contents: Contents = get_json(&self.access, join(&self.base, &path)?, JSON).await?;
+        let (mut found, mut left) = (vec![], contents.modules);
+        while !left.is_empty() {
+            let mut inner = vec![];
+            for module in left {
+                for t in module.topics {
+                    let name = t.url.unwrap_or_default().to_lowercase();
+                    let is_pdf = name.split('?').next().is_some_and(|n| n.ends_with(".pdf"));
+                    if is_pdf && t.type_identifier == "File" {
+                        found.push(PdfTopic {
+                            id: t.topic_id,
+                            title: t.title.trim().to_owned(),
+                            changed: t.last_modified_date,
+                        });
+                    }
+                }
+                inner.extend(module.modules);
+            }
+            left = inner;
+        }
+        // The newest first.
+        found.sort_by_key(|p| std::cmp::Reverse(p.changed));
+        Ok(found)
+    }
+
+    /// The file itself, or `None` if it is too big.
+    pub async fn file(&self, course: &Course, topic: u64, most: usize) -> Result<Option<Vec<u8>>, Problem> {
+        let path = format!(
+            "/d2l/api/le/{}/{}/content/topics/{topic}/file",
+            self.versions.le, course.org_unit_id
+        );
+        self.access.get_bytes(&join(&self.base, &path)?, most).await
+    }
+
     /// Reads a whole list. LEARN sends either plain lists or pages.
     async fn list<T: DeserializeOwned>(&self, path: &str) -> Result<Vec<T>, Problem> {
         #[derive(Deserialize)]
@@ -213,6 +378,54 @@ impl Learn {
     }
 }
 
+/// The text of a page's part, with a line for each block.
+fn plain(html: &str) -> String {
+    const BLOCKS: [&str; 16] = [
+        "p",
+        "div",
+        "li",
+        "ul",
+        "ol",
+        "br",
+        "tr",
+        "table",
+        "h1",
+        "h2",
+        "h3",
+        "h4",
+        "h5",
+        "h6",
+        "blockquote",
+        "section",
+    ];
+    let page = Html::parse_fragment(html);
+    let mut text = String::new();
+    for edge in page.root_element().traverse() {
+        let (node, opens) = match edge {
+            Edge::Open(node) => (node, true),
+            Edge::Close(node) => (node, false),
+        };
+        match node.value() {
+            Node::Text(t) if opens => {
+                let hidden = |n: ego_tree::NodeRef<Node>| {
+                    n.value()
+                        .as_element()
+                        .is_some_and(|e| matches!(e.name(), "style" | "script"))
+                };
+                if !node.parent().is_some_and(hidden) {
+                    text.push_str(&t.replace(['\n', '\r'], " "));
+                }
+            }
+            Node::Element(e) if BLOCKS.contains(&e.name()) => text.push('\n'),
+            // Cells of a row stay on its line.
+            Node::Element(e) if !opens && matches!(e.name(), "td" | "th") => text.push(' '),
+            _ => {}
+        }
+    }
+    let lines = text.lines().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" "));
+    lines.filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
 fn undated(source: Source, source_id: String, course: &Course, title: &str) -> Deadline {
     Deadline {
         source,
@@ -225,6 +438,7 @@ fn undated(source: Source, source_id: String, course: &Course, title: &str) -> D
         weight: None,
         date_text: None,
         sitting: None,
+        submitted: false,
     }
 }
 
@@ -521,6 +735,108 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn submitted_when_any_submission_exists() {
+        for (body, expected) in [
+            (r#"[{"Entity":{},"Status":1,"Submissions":[{"Id":1}]}]"#, true),
+            ("[]", false),
+            (r#"[{"Entity":{},"Status":0,"Submissions":[]}]"#, false),
+        ] {
+            let server = ok(body);
+            assert_eq!(learn_at(&server).submitted(&cs136(), "5").await, Ok(expected), "{body}");
+            assert!(server
+                .next_request()
+                .contains("get /d2l/api/le/1.80/11/dropbox/folders/5/submissions/mysubmissions/ "));
+        }
+    }
+
+    #[tokio::test]
+    async fn grades_are_read_as_learn_shows_them() {
+        let server = ok(r#"[
+            {"GradeObjectIdentifier":"1","GradeObjectName":"Quiz 1","GradeObjectType":1,"DisplayedGrade":"8 / 10",
+             "PointsNumerator":8,"PointsDenominator":10,"WeightedNumerator":3.2,"WeightedDenominator":4,
+             "ReleasedDate":"2027-02-01T15:00:00.000Z"},
+            {"GradeObjectIdentifier":"2","GradeObjectName":"Participation","GradeObjectType":2,"DisplayedGrade":"Pass"},
+            {"GradeObjectIdentifier":"3","GradeObjectName":"Bonus","GradeObjectType":1,"DisplayedGrade":"1 / 0",
+             "PointsNumerator":1,"PointsDenominator":0},
+            {"GradeObjectIdentifier":"4","GradeObjectName":"Quizzes","GradeObjectType":9,"DisplayedGrade":"80 %",
+             "PointsNumerator":8,"PointsDenominator":10,"WeightedNumerator":16,"WeightedDenominator":20},
+            {"GradeObjectIdentifier":"5","GradeObjectName":"Final Calculated Grade","GradeObjectType":7,"DisplayedGrade":"80 %",
+             "PointsNumerator":8,"PointsDenominator":10,"WeightedNumerator":80,"WeightedDenominator":100},
+            {"GradeObjectIdentifier":"6","GradeObjectName":"Midterm","GradeObjectType":1,"DisplayedGrade":""}
+        ]"#);
+        let found = learn_at(&server).grades(&cs136()).await.unwrap();
+        let brief: Vec<_> = found
+            .iter()
+            .map(|g| (g.title.as_str(), g.shown.as_str(), g.percent, g.weight))
+            .collect();
+        // Totals would be counted twice.
+        assert_eq!(
+            brief,
+            [
+                ("Quiz 1", "8 / 10", Some(80.0), Some(4.0)),
+                ("Participation", "Pass", None, None),
+                ("Bonus", "1 / 0", None, None)
+            ]
+        );
+        assert_eq!(
+            (found[0].course.as_str(), found[0].released),
+            ("CS 136", at("2027-02-01T15:00:00Z"))
+        );
+        assert!(server
+            .next_request()
+            .contains("get /d2l/api/le/1.80/11/grades/values/mygradevalues/ "));
+    }
+
+    #[tokio::test]
+    async fn announcements_keep_their_lines_apart() {
+        let server = ok(r#"[
+            {"Id":1,"IsHidden":false,"IsPublished":true,"Title":"Quiz news","CreatedDate":"2027-01-30T15:00:00.000Z",
+             "StartDate":"2027-02-02T15:00:00.000Z",
+             "Body":{"Text":"","Html":"<p>Hi&nbsp;all.</p><ul><li>Quiz 2 is <b>Feb 9</b></li><li>Bring<br>a pencil</li></ul><style>p{}</style>"}},
+            {"Id":2,"IsHidden":true,"Title":"Later","CreatedDate":null,"StartDate":null,"Body":{"Text":"x","Html":""}},
+            {"Id":3,"IsHidden":false,"Title":"Plain","CreatedDate":"2027-01-30T15:00:00.000Z","StartDate":null,
+             "Body":{"Text":"One\nTwo","Html":null}}
+        ]"#);
+        let found = learn_at(&server).announcements(&cs136()).await.unwrap();
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].text, "Hi all.\nQuiz 2 is Feb 9\nBring\na pencil");
+        assert_eq!(Some(found[0].at), at("2027-02-02T15:00:00Z"));
+        assert_eq!(found[1].text, "One\nTwo");
+    }
+
+    #[tokio::test]
+    async fn pdfs_are_found_in_every_module() {
+        let server = ok(r#"{"Modules":[{"ModuleId":1,"Title":"Week 1","Modules":[
+              {"ModuleId":2,"Title":"Extra","Modules":[],"Topics":[
+                {"TopicId":7,"Title":"Handout","Url":"/content/x/Handout.PDF?ou=11","TypeIdentifier":"File","LastModifiedDate":"2027-01-12T15:00:00.000Z"}]}],
+            "Topics":[
+                {"TopicId":5,"Title":"Slides","Url":"/content/x/slides.pptx","TypeIdentifier":"File","LastModifiedDate":null},
+                {"TopicId":6,"Title":"Schedule","Url":"/content/x/schedule.pdf","TypeIdentifier":"File","LastModifiedDate":null},
+                {"TopicId":8,"Title":"Elsewhere","Url":"https://example.com/a.pdf","TypeIdentifier":"Link"},
+                {"TopicId":9,"Title":"Later","Url":null,"TypeIdentifier":"File"}]}]}"#);
+        let found = learn_at(&server).pdfs(&cs136()).await.unwrap();
+        let brief: Vec<_> = found.iter().map(|p| (p.id, p.title.as_str(), p.changed)).collect();
+        assert_eq!(
+            brief,
+            [(7, "Handout", at("2027-01-12T15:00:00Z")), (6, "Schedule", None)]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_huge_file_is_not_downloaded() {
+        let server = ok("0123456789");
+        let learn = learn_at(&server);
+        assert_eq!(learn.file(&cs136(), 7, 10).await, Ok(Some(b"0123456789".to_vec())));
+        assert_eq!(learn.file(&cs136(), 7, 9).await, Ok(None));
+        assert!(server
+            .next_request()
+            .contains("get /d2l/api/le/1.80/11/content/topics/7/file"));
+        // Without saying how long it is.
+        let server = TestServer::start(|_| format!("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n{}", "x".repeat(100)));
+        assert_eq!(learn_at(&server).file(&cs136(), 7, 99).await, Ok(None));
+    }
+
+    #[tokio::test]
     async fn quizzes_follow_all_pages() {
         let quiz = |id: u8, next: &str| {
             format!(
@@ -557,6 +873,10 @@ mod tests {
             let learn = learn_at(&server);
             assert_eq!(learn.assignments(&cs136()).await, Err(expected));
             assert_eq!(learn.quizzes(&cs136()).await, Err(expected));
+            assert_eq!(learn.submitted(&cs136(), "5").await, Err(expected));
+            assert_eq!(learn.grades(&cs136()).await, Err(expected));
+            assert_eq!(learn.announcements(&cs136()).await, Err(expected));
+            assert_eq!(learn.pdfs(&cs136()).await, Err(expected));
             assert_eq!(learn.calendar(&[cs136()], now()).await, Err(expected));
             assert_eq!(learn.content(&[cs136()]).await, Err(expected));
         }

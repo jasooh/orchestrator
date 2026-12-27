@@ -147,6 +147,7 @@ pub async fn read(client: &Access, base: &Url) -> Result<Found, Problem> {
                 weight: None,
                 date_text: None,
                 sitting: None,
+                submitted: false,
             },
         ));
     }
