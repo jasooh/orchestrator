@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-skip-event"
+description = "Enables the skip_event command without any pre-configured scope."
+commands.allow = ["skip_event"]
+
+[[permission]]
+identifier = "deny-skip-event"
+description = "Denies the skip_event command without any pre-configured scope."
+commands.deny = ["skip_event"]

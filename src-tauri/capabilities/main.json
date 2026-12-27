@@ -23,6 +23,14 @@
     "allow-choose-semester",
     "allow-check",
     "allow-include-crowdmark",
-    "allow-disconnect"
+    "allow-disconnect",
+    "allow-days",
+    "allow-set-event",
+    "allow-skip-event",
+    "allow-target",
+    "allow-options",
+    "allow-set-alerts",
+    "allow-open-at-login",
+    "allow-forget-everything"
   ]
 }

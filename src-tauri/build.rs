@@ -17,6 +17,14 @@ fn main() {
         "check",
         "include_crowdmark",
         "disconnect",
+        "days",
+        "set_event",
+        "skip_event",
+        "target",
+        "options",
+        "set_alerts",
+        "open_at_login",
+        "forget_everything",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(commands)).expect("failed to run tauri-build");
 }

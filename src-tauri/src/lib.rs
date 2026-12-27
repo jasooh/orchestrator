@@ -1,10 +1,12 @@
 mod access;
+mod background;
 mod check;
 mod courses;
 mod crowdmark;
 mod found;
 mod key;
 mod learn;
+mod notify;
 mod odyssey;
 mod outline_site;
 mod pdf;
@@ -19,13 +21,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, NaiveDate, Utc};
+use planner_core::alerts::Prefs;
 use planner_core::day::{self, Item};
 use planner_core::events::{self, Event};
 use planner_core::store::Key;
-use planner_core::updates::{self, Update};
+use planner_core::updates::{self, Happened, Update};
 use rusqlite::Connection;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, State, Url, WindowEvent};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tokio::sync::{Mutex, MutexGuard};
 
 use access::Access;
@@ -162,6 +168,9 @@ struct Checked {
     /// A later semester the student could switch to.
     newer: Option<Term>,
     saved: Saved,
+    /// Only what this check found.
+    #[serde(skip)]
+    updates_now: Vec<Happened>,
 }
 
 /// What changed, and how to take it back.
@@ -706,11 +715,24 @@ async fn check(
     only: Option<String>,
 ) -> Result<Checked, Failure> {
     let _running = running.start()?;
-    let (opened, user) = Opened::new(&app, false).await?;
-    let (term, choices) = chosen(&app)?;
+    check_now(&app, missing, only).await
+}
+
+/// Remembers also why a check could not start.
+async fn check_now(app: &AppHandle, missing: bool, only: Option<String>) -> Result<Checked, Failure> {
+    let result = read_sites(app, missing, only).await;
+    if let Err(Failure::Problem(p)) = &result {
+        note_failure(&database(app)?, *p)?;
+    }
+    result
+}
+
+async fn read_sites(app: &AppHandle, missing: bool, only: Option<String>) -> Result<Checked, Failure> {
+    let (opened, user) = Opened::new(app, false).await?;
+    let (term, choices) = chosen(app)?;
     let now: DateTime<Utc> = Utc::now();
     let skip = {
-        let db = database(&app)?;
+        let db = database(app)?;
         match &only {
             Some(code) => ticked(&db, term)?
                 .iter()
@@ -722,13 +744,13 @@ async fn check(
         }
     };
     let whole = skip.is_empty();
-    let known = known(&database(&app)?, term, skip)?;
+    let known = known(&database(app)?, term, skip)?;
     let result = check::check(&opened.sites(), term, &choices, &known, now, |progress| {
         let _ = app.emit_to("main", "progress", progress);
     })
     .await?;
-    sign_in::close_all(&app)?;
-    let db = database(&app)?;
+    sign_in::close_all(app)?;
+    let db = database(app)?;
     keep(&db, term, &user, result, whole.then_some(now))
 }
 
@@ -845,8 +867,76 @@ fn keep(
             first: before.items.is_empty(),
             newer: result.newer,
             saved,
+            updates_now: told,
         })
     })
+}
+
+/// Everything on each day from one to another.
+#[tauri::command]
+fn days(app: AppHandle, from: NaiveDate, to: NaiveDate) -> Result<Vec<Day>, Failure> {
+    days_between(&database(&app)?, from, to)
+}
+
+#[tauri::command]
+fn set_event(app: AppHandle, id: Option<i64>, day: NaiveDate, text: String) -> Result<Saved, Failure> {
+    let db = database(&app)?;
+    events::set(&db, id, day, &text, Utc::now())?;
+    read_saved(&db)
+}
+
+#[tauri::command]
+fn skip_event(app: AppHandle, id: i64, day: NaiveDate, skip: bool) -> Result<Saved, Failure> {
+    let db = database(&app)?;
+    events::skip(&db, id, day, skip, Utc::now())?;
+    read_saved(&db)
+}
+
+#[tauri::command]
+fn target(app: AppHandle, course: String, percent: f64) -> Result<Saved, Failure> {
+    let db = database(&app)?;
+    set_target(&db, &course, percent)?;
+    read_saved(&db)
+}
+
+#[derive(Serialize)]
+struct Options {
+    alerts: Prefs,
+    open_at_login: bool,
+}
+
+#[tauri::command]
+fn options(app: AppHandle) -> Result<Options, Failure> {
+    Ok(Options {
+        alerts: json_setting(&database(&app)?, notify::PREFS)?,
+        // Also when the system can't say.
+        open_at_login: app.autolaunch().is_enabled().unwrap_or(false),
+    })
+}
+
+#[tauri::command]
+fn set_alerts(app: AppHandle, alerts: Prefs) -> Result<(), Failure> {
+    set_json(&database(&app)?, notify::PREFS, &alerts)
+}
+
+#[tauri::command]
+fn open_at_login(app: AppHandle, on: bool) -> Result<(), Failure> {
+    let launch = app.autolaunch();
+    let done = if on { launch.enable() } else { launch.disable() };
+    done.map_err(|e| Failure::Internal(e.to_string()))
+}
+
+/// Deletes everything that is saved, and the sign-ins.
+#[tauri::command]
+async fn forget_everything(app: AppHandle, running: State<'_, Running>) -> Result<(), Failure> {
+    let _running = running.start()?;
+    sign_in::close_all(&app)?;
+    if let Some(window) = app.get_webview_window("main") {
+        window.clear_all_browsing_data().map_err(anyhow::Error::from)?;
+    }
+    let db = database(&app)?;
+    store::clear(&db)?;
+    Ok(db.execute_batch("VACUUM")?)
 }
 
 #[tauri::command]
@@ -869,17 +959,66 @@ async fn disconnect(app: AppHandle, running: State<'_, Running>) -> Result<(), F
     Ok(())
 }
 
+/// Given when the computer starts the app, which then stays out of the way.
+const HIDDEN_START: &str = "--hidden";
+
+fn open_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        // Whatever fails here leaves the window as it was.
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+    }
+}
+
+/// The icon in the menu bar.
+fn tray(app: &AppHandle) -> tauri::Result<()> {
+    let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
+    let menu = Menu::with_items(
+        app,
+        &[
+            &item("open", "Open")?,
+            &item("check", "Check now")?,
+            &item("quit", "Quit")?,
+        ],
+    )?;
+    let mut tray = TrayIconBuilder::new().tooltip("Planner").menu(&menu);
+    if let Some(icon) = app.default_window_icon() {
+        tray = tray.icon(icon.clone());
+    }
+    tray.on_menu_event(|app, event| match event.id().as_ref() {
+        "open" => open_window(app),
+        "check" => {
+            let app = app.clone();
+            // What went wrong shows in the window.
+            tauri::async_runtime::spawn(async move { background::check(&app).await.err() });
+        }
+        _ => app.exit(0),
+    })
+    .build(app)?;
+    Ok(())
+}
+
 pub fn run() {
     // This is a copy that only reads a PDF.
     if std::env::args().nth(1).as_deref() == Some(pdf::READER) {
         return pdf::read_input();
     }
     tauri::Builder::default()
+        // Has to be the first one.
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| open_window(app)))
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec![HIDDEN_START]),
+        ))
+        .plugin(tauri_plugin_notification::init())
         .manage(Running::default())
         .on_window_event(|window, event| {
-            // Without the main window a sign-in window would be left with no purpose.
-            if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
-                window.app_handle().exit(0);
+            // Checks and alerts go on without it.
+            if let (WindowEvent::CloseRequested { api, .. }, "main") = (event, window.label()) {
+                if window.hide().is_ok() {
+                    api.prevent_close();
+                }
             }
         })
         .setup(|app| {
@@ -888,6 +1027,11 @@ pub fn run() {
                 .join(DATABASE)
                 .exists();
             app.manage(key::load_or_create(existing)?);
+            tray(app.handle())?;
+            if !std::env::args().any(|a| a == HIDDEN_START) {
+                open_window(app.handle());
+            }
+            tauri::async_runtime::spawn(background::run(app.handle().clone()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -905,10 +1049,25 @@ pub fn run() {
             choose_semester,
             check,
             include_crowdmark,
-            disconnect
+            disconnect,
+            days,
+            set_event,
+            skip_event,
+            target,
+            options,
+            set_alerts,
+            open_at_login,
+            forget_everything
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Planner");
+        .build(tauri::generate_context!())
+        .expect("error while starting Planner")
+        .run(|_app, _event| {
+            // Its icon in the Dock was pressed.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = _event {
+                open_window(_app);
+            }
+        });
 }
 
 #[cfg(test)]
@@ -937,7 +1096,7 @@ mod tests {
     }
 
     /// A database with the winter chosen.
-    fn winter() -> Connection {
+    pub fn winter() -> Connection {
         let db = db();
         claim(&db, &user("1"), false).unwrap();
         choose(&db, term("1271"), Choices::new()).unwrap();
@@ -998,7 +1157,7 @@ mod tests {
         }
     }
 
-    fn check_all(db: &Connection, due: &str) -> Checked {
+    pub fn check_all(db: &Connection, due: &str) -> Checked {
         let now = "2027-02-01T12:00:00Z".parse().unwrap();
         keep(
             db,

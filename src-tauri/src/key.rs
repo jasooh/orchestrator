@@ -36,15 +36,6 @@ fn decide(stored: Option<Vec<u8>>, existing_database: bool) -> anyhow::Result<Op
     }
 }
 
-/// For deleting everything.
-#[allow(dead_code)] // Settings will use it.
-pub fn forget() -> anyhow::Result<()> {
-    match keyring::Entry::new(SERVICE, ACCOUNT)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(e.into()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
