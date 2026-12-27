@@ -14,6 +14,7 @@ pub mod merge;
 pub mod noted;
 pub mod outline;
 pub mod own;
+pub mod statement;
 pub mod store;
 pub mod suggest;
 pub mod term;
