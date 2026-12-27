@@ -26,6 +26,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use planner_core::alerts::Prefs;
 use planner_core::day::{self, Item};
 use planner_core::events::{self, Event};
+use planner_core::lines::{self, Again};
 use planner_core::store::Key;
 use planner_core::updates::{self, Happened, Update};
 use rusqlite::Connection;
@@ -143,6 +144,40 @@ struct Saved {
     unreadable: Vec<(String, String)>,
     /// What was typed on the calendar, of any semester.
     events: Vec<Event>,
+    /// What to watch out for.
+    watch: Vec<lines::Line>,
+    /// Birthdays and other dates, as they were typed.
+    dates: Vec<lines::Line>,
+}
+
+/// A typed date, and when it is next.
+#[derive(Debug, PartialEq, Serialize)]
+struct Date {
+    id: i64,
+    text: String,
+    title: String,
+    /// `None` if none was found in it, or if it is over.
+    next: Option<NaiveDate>,
+    over: bool,
+    again: Again,
+    remind: bool,
+}
+
+fn dates_from(db: &Connection, today: NaiveDate) -> Result<Vec<Date>, Failure> {
+    let show = |l: lines::Line| {
+        let read = l.read();
+        let next = l.next(today);
+        Date {
+            id: l.id,
+            title: read.title,
+            next,
+            over: next.is_none() && read.first.is_some(),
+            again: read.again,
+            remind: l.reminds(),
+            text: l.text,
+        }
+    };
+    Ok(lines::all(db, lines::Kind::Date)?.into_iter().map(show).collect())
 }
 
 /// Where a course stands, and what it takes to end at `target`.
@@ -307,6 +342,8 @@ fn read_saved(db: &Connection) -> Result<Saved, Failure> {
         standings: BTreeMap::new(),
         unreadable: vec![],
         events: events::all(db)?,
+        watch: lines::all(db, lines::Kind::Watch)?,
+        dates: lines::all(db, lines::Kind::Date)?,
     };
     let Some(term) = semester else {
         return Ok(saved);
@@ -531,7 +568,7 @@ fn days_between(db: &Connection, from: NaiveDate, to: NaiveDate) -> Result<Vec<D
     Ok(days
         .map(|day| Day {
             day,
-            items: day::items(day, &saved.entries, &saved.lessons, &saved.events),
+            items: day::items(day, &saved.entries, &saved.lessons, &saved.events, &saved.dates),
         })
         .collect())
 }
@@ -936,6 +973,41 @@ fn skip_event(app: AppHandle, id: i64, day: NaiveDate, skip: bool) -> Result<Sav
 }
 
 #[tauri::command]
+fn dates(app: AppHandle, today: NaiveDate) -> Result<Vec<Date>, Failure> {
+    dates_from(&database(&app)?, today)
+}
+
+#[tauri::command]
+fn write_line(
+    app: AppHandle,
+    kind: lines::Kind,
+    id: Option<i64>,
+    text: String,
+    today: NaiveDate,
+) -> Result<Saved, Failure> {
+    let db = database(&app)?;
+    lines::write(&db, kind, id, &text, today, Utc::now())?;
+    read_saved(&db)
+}
+
+#[tauri::command]
+fn remind(app: AppHandle, id: i64, on: bool) -> Result<Saved, Failure> {
+    let db = database(&app)?;
+    lines::remind(&db, id, on, Utc::now())?;
+    read_saved(&db)
+}
+
+#[tauri::command]
+fn note(app: AppHandle) -> Result<String, Failure> {
+    Ok(lines::note(&database(&app)?)?)
+}
+
+#[tauri::command]
+fn set_note(app: AppHandle, text: String) -> Result<(), Failure> {
+    Ok(lines::set_note(&database(&app)?, &text, Utc::now())?)
+}
+
+#[tauri::command]
 fn target(app: AppHandle, course: String, percent: f64) -> Result<Saved, Failure> {
     let db = database(&app)?;
     set_target(&db, &course, percent)?;
@@ -1099,6 +1171,11 @@ pub fn run() {
             days,
             set_event,
             skip_event,
+            dates,
+            write_line,
+            remind,
+            note,
+            set_note,
             target,
             options,
             set_alerts,

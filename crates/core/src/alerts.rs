@@ -8,6 +8,7 @@ use chrono_tz::America::Toronto;
 use serde::{Deserialize, Serialize};
 
 use crate::grades;
+use crate::lines::Line;
 use crate::own::{Entry, When};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,12 +20,15 @@ pub enum Before {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Prefs {
     /// Minutes before.
     pub assignment: Vec<u32>,
     /// More of them for anything worth 15% or more.
     pub heavy: Vec<u32>,
     pub exam: Vec<Before>,
+    /// Birthdays and other dates with a bell.
+    pub dates: Vec<Before>,
     /// When to list the day.
     pub summary: Option<NaiveTime>,
     pub quiet: Option<(NaiveTime, NaiveTime)>,
@@ -42,6 +46,7 @@ impl Default for Prefs {
             assignment: vec![2 * DAY, 4 * 60],
             heavy: vec![7 * DAY],
             exam: vec![Before::Minutes(7 * DAY), Before::Evening, Before::Minutes(120)],
+            dates: vec![Before::Minutes(7 * DAY), Before::Evening],
             summary: Some(at(8, 30)),
             quiet: Some((at(23, 0), at(8, 0))),
             changes: true,
@@ -67,20 +72,13 @@ pub struct Alert {
 }
 
 /// Every alert there will be, in order.
-pub fn plan(entries: &[Entry], prefs: &Prefs, now: DateTime<Utc>) -> Vec<Alert> {
+pub fn plan(entries: &[Entry], dates: &[Line], prefs: &Prefs, now: DateTime<Utc>) -> Vec<Alert> {
     let mut all: Vec<Alert> = vec![];
     let open = |e: &&Entry| !e.gone && !e.done;
     for e in entries.iter().filter(open) {
-        let Some(when) = &e.when else { continue };
-        let Some(due) = moment(when) else { continue };
-        // Something for a whole day is still ahead until the day is over.
-        let until = match when.time {
-            Some(_) => utc(due),
-            None => utc((when.day + Days::new(1)).and_time(NaiveTime::MIN)),
-        };
-        if until <= now {
+        let Some((when, due, until)) = e.when.clone().and_then(ahead(now)) else {
             continue;
-        }
+        };
         let heavy = e.worth.as_deref().and_then(grades::weight).is_some_and(|w| w >= HEAVY);
         let before: Vec<Before> = if e.test {
             prefs.exam.clone()
@@ -100,18 +98,10 @@ pub fn plan(entries: &[Entry], prefs: &Prefs, now: DateTime<Utc>) -> Vec<Alert> 
             .map(|r| format!(", {r}"))
             .unwrap_or_default();
         for b in before {
-            let at = match b {
-                Before::Minutes(m) => earlier(due, m),
-                Before::Evening => (due.date() - Days::new(1)).and_time(EVENING),
-            };
-            let at = utc(outside(at, due, prefs.quiet));
+            let (at, name) = time(b, due, prefs.quiet);
             if all.iter().any(|a| a.about == e.id && a.at == at) {
                 continue;
             }
-            let name = match b {
-                Before::Minutes(m) => m.to_string(),
-                Before::Evening => "evening".into(),
-            };
             all.push(Alert {
                 id: format!("{}@{}/{name}", e.id, utc(due).timestamp()),
                 about: e.id.clone(),
@@ -128,6 +118,31 @@ pub fn plan(entries: &[Entry], prefs: &Prefs, now: DateTime<Utc>) -> Vec<Alert> 
             });
         }
     }
+    for line in dates.iter().filter(|l| l.reminds()) {
+        let read = line.read();
+        // The next one that isn't over yet.
+        let next = line.next(local(now).date()).map(|day| When {
+            day,
+            time: read.time.map(|t| t.format("%H:%M").to_string()),
+            until: None,
+        });
+        let Some((when, due, until)) = next.and_then(ahead(now)) else {
+            continue;
+        };
+        for b in &prefs.dates {
+            let (at, name) = time(*b, due, prefs.quiet);
+            all.push(Alert {
+                id: format!("line {}@{}/{name}", line.id, utc(due).timestamp()),
+                about: format!("line {}", line.id),
+                name: read.title.clone(),
+                at,
+                until,
+                title: read.title.clone(),
+                body: String::new(),
+                due: Some(when.clone()),
+            });
+        }
+    }
     all.extend(prefs.summary.into_iter().flat_map(|at| {
         let today = local(now).date();
         [today, today + Days::new(1)]
@@ -136,6 +151,28 @@ pub fn plan(entries: &[Entry], prefs: &Prefs, now: DateTime<Utc>) -> Vec<Alert> 
     }));
     all.sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
     all
+}
+
+/// When it is and when it is over, unless it is already.
+fn ahead(now: DateTime<Utc>) -> impl Fn(When) -> Option<(When, NaiveDateTime, DateTime<Utc>)> {
+    move |when| {
+        let due = moment(&when)?;
+        // Something for a whole day is still ahead until the day is over.
+        let until = match when.time {
+            Some(_) => utc(due),
+            None => utc((when.day + Days::new(1)).and_time(NaiveTime::MIN)),
+        };
+        (until > now).then_some((when, due, until))
+    }
+}
+
+/// When to say it, and what that alert is called.
+fn time(b: Before, due: NaiveDateTime, quiet: Option<(NaiveTime, NaiveTime)>) -> (DateTime<Utc>, String) {
+    let (at, name) = match b {
+        Before::Minutes(m) => (earlier(due, m), m.to_string()),
+        Before::Evening => ((due.date() - Days::new(1)).and_time(EVENING), "evening".into()),
+    };
+    (utc(outside(at, due, quiet)), name)
 }
 
 /// Worth this much of the course or more, in percent.
@@ -330,7 +367,7 @@ mod tests {
     }
 
     fn times(e: Entry) -> Vec<String> {
-        plan(&[e], &only_due(), t("01-20 12:00"))
+        plan(&[e], &[], &only_due(), t("01-20 12:00"))
             .iter()
             .map(|a| a.at.with_timezone(&Toronto).format("%a %b %-d %H:%M").to_string())
             .collect()
@@ -385,8 +422,11 @@ mod tests {
         gone.gone = true;
         let mut undated = entry("C", "02-05 17:00");
         undated.when = None;
-        assert_eq!(plan(&[done, gone, undated], &only_due(), t("01-20 12:00")), []);
-        assert_eq!(plan(&[entry("Over", "02-05 17:00")], &only_due(), t("02-06 12:00")), []);
+        assert_eq!(plan(&[done, gone, undated], &[], &only_due(), t("01-20 12:00")), []);
+        assert_eq!(
+            plan(&[entry("Over", "02-05 17:00")], &[], &only_due(), t("02-06 12:00")),
+            []
+        );
     }
 
     #[test]
@@ -402,18 +442,18 @@ mod tests {
     fn a_moved_date_alerts_again() {
         let now = t("02-03 18:00");
         let first = ready(
-            &plan(&[entry("A3", "02-05 17:00")], &only_due(), now),
+            &plan(&[entry("A3", "02-05 17:00")], &[], &only_due(), now),
             &BTreeSet::new(),
             now,
         );
         assert_eq!(first.len(), 1);
-        let again = |when| ready(&plan(&[entry("A3", when)], &only_due(), now), &ids(&first), now).len();
+        let again = |when| ready(&plan(&[entry("A3", when)], &[], &only_due(), now), &ids(&first), now).len();
         assert_eq!((again("02-05 17:00"), again("02-05 12:00")), (0, 1));
     }
 
     #[test]
     fn missed_while_asleep_shows_if_still_ahead() {
-        let all = plan(&[entry("A3", "02-05 17:00")], &only_due(), t("01-20 12:00"));
+        let all = plan(&[entry("A3", "02-05 17:00")], &[], &only_due(), t("01-20 12:00"));
         let at = |now| ready(&all, &BTreeSet::new(), t(now));
         assert_eq!(at("02-03 16:59").len(), 0);
         let late = at("02-04 09:00");
@@ -433,7 +473,7 @@ mod tests {
     fn three_alerts_at_once_become_one() {
         let due = ["A3", "Quiz 2", "Lab 5"].map(|n| entry(n, "02-05 17:00"));
         let now = t("02-04 09:00");
-        let all = ready(&plan(&due, &only_due(), now), &BTreeSet::new(), now);
+        let all = ready(&plan(&due, &[], &only_due(), now), &BTreeSet::new(), now);
         assert_eq!(together(all), [("3 due soon".into(), "A3, Lab 5, Quiz 2".into())]);
     }
 
@@ -443,7 +483,7 @@ mod tests {
         e.test = true;
         e.room = Some("MC 4021".into());
         let now = t("02-10 17:00");
-        let all = ready(&plan(&[e], &only_due(), now), &BTreeSet::new(), now);
+        let all = ready(&plan(&[e], &[], &only_due(), now), &BTreeSet::new(), now);
         assert_eq!(
             together(all),
             [("Midterm today, 7:00 pm".into(), "CS 241, MC 4021".into())]
@@ -461,7 +501,7 @@ mod tests {
             done,
         ];
         let now = t("02-05 08:30");
-        let all = plan(&due, &Prefs::default(), t("02-04 12:00"));
+        let all = plan(&due, &[], &Prefs::default(), t("02-04 12:00"));
         let shown: Vec<_> = ready(&all, &BTreeSet::new(), now)
             .into_iter()
             .filter(|a| a.id.starts_with("summary"))
@@ -470,7 +510,7 @@ mod tests {
             (shown.len(), shown[0].title.as_str(), shown[0].body.as_str()),
             (1, "2 due today", "Essay, A3 5:00 pm")
         );
-        let empty = plan(&due, &Prefs::default(), t("02-08 07:00"));
+        let empty = plan(&due, &[], &Prefs::default(), t("02-08 07:00"));
         assert!(!empty.iter().any(|a| a.id.starts_with("summary")));
     }
 
@@ -483,5 +523,49 @@ mod tests {
         assert_eq!(signed_out(&["LEARN"], &sent, t("02-04 21:00")), None);
         assert!(signed_out(&["LEARN"], &sent, t("02-05 09:00")).is_some());
         assert_eq!(signed_out(&[], &none, t("02-04 09:00")), None);
+    }
+
+    fn line(text: &str, remind: Option<bool>) -> Line {
+        Line {
+            id: 7,
+            kind: crate::lines::Kind::Date,
+            text: text.into(),
+            made: t("01-20 12:00"),
+            typed: "2027-01-20".parse().unwrap(),
+            remind,
+            gone: false,
+        }
+    }
+
+    #[test]
+    fn dates_with_a_bell_say_so_a_week_and_an_evening_before() {
+        let dates = [line("Birthday Feb 14", None), line("Concert Feb 6 8 pm", None)];
+        let all = plan(&[], &dates, &only_due(), t("01-20 12:00"));
+        let at: Vec<_> = all.iter().map(|a| a.at).collect();
+        assert_eq!(at, [t("02-07 09:00"), t("02-13 19:00")]);
+        let said = ready(&all[1..], &BTreeSet::new(), t("02-13 19:00"));
+        assert_eq!(
+            (said[0].title.as_str(), said[0].body.as_str()),
+            ("Birthday tomorrow", "")
+        );
+
+        let bell = plan(
+            &[],
+            &[line("Concert Feb 6 8 pm", Some(true))],
+            &only_due(),
+            t("02-05 18:00"),
+        );
+        let said = ready(&bell, &BTreeSet::new(), t("02-05 19:00"));
+        assert_eq!(said.last().unwrap().title, "Concert tomorrow, 8:00 pm");
+        assert_eq!(plan(&[], &dates[1..], &only_due(), t("01-20 12:00")), []);
+        assert!(plan(&[], &[line("Concert Feb 6", Some(true))], &only_due(), t("02-07 12:00")).is_empty());
+    }
+
+    #[test]
+    fn settings_saved_before_there_were_dates_still_read() {
+        let mut old = serde_json::to_value(only_due()).unwrap();
+        old.as_object_mut().unwrap().remove("dates");
+        let read: Prefs = serde_json::from_value(old).unwrap();
+        assert_eq!(read, only_due());
     }
 }

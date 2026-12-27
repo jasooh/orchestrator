@@ -309,6 +309,26 @@ impl Bench {
                 )?;
                 json!(read_saved(&db)?)
             }
+            "dates" => json!(dates_from(&db()?, read(&args["today"])?)?),
+            "write_line" => {
+                let db = db()?;
+                lines::write(
+                    &db,
+                    read(&args["kind"])?,
+                    read(&args["id"])?,
+                    &read::<String>(&args["text"])?,
+                    read(&args["today"])?,
+                    Utc::now(),
+                )?;
+                json!(read_saved(&db)?)
+            }
+            "remind" => {
+                let db = db()?;
+                lines::remind(&db, read(&args["id"])?, read(&args["on"])?, self.now)?;
+                json!(read_saved(&db)?)
+            }
+            "note" => json!(lines::note(&db()?)?),
+            "set_note" => json!(lines::set_note(&db()?, &read::<String>(&args["text"])?, self.now)?),
             "target" => {
                 let db = db()?;
                 set_target(&db, &read::<String>(&args["course"])?, read(&args["percent"])?)?;

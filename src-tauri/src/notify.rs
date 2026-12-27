@@ -22,7 +22,7 @@ fn due(db: &Connection, now: DateTime<Utc>) -> Result<Vec<(String, String)>, Fai
     let saved = crate::read_saved(db)?;
     let mut sent: Vec<String> = crate::json_setting(db, SENT)?;
     let known: BTreeSet<String> = sent.iter().cloned().collect();
-    let mut ready = alerts::ready(&alerts::plan(&saved.entries, &prefs, now), &known, now);
+    let mut ready = alerts::ready(&alerts::plan(&saved.entries, &saved.dates, &prefs, now), &known, now);
     if prefs.signed_out {
         ready.extend(alerts::signed_out(&background::signed_out(&saved.sources), &known, now));
     }

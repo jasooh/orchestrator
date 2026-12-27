@@ -9,6 +9,7 @@ pub mod events;
 pub mod exam;
 pub mod grades;
 pub mod lessons;
+pub mod lines;
 pub mod merge;
 pub mod noted;
 pub mod outline;

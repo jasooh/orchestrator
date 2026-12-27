@@ -5,6 +5,7 @@ use serde::Serialize;
 
 use crate::events::{self, Event};
 use crate::lessons::Lesson;
+use crate::lines::{Again, Line};
 use crate::own::Entry;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -14,6 +15,8 @@ pub enum Kind {
     Due,
     Exam,
     Event,
+    /// From the Relationship screen.
+    Date,
     Free,
 }
 
@@ -35,7 +38,7 @@ pub struct Item {
 /// Shorter gaps than this are not worth showing.
 const SHORT: TimeDelta = TimeDelta::minutes(30);
 
-pub fn items(day: NaiveDate, entries: &[Entry], lessons: &[Lesson], events: &[Event]) -> Vec<Item> {
+pub fn items(day: NaiveDate, entries: &[Entry], lessons: &[Lesson], events: &[Event], dates: &[Line]) -> Vec<Item> {
     let mut all: Vec<Item> = vec![];
     for l in lessons.iter().filter(|l| meets(l, day)) {
         let m = &l.meeting;
@@ -80,6 +83,18 @@ pub fn items(day: NaiveDate, entries: &[Entry], lessons: &[Lesson], events: &[Ev
             id: Some(e.id.to_string()),
             weekly: typed.weekly,
             ..Item::new(Kind::Event)
+        });
+    }
+    for line in dates.iter().filter(|l| l.on(day)) {
+        let typed = line.read();
+        let show = |t: NaiveTime| t.format("%H:%M").to_string();
+        all.push(Item {
+            start: typed.time.map(show),
+            end: typed.until.map(show),
+            title: typed.title,
+            id: Some(line.id.to_string()),
+            weekly: typed.again == Again::Week,
+            ..Item::new(Kind::Date)
         });
     }
     all.extend(free(&all));
@@ -212,7 +227,7 @@ mod tests {
             entry("A4", "02-05", None, false),
         ];
         assert_eq!(
-            brief(&items(d("02-04"), &entries, &lessons, &events)),
+            brief(&items(d("02-04"), &entries, &lessons, &events, &[])),
             [
                 "- Reading week",
                 "10:00-11:20 CS 136 lecture",
@@ -230,7 +245,7 @@ mod tests {
         let lessons = [class("STAT 230", "14:30", "15:50"), class("CS 136", "10:00", "11:20")];
         let entries = [entry("A3", "02-04", Some("12:00"), false)];
         assert_eq!(
-            brief(&items(d("02-04"), &entries, &lessons, &[])),
+            brief(&items(d("02-04"), &entries, &lessons, &[], &[])),
             [
                 "10:00-11:20 CS 136 lecture",
                 "11:20-14:30 Free",
@@ -243,25 +258,29 @@ mod tests {
     #[test]
     fn short_or_unknown_gaps_are_not_free() {
         let close = [class("CS 136", "10:00", "11:20"), class("STAT 230", "11:30", "12:20")];
-        assert_eq!(items(d("02-04"), &[], &close, &[]).len(), 2);
+        assert_eq!(items(d("02-04"), &[], &close, &[], &[]).len(), 2);
         // Nobody knows when an event without an end is over.
         let events = [event(1, "Gym 8 am", "02-04")];
-        assert_eq!(items(d("02-04"), &[], &close, &events).len(), 3);
+        assert_eq!(items(d("02-04"), &[], &close, &events, &[]).len(), 3);
         // Two things at once: the longer one counts.
         let both = [
             class("CS 136", "10:00", "13:00"),
             class("STAT 230", "11:00", "11:30"),
             class("ENGL 119", "13:10", "14:00"),
         ];
-        assert_eq!(items(d("02-04"), &[], &both, &[]).len(), 3);
+        assert_eq!(items(d("02-04"), &[], &both, &[], &[]).len(), 3);
     }
 
     #[test]
     fn cancelled_class_dates_are_respected() {
         let lessons = [class("CS 136", "10:00", "11:20")];
-        assert_eq!(items(d("02-16"), &[], &lessons, &[]), []);
-        assert_eq!(items(d("02-23"), &[], &lessons, &[]).len(), 1);
-        assert_eq!(items(d("02-24"), &[], &lessons, &[]), [], "not a Tuesday or Thursday");
+        assert_eq!(items(d("02-16"), &[], &lessons, &[], &[]), []);
+        assert_eq!(items(d("02-23"), &[], &lessons, &[], &[]).len(), 1);
+        assert_eq!(
+            items(d("02-24"), &[], &lessons, &[], &[]),
+            [],
+            "not a Tuesday or Thursday"
+        );
     }
 
     #[test]
@@ -271,11 +290,36 @@ mod tests {
         exam.when.as_mut().unwrap().until = Some("20:50".into());
         let mut gone = entry("A3", "02-10", None, false);
         gone.gone = true;
-        let all = items(d("02-10"), &[exam, gone], &[], &[]);
+        let all = items(d("02-10"), &[exam, gone], &[], &[], &[]);
         assert_eq!(all.len(), 1);
         assert_eq!(
             (all[0].kind, all[0].place.as_deref(), all[0].end.as_deref()),
             (Kind::Exam, Some("MC 4021"), Some("20:50"))
         );
+    }
+
+    #[test]
+    fn birthdays_are_there_every_year() {
+        let line = |text: &str| Line {
+            id: 7,
+            kind: crate::lines::Kind::Date,
+            text: text.into(),
+            made: "2027-02-04T12:00:00Z".parse().unwrap(),
+            typed: d("02-04"),
+            remind: None,
+            gone: false,
+        };
+        let dates = [line("Birthday Sep 23"), line("Dinner Sep 23 7-9 pm")];
+        let on = |day: &str| items(day.parse().unwrap(), &[], &[], &[], &dates);
+        let all = on("2027-09-23");
+        let show: Vec<_> = all
+            .iter()
+            .map(|i| (i.kind, i.title.as_str(), i.end.as_deref()))
+            .collect();
+        assert_eq!(
+            show,
+            [(Kind::Date, "Birthday", None), (Kind::Date, "Dinner", Some("21:00"))]
+        );
+        assert_eq!(on("2028-09-23").len(), 1);
     }
 }
