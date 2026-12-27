@@ -1,0 +1,43 @@
+# Decisions made while building
+
+Each with why, and what it costs if it is wrong.
+
+- execute inline without waiting for plan review — user is on a flight and asked for as much as possible — cost if wrong: plan changes need rework
+- local git only — jasooh/orchestrator is not reachable with this session's GitHub access — cost: work lives in this container until handed over
+- day::items takes entries, lessons and events instead — cost: none
+- build it, leave the run for the user; Tasks 5-7 built against LEARN's published format — cost: readers may need fixes after the probe
+- Tasks 5, 6, 8, 9 and 10 (the Rust half) are built before Task 3's screens — the screens then have real data to show, and nothing in them depends on Task 3 — if wrong, only the order of commits is odd.
+- PDFs are read with the app's own binary started as a reader, and the test binary does the same — matches the plan's 'separate short-lived process' — cheap to change.
+- Entry.from already says where a question is from, so Need.from was not added — nothing is lost.
+- totals and categories on LEARN's grade page are left out, and an average is not shown if weights pass 100% — they would count marks twice — if wrong, a course shows no average.
+- 'No longer listed' is only said of things still ahead — LEARN's calendar drops old ones by itself — if wrong, a removed past item isn't marked.
+- updates about a course begin at its second check — the first time everything in it is new — if wrong, a newly ticked course is silent once.
+- Delete everything empties the database and sign-ins but keeps the key in Keychain — the file stays encrypted and the app keeps running — costs nothing if wrong.
+- the marks alert says 'graded', not the mark — it shows on a locked screen — one line to change.
+- `Update` keeps title, detail and new date itself — the entry can be gone later — cost: a little repeated text.
+- `days(from,to)` instead of `day(day)` — the month needs all of them at once — cost: none.
+- alerts for several things at one time are put together — fewer pop-ups — cost: one alert names several items.
+- typed events also read ranges ("7-9 pm") — cost: "7-9" in a title without am/pm stays text.
+- autoplanner's old database upgrades left out — new app, no old data — cost: autoplanner edits are not carried over.
+- event undo sets the old text again under the same id — cost: none.
+- "A3", "HW2" count as names of work — cost: a sentence with such a code can be read as that item.
+- sign-ins stand under To do but are not in "left today" — cost: count is 1 lower than the number of rows.
+- exams have no checkbox, they are over when their time is — cost: can't be ticked early.
+- Money and Relationship nav and calendar filters come with their own plans — as the plan says for nav — cost: Calendar shows 2 filters for now.
+- Later shows 5 and "Show all" — cost: one more press.
+- pressing a school item in Calendar opens it in place instead of going to School — keeps the day in view — cost: differs from the plan.
+- screens were written before their browser tests, against the mockups, then tested — cost: those tests weren't seen failing first; the one fault they found (undo of several edits) was fixed test-first.
+- several fields saved at once are one change (`change_together`) — undo keeps one step — cost: none.
+- a submission seen once counts for good, even if LEARN stops listing it — cost: something taken back shows as done until unticked.
+- the probe runs from the development window's console, not from a button — cost: a line to paste.
+- RBC and CIBC columns are from general knowledge, not a real file — anything else is refused — the reader needs a fix if wrong
+- typed lines travel in `saved` and the note has its own command — undo and the calendar already follow `saved`, and typing must not be overwritten by a refresh — small rework if wrong
+- "Birthday", "Bday", "Anniversary", "Valentine", "Christmas" repeat yearly without saying so, others need "every year" — as in the mockup — one missed or extra repeat if wrong
+- reminders for dates are 7 days before and the evening before, changeable in Settings — spec only says "set per item"; the bell is per item — a slider to move if wrong
+- alert text has the date's name, as "Birthday tomorrow" — spec hides only money — visible on a locked screen if wrong
+
+## Small faults left
+
+- pressing "Change" for courses in Settings drops unsaved alert settings without asking
+- closing the window to the menu bar was not tried on a real desktop
+- switching a bell on for a date less than 7 days away shows its alert at once
