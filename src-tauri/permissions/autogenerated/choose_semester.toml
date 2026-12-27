@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-choose-semester"
+description = "Enables the choose_semester command without any pre-configured scope."
+commands.allow = ["choose_semester"]
+
+[[permission]]
+identifier = "deny-choose-semester"
+description = "Denies the choose_semester command without any pre-configured scope."
+commands.deny = ["choose_semester"]

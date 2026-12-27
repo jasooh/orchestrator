@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-semesters"
+description = "Enables the semesters command without any pre-configured scope."
+commands.allow = ["semesters"]
+
+[[permission]]
+identifier = "deny-semesters"
+description = "Denies the semesters command without any pre-configured scope."
+commands.deny = ["semesters"]

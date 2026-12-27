@@ -1,0 +1,28 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "Only our own window gets permissions. The login window is deliberately not listed.",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "allow-saved",
+    "allow-change",
+    "allow-add",
+    "allow-undo",
+    "allow-choose-section",
+    "allow-open-site",
+    "allow-sign-in",
+    "allow-show-sign-in",
+    "allow-cancel-sign-in",
+    "allow-known-semesters",
+    "allow-semesters",
+    "allow-choose-semester",
+    "allow-check",
+    "allow-include-crowdmark",
+    "allow-disconnect"
+  ]
+}
