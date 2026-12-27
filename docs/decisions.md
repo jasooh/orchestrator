@@ -2,8 +2,6 @@
 
 Each with why, and what it costs if it is wrong.
 
-- execute inline without waiting for plan review — user is on a flight and asked for as much as possible — cost if wrong: plan changes need rework
-- local git only — jasooh/orchestrator is not reachable with this session's GitHub access — cost: work lives in this container until handed over
 - day::items takes entries, lessons and events instead — cost: none
 - build it, leave the run for the user; Tasks 5-7 built against LEARN's published format — cost: readers may need fixes after the probe
 - Tasks 5, 6, 8, 9 and 10 (the Rust half) are built before Task 3's screens — the screens then have real data to show, and nothing in them depends on Task 3 — if wrong, only the order of commits is odd.

@@ -1,19 +1,119 @@
 # Planner
 
-A private planner for one Waterloo student: school, money and relationship. It runs on a Mac now and on Android later.
+A private desktop planner for a University of Waterloo student. It collects school deadlines by itself, keeps a calendar, and holds notes and dates for a relationship. Money comes next, then an Android app that stays in sync.
 
-- Design: [docs/superpowers/specs](docs/superpowers/specs)
-- Build plan: [docs/superpowers/plans](docs/superpowers/plans)
-- Mockups: [docs/mockups](docs/mockups)
+The problem it solves: deadlines are spread over LEARN, Crowdmark, Odyssey and course outlines, and they move. Planner reads all four, puts them in one list, and says when something changed. It only ever reads those sites, and never submits or edits anything.
+
+![Today](docs/screens/today-1360.png)
+
+<sub>Every picture and test here uses a made-up semester.</sub>
+
+## What works
+
+| Part | What it does | State |
+|---|---|---|
+| Today | What is left today, the rest of the day in order, next exam, updates | Built |
+| School | Every item, those that need a date, grades and targets | Built, not yet tried on a real account |
+| Calendar | Month and day, events typed like "Volleyball 7 pm weekly" | Built |
+| Relationship | Notes, a watch-out list, dates typed like "Birthday Sep 23" | Built |
+| Settings | Alert times, quiet hours, accounts, class sections | Built |
+| Money | Budget by term, card payoff, savings, statement import | Only the reader of bank files |
+| Phone and sync | Android app, encrypted sync through Cloudflare | Designed |
+
+## The stack
+
+| Tool | Its job here | Why this one |
+|---|---|---|
+| [Tauri 2](https://v2.tauri.app) | Puts a web page in a real app window and lets it call Rust | Uses the Mac's own browser engine, so the app stays small. Can also make an Android app |
+| [Rust](https://doc.rust-lang.org/book/) | Rules, database, reading the sites | The compiler catches many mistakes, and the phone can use the same code |
+| [React 19](https://react.dev/learn) and [TypeScript](https://www.typescriptlang.org/docs/handbook/intro.html) | The screens | Screens are functions of the data; types catch misspelt fields |
+| [Tailwind 4](https://tailwindcss.com/docs) | Styling | Styles sit next to what they style |
+| [Radix](https://www.radix-ui.com/primitives) | Dialogs, sliders, switches | Keyboard and screen reader behaviour is done. The look is ours, the way shadcn/ui does it |
+| [TipTap](https://tiptap.dev/docs) | The notes editor | Bold and lists without writing an editor |
+| [SQLite](https://sqlite.org/lang.html) with [SQLCipher](https://www.zetetic.net/sqlcipher/) | Storage | One file, no server, encrypted |
+| [Vite](https://vite.dev/guide/) | Turns `src` into a page | Reloads at once while you work |
+| [Playwright](https://playwright.dev/docs/intro) | Presses the buttons in tests | Tests what a person does, in a real browser |
+
+## How it fits together
+
+```mermaid
+flowchart TD
+    Sites["LEARN, Crowdmark, Odyssey, outlines"] -->|read only| Shell
+    UI["src: the screens (TypeScript)"] -->|"invoke a command"| Shell["src-tauri: windows, sign-in, network (Rust)"]
+    Shell -->|"answer, or an event"| UI
+    Shell --> Core["crates/core: rules (Rust)"]
+    Core --> DB[("Encrypted SQLite file")]
+    Keychain["Mac Keychain"] -->|key| Shell
+```
 
 | Folder | What it holds |
 |---|---|
-| `crates/core` | Every rule and the database. No window, Mac or website code |
-| `src-tauri` | Signing in, reading the sites, checking in the background, the commands |
+| `crates/core` | Every rule and the database. Knows nothing of windows, Macs or websites, so the phone can use it as it is |
+| `src-tauri` | The app around it: sign-in, reading sites, background checks, alerts, and the commands |
 | `src` | The screens |
-| `test` | Presses the real screens with the real Rust code. Only the websites are made up |
+| `test` | Presses the real screens with the real Rust code behind them |
+| `docs` | [Design](docs/superpowers/specs/2026-12-27-planner-design.md), [build plans](docs/superpowers/plans), [decisions](docs/decisions.md), [mockups](docs/mockups) |
 
-## Put it on the Mac
+## Follow one click
+
+What happens when you tick off an assignment. Open each file as you read; it shows how every part talks to the next.
+
+1. **The checkbox** in [`src/parts/Tick.tsx`](src/parts/Tick.tsx) calls `change(entry, { done: true }, "A3 done")`.
+2. **The shared state** in [`src/state.tsx`](src/state.tsx) sends it on, and shows the message with Undo once it worked.
+3. **The bridge** in [`src/api.ts`](src/api.ts) runs `invoke("change", …)`. This is where TypeScript ends. Tauri turns the arguments into JSON and hands them to Rust.
+4. **The command** `change` in [`src-tauri/src/lib.rs`](src-tauri/src/lib.rs) opens the database and starts a transaction, so that either everything is saved or nothing.
+5. **The rule** `own::change` in [`crates/core/src/own.rs`](crates/core/src/own.rs) works out what your list looks like now. It touches no database and no clock, which makes it easy to test.
+6. **The storage** in [`crates/core/src/store.rs`](crates/core/src/store.rs) writes it, and keeps what was there before for Undo.
+7. **The way back:** the command answers with everything that is saved. React stores that, and every screen showing the item draws itself again.
+
+Step 7 is a choice worth noticing. The screens never work out the new state themselves, so they can't disagree with the database. It costs a little speed, which doesn't matter at this size.
+
+## Ideas to learn from it
+
+**Keep what you were told apart from what you decided.** The table `deadlines` holds what the sites say, and `mine` holds your edits. The list on screen is both together. A new check replaces the first and can't touch the second. *See `own.rs`.*
+
+**Say "don't know" instead of guessing.** A line like "due the week of February 22" becomes a question under Needs a date, not a wrong deadline. When two sites disagree, you see both. *See `suggest.rs` and `merge.rs`.*
+
+**Keep rules free of the outside world.** Functions get the time as an argument (`now`) instead of asking the clock. A test can then be on any day, such as the one in March when the clocks change. *See `alerts.rs`.*
+
+**Store time in UTC, show it in local time.** "11:59 pm in Waterloo" is a different UTC hour in winter and summer. *See `utc` in `own.rs`.*
+
+**Never use fractions for money.** On a computer `0.1 + 0.2` isn't exactly `0.3`. Amounts are whole cents. *See `statement.rs`.*
+
+**Refuse what you don't understand.** If a bank changes its columns, the whole file is refused with the line number. Half an import is worse than none. *See `statement.rs`.*
+
+**Let someone else handle passwords.** Signing in happens on the site's own page in a window of its own. Planner only borrows the session afterwards, as a browser tab would. *See `sign_in.rs` and `session.rs`.*
+
+**Give every part as little power as possible.** Only the main window may call commands, and only listed ones. The sign-in windows may call none. *See `capabilities/main.json`.*
+
+**Put risky work in a separate process.** A broken PDF can crash its reader. The app starts a short-lived copy of itself to read each one, and stops it after 20 seconds. *See `pdf.rs`.*
+
+**Write down each edit, not only the result.** Every change is recorded with its field, value, time and device. Nothing uses it yet, but sync will be a matter of exchanging those lines. *See `changes.rs`.*
+
+## Words you will meet
+
+| Word | Meaning |
+|---|---|
+| Crate | A Rust package. This project has two |
+| Command | A Rust function that the screens may call |
+| Event | A message the other way, such as "a check found something" |
+| Hook | A React function starting with `use`, which gives a screen its data |
+| Transaction | Several database writes that succeed or fail as one |
+| CSP | A rule for the window about what it may load. Here: nothing from the internet |
+| Migration | Changing the shape of a database that already holds data |
+
+## Try changing something
+
+From easy to harder. Each has a test nearby to copy.
+
+1. **A colour.** Change `--color-alert` in [`src/theme.css`](src/theme.css) with the app running.
+2. **A repeating date.** Birthdays repeat every year. Add "graduation" in `lines::read` in [`crates/core/src/lines.rs`](crates/core/src/lines.rs), after adding a line to the test `a_line_is_a_name_and_maybe_a_date` and seeing it fail.
+3. **A new event word.** Make "Volleyball 7 pm biweekly" work in [`crates/core/src/events.rs`](crates/core/src/events.rs).
+4. **A whole new command.** Add it in `src-tauri/src/lib.rs`, `src-tauri/build.rs`, `capabilities/main.json` and `src/api.ts`. If you forget one of the Rust lists, the test `the_window_may_use_every_command` says so.
+
+Good first files, shortest first: `grades.rs`, `events.rs`, `day.rs`, then `Today.tsx`.
+
+## Run it on a Mac
 
 1. Install [Node](https://nodejs.org) 22 or later, [Rust](https://rustup.rs), and Apple's tools:
 
@@ -39,7 +139,7 @@ A private planner for one Waterloo student: school, money and relationship. It r
 
 Closing the window leaves Planner running in the menu bar, where it checks every 4 hours. Quit it from the menu bar.
 
-## Check LEARN first
+### Check LEARN first
 
 Some parts of LEARN may be closed to students. This tells which, without telling what is in them:
 
@@ -57,13 +157,29 @@ Every part should say `status: 200`. What to write down: [docs/week-check.md](do
 
 ## Test
 
+The rules and the site readers:
+
 ```bash
 cargo test
 ```
 
+The screens:
+
 ```bash
 npm test
 ```
+
+`npm test` needs Playwright and its browser. They aren't among the project's packages, so install them once:
+
+```bash
+npm install --no-save playwright && npx playwright install chromium
+```
+
+There are three kinds:
+
+- **Rules** sit at the end of each Rust file.
+- **Screens** are in `test`. A browser presses the real buttons, and a small Rust server (`bench.rs`) answers with the real code and a real database. Only Tauri itself and the websites are stand-ins.
+- **Random semesters** make up hundreds of dates, edits and answers in any order, and check that nothing you decided is ever lost.
 
 | Setting | What it does |
 |---|---|
@@ -73,7 +189,14 @@ npm test
 Pictures of every screen, in `shots`:
 
 ```bash
-node test/shots.ts
+npx vite build && node test/shots.ts
 ```
+
+## Privacy
+
+- Everything is on this computer, in one encrypted file. Its key is in the Keychain.
+- Planner only contacts the four school sites and the Waterloo sign-in page. There are no analytics.
+- It never sees a password, and never writes cookies or page contents to a log.
+- Bank files are read from CSV, without account numbers. There is no bank sign-in.
 
 The site readers started as a copy of [autoplanner](https://github.com/jasooh/autoplanner).

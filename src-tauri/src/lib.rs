@@ -1218,6 +1218,36 @@ mod tests {
         }
     }
 
+    /// Tauri refuses a command that is missing from either list, and the tests of
+    /// the screens can't see that: they go around Tauri.
+    #[test]
+    fn the_window_may_use_every_command() {
+        let between = |text: &'static str, from: &str, to: &str| {
+            let rest = text.split_once(from).unwrap().1;
+            rest.split_once(to).unwrap().0
+        };
+        let quoted = |text: &str| -> Vec<String> { text.split('"').skip(1).step_by(2).map(Into::into).collect() };
+        let handled = between(include_str!("lib.rs"), "generate_handler![", "])");
+        let mut handled: Vec<String> = handled
+            .lines()
+            .map(|l| l.trim().trim_end_matches(',').to_owned())
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .collect();
+        let mut built = quoted(between(include_str!("../build.rs"), "commands(&[", "]"));
+        let allowed = quoted(between(
+            include_str!("../capabilities/main.json"),
+            "\"permissions\": [",
+            "]",
+        ));
+        let allowed = allowed.iter().filter_map(|p| p.strip_prefix("allow-"));
+        let mut allowed: Vec<String> = allowed.map(|p| p.replace('-', "_")).collect();
+        for list in [&mut handled, &mut built, &mut allowed] {
+            list.sort();
+        }
+        assert_eq!(built, handled);
+        assert_eq!(allowed, handled);
+    }
+
     /// A database with the winter chosen.
     pub fn winter() -> Connection {
         let db = db();

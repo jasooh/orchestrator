@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-dates"
+description = "Enables the dates command without any pre-configured scope."
+commands.allow = ["dates"]
+
+[[permission]]
+identifier = "deny-dates"
+description = "Denies the dates command without any pre-configured scope."
+commands.deny = ["dates"]
