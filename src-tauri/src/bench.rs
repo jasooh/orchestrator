@@ -78,6 +78,7 @@ struct Bench {
     folder: PathBuf,
     sites: Sites,
     now: DateTime<Utc>,
+    lock: Lock,
 }
 
 /// Thursday, 2:10 pm in Waterloo.
@@ -220,6 +221,7 @@ impl Bench {
                 std::fs::create_dir_all(&self.folder).map_err(anyhow::Error::from)?;
                 self.sites = Sites::default();
                 self.now = start();
+                self.lock.shut();
                 Value::Null
             }
             "bench_sites" => {
@@ -329,6 +331,41 @@ impl Bench {
             }
             "note" => json!(lines::note(&db()?)?),
             "set_note" => json!(lines::set_note(&db()?, &read::<String>(&args["text"])?, self.now)?),
+            "money_lock" => json!(self.lock.state(&db()?, self.now)?),
+            "set_pin" => json!(self.lock.set(
+                &db()?,
+                read::<Option<String>>(&args["old"])?.as_deref(),
+                &read::<String>(&args["new"])?,
+                self.now
+            )?),
+            "unlock_money" => json!(self.lock.open(&db()?, &read::<String>(&args["pin"])?, self.now)?),
+            "shut_money" => json!(self.lock.shut()),
+            "stay_open" => json!(self.lock.pass(self.now)?),
+            "forget_money" => json!(money::forget(&db()?, &self.lock)?),
+            "money_view" | "money_act" | "money_undo" | "money_sooner" | "read_statement" | "preview_statement"
+            | "save_statement" => {
+                let db = db()?;
+                let desk = money::desk(&db, &self.lock, self.now)?;
+                let today = || read(&args["today"]);
+                let file = || read::<String>(&args["file"]);
+                match name {
+                    "money_view" => json!(desk.view(today()?)?),
+                    "money_act" => json!(desk.act(read(&args["act"])?, today()?)?),
+                    "money_undo" => json!(desk.undo(read(&args["step"])?, today()?)?),
+                    "money_sooner" => json!(desk.sooner(read(&args["cents"])?, today()?)?),
+                    "read_statement" => json!(desk.read(&file()?)?),
+                    "preview_statement" => {
+                        json!(desk.preview(&file()?, read(&args["n"])?, read(&args["account"])?)?)
+                    }
+                    _ => json!(desk.save(
+                        &file()?,
+                        read(&args["n"])?,
+                        read(&args["account"])?,
+                        &read(&args["given"])?,
+                        today()?
+                    )?),
+                }
+            }
             "target" => {
                 let db = db()?;
                 set_target(&db, &read::<String>(&args["course"])?, read(&args["percent"])?)?;
@@ -384,6 +421,7 @@ fn bench() {
         folder,
         sites: Sites::default(),
         now: start(),
+        lock: Lock::default(),
     };
     for stream in listener.incoming() {
         let _ = answer(&mut bench, &mut stream.unwrap());
@@ -455,6 +493,7 @@ mod random {
             folder: folder.clone(),
             sites: Sites::default(),
             now: start(),
+            lock: Lock::default(),
         };
         bench.run("bench_reset", &json!({})).ok().unwrap();
         let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
@@ -753,6 +792,7 @@ mod random {
             folder: folder.clone(),
             sites: Sites::default(),
             now: start(),
+            lock: Lock::default(),
         };
         let mut run = |name: &str, args: Value| bench.run(name, &args).map_err(|e| json!(e));
         run("bench_reset", json!({})).unwrap();

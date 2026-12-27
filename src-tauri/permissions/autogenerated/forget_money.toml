@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-forget-money"
+description = "Enables the forget_money command without any pre-configured scope."
+commands.allow = ["forget_money"]
+
+[[permission]]
+identifier = "deny-forget-money"
+description = "Denies the forget_money command without any pre-configured scope."
+commands.deny = ["forget_money"]

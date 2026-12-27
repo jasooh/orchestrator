@@ -159,6 +159,11 @@ pub struct Basics {
     /// Kept in the savings account, but not for a term.
     pub emergency: Cents,
     pub emergency_goal: Cents,
+    /// To pay on the cards each month of a work or study term, if chosen.
+    #[serde(default)]
+    pub work: Option<Cents>,
+    #[serde(default)]
+    pub study: Option<Cents>,
 }
 
 pub trait Doc: Serialize + DeserializeOwned + Clone {
@@ -266,6 +271,15 @@ pub fn undo(db: &Connection, step: i64, now: DateTime<Utc>) -> Result<bool> {
     Ok(true)
 }
 
+/// Deletes all of it, also from the record of changes.
+pub fn clear(db: &Connection) -> Result<()> {
+    store::atomically(db, || {
+        db.execute("DELETE FROM money", [])?;
+        db.execute("DELETE FROM money_undo", [])?;
+        changes::forget(db, "money ")
+    })
+}
+
 /// A budget to begin with.
 pub fn begin(db: &Connection, now: DateTime<Utc>) -> Result<()> {
     if !all::<Basics>(db)?.is_empty() {
@@ -282,6 +296,8 @@ pub fn begin(db: &Connection, now: DateTime<Utc>) -> Result<()> {
             payday: None,
             emergency: 0,
             emergency_goal: 100_000,
+            work: None,
+            study: None,
         })
     })?;
     // Not something that was asked for, so nothing to undo.
@@ -495,6 +511,11 @@ pub enum Act {
         emergency: Cents,
         emergency_goal: Cents,
     },
+    /// To pay on the cards each month.
+    Payments {
+        work: Cents,
+        study: Cents,
+    },
     Spend {
         name: String,
         cents: Cents,
@@ -636,12 +657,25 @@ pub fn act(db: &Connection, act: Act, today: NaiveDate, now: DateTime<Utc>) -> R
                 payday,
                 emergency,
                 emergency_goal,
-            } => e.put(&Basics {
-                id: 1,
-                payday,
-                emergency: emergency.max(0),
-                emergency_goal: emergency_goal.max(0),
-            }),
+            } => {
+                let before = all::<Basics>(db)?.into_iter().next();
+                e.put(&Basics {
+                    id: 1,
+                    payday,
+                    emergency: emergency.max(0),
+                    emergency_goal: emergency_goal.max(0),
+                    work: before.as_ref().and_then(|b| b.work),
+                    study: before.as_ref().and_then(|b| b.study),
+                })
+            }
+            Act::Payments { work, study } => match all::<Basics>(db)?.into_iter().next() {
+                Some(b) => e.put(&Basics {
+                    work: Some(work.max(0)),
+                    study: Some(study.max(0)),
+                    ..b
+                }),
+                None => Ok(()),
+            },
             Act::Spend {
                 name,
                 cents,
@@ -844,7 +878,7 @@ fn guess(row: &Row, account: Kind, rules: &[Rule], bills: &[Bill], lines: &[Line
 }
 
 /// Whether a bank's name is that of a bill.
-fn called(key: &str, title: &str) -> bool {
+pub(crate) fn called(key: &str, title: &str) -> bool {
     let title = self::key(title);
     let (title, key) = (title.replace(' ', ""), key.replace(' ', ""));
     title.len() >= 3 && key.contains(&title)

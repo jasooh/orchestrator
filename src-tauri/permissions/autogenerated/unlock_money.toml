@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-unlock-money"
+description = "Enables the unlock_money command without any pre-configured scope."
+commands.allow = ["unlock_money"]
+
+[[permission]]
+identifier = "deny-unlock-money"
+description = "Denies the unlock_money command without any pre-configured scope."
+commands.deny = ["unlock_money"]

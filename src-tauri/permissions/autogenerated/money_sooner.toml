@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-money-sooner"
+description = "Enables the money_sooner command without any pre-configured scope."
+commands.allow = ["money_sooner"]
+
+[[permission]]
+identifier = "deny-money-sooner"
+description = "Denies the money_sooner command without any pre-configured scope."
+commands.deny = ["money_sooner"]

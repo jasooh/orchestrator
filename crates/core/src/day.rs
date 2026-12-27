@@ -17,6 +17,8 @@ pub enum Kind {
     Event,
     /// From the Relationship screen.
     Date,
+    /// Something of the Money screen. Never says what.
+    Money,
     Free,
 }
 
@@ -98,9 +100,23 @@ pub fn items(day: NaiveDate, entries: &[Entry], lessons: &[Lesson], events: &[Ev
         });
     }
     all.extend(free(&all));
+    sort(&mut all);
+    all
+}
+
+/// Puts bills and paydays into a day.
+pub fn add_money(all: &mut Vec<Item>, money: impl Iterator<Item = (&'static str, bool)>) {
+    all.extend(money.map(|(title, done)| Item {
+        title: title.into(),
+        done,
+        ..Item::new(Kind::Money)
+    }));
+    sort(all);
+}
+
+fn sort(all: &mut [Item]) {
     // "HH:MM" sorts as text, and what has no time comes first.
     all.sort_by(|a, b| (&a.start, a.kind != Kind::Free, &a.title).cmp(&(&b.start, b.kind != Kind::Free, &b.title)));
-    all
 }
 
 impl Item {

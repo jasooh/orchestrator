@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-money-lock"
+description = "Enables the money_lock command without any pre-configured scope."
+commands.allow = ["money_lock"]
+
+[[permission]]
+identifier = "deny-money-lock"
+description = "Denies the money_lock command without any pre-configured scope."
+commands.deny = ["money_lock"]

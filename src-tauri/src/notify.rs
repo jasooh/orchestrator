@@ -4,6 +4,7 @@ use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
 use planner_core::alerts::{self, Prefs};
+use planner_core::budget::Books;
 use planner_core::updates::Happened;
 use rusqlite::Connection;
 use tauri::AppHandle;
@@ -22,7 +23,10 @@ fn due(db: &Connection, now: DateTime<Utc>) -> Result<Vec<(String, String)>, Fai
     let saved = crate::read_saved(db)?;
     let mut sent: Vec<String> = crate::json_setting(db, SENT)?;
     let known: BTreeSet<String> = sent.iter().cloned().collect();
-    let mut ready = alerts::ready(&alerts::plan(&saved.entries, &saved.dates, &prefs, now), &known, now);
+    let mut plan = alerts::plan(&saved.entries, &saved.dates, &prefs, now);
+    let today = now.with_timezone(&chrono_tz::America::Toronto).date_naive();
+    plan.extend(alerts::money(&Books::read(db)?.to_say(today), &prefs, now));
+    let mut ready = alerts::ready(&plan, &known, now);
     if prefs.signed_out {
         ready.extend(alerts::signed_out(&background::signed_out(&saved.sources), &known, now));
     }

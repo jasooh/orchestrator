@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-preview-statement"
+description = "Enables the preview_statement command without any pre-configured scope."
+commands.allow = ["preview_statement"]
+
+[[permission]]
+identifier = "deny-preview-statement"
+description = "Denies the preview_statement command without any pre-configured scope."
+commands.deny = ["preview_statement"]

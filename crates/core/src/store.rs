@@ -239,6 +239,10 @@ pub fn set_setting(db: &Connection, key: &str, value: &str) -> Result<()> {
 }
 
 /// Forgets everything, for when a different student signs in.
+pub fn forget_setting(db: &Connection, key: &str) -> Result<()> {
+    db.execute("DELETE FROM settings WHERE key = ?1", [key]).map(drop)
+}
+
 pub fn clear(db: &Connection) -> Result<()> {
     db.execute_batch(
         "BEGIN; DELETE FROM deadlines; DELETE FROM mine; DELETE FROM settings; DELETE FROM changes; DELETE FROM updates; DELETE FROM events; DELETE FROM lines; DELETE FROM notes; DELETE FROM money; DELETE FROM money_undo; COMMIT;",

@@ -6,6 +6,8 @@ mod crowdmark;
 mod found;
 mod key;
 mod learn;
+mod lock;
+mod money;
 mod notify;
 mod odyssey;
 mod outline_site;
@@ -24,9 +26,11 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, NaiveDate, Utc};
 use planner_core::alerts::Prefs;
+use planner_core::budget::{Books, View};
 use planner_core::day::{self, Item};
 use planner_core::events::{self, Event};
 use planner_core::lines::{self, Again};
+use planner_core::money::{Act, Given, Preview};
 use planner_core::store::Key;
 use planner_core::updates::{self, Happened, Update};
 use rusqlite::Connection;
@@ -44,7 +48,9 @@ use found::{Grades, SourceState};
 use grades::{Grade, Standing};
 use learn::Learn;
 use lessons::{Choice, Lesson, Meeting, Sections};
+use lock::{Lock, LockState};
 use merge::Merged;
+use money::{Changed, Found};
 use own::{Action, Entry, Line, Lines, Mine, New, News, Refused};
 use session::{Problem, User};
 use sign_in::Site;
@@ -66,6 +72,15 @@ pub enum Failure {
     NoName,
     /// What she answered has changed since. Nothing was saved.
     Changed,
+    /// The Money screen is locked.
+    Locked,
+    WrongPin,
+    /// Not 4 to 12 digits.
+    BadPin,
+    /// Too many wrong ones. Seconds until the next try.
+    Wait(i64),
+    /// A bank file that wasn't read.
+    File(planner_core::statement::Refused),
     /// A fault in the app or on this computer.
     Internal(String),
 }
@@ -565,10 +580,13 @@ fn set_target(db: &Connection, course: &str, percent: f64) -> Result<(), Failure
 fn days_between(db: &Connection, from: NaiveDate, to: NaiveDate) -> Result<Vec<Day>, Failure> {
     let saved = read_saved(db)?;
     let days = from.iter_days().take_while(|d| *d <= to).take(184);
+    let money = Books::read(db)?.on_calendar(from, to.min(from + chrono::Days::new(184)));
     Ok(days
-        .map(|day| Day {
-            day,
-            items: day::items(day, &saved.entries, &saved.lessons, &saved.events, &saved.dates),
+        .map(|day| {
+            let mut items = day::items(day, &saved.entries, &saved.lessons, &saved.events, &saved.dates);
+            let here = money.iter().filter(|m| m.0 == day);
+            day::add_money(&mut items, here.map(|m| (m.1, m.2)));
+            Day { day, items }
         })
         .collect())
 }
@@ -1008,6 +1026,89 @@ fn set_note(app: AppHandle, text: String) -> Result<(), Failure> {
 }
 
 #[tauri::command]
+fn money_lock(app: AppHandle, lock: State<'_, Lock>) -> Result<LockState, Failure> {
+    lock.state(&database(&app)?, Utc::now())
+}
+
+// Hashing takes a moment, so these aren't run where the window is drawn.
+#[tauri::command(async)]
+fn set_pin(app: AppHandle, lock: State<'_, Lock>, old: Option<String>, new: String) -> Result<(), Failure> {
+    lock.set(&database(&app)?, old.as_deref(), &new, Utc::now())
+}
+
+#[tauri::command(async)]
+fn unlock_money(app: AppHandle, lock: State<'_, Lock>, pin: String) -> Result<(), Failure> {
+    lock.open(&database(&app)?, &pin, Utc::now())
+}
+
+#[tauri::command]
+fn shut_money(lock: State<'_, Lock>) {
+    lock.shut();
+}
+
+/// Said now and then while the Money screen is looked at.
+#[tauri::command]
+fn stay_open(lock: State<'_, Lock>) -> Result<(), Failure> {
+    lock.pass(Utc::now())
+}
+
+#[tauri::command]
+fn money_view(app: AppHandle, lock: State<'_, Lock>, today: NaiveDate) -> Result<View, Failure> {
+    money::desk(&database(&app)?, &lock, Utc::now())?.view(today)
+}
+
+#[tauri::command]
+fn money_act(app: AppHandle, lock: State<'_, Lock>, act: Act, today: NaiveDate) -> Result<Changed, Failure> {
+    money::desk(&database(&app)?, &lock, Utc::now())?.act(act, today)
+}
+
+#[tauri::command]
+fn money_undo(app: AppHandle, lock: State<'_, Lock>, step: i64, today: NaiveDate) -> Result<View, Failure> {
+    money::desk(&database(&app)?, &lock, Utc::now())?.undo(step, today)
+}
+
+#[tauri::command]
+fn money_sooner(app: AppHandle, lock: State<'_, Lock>, cents: i64, today: NaiveDate) -> Result<Option<i64>, Failure> {
+    money::desk(&database(&app)?, &lock, Utc::now())?.sooner(cents, today)
+}
+
+#[tauri::command]
+fn read_statement(app: AppHandle, lock: State<'_, Lock>, file: String) -> Result<Vec<Found>, Failure> {
+    money::desk(&database(&app)?, &lock, Utc::now())?.read(&file)
+}
+
+#[tauri::command]
+fn preview_statement(
+    app: AppHandle,
+    lock: State<'_, Lock>,
+    file: String,
+    n: usize,
+    account: i64,
+) -> Result<Preview, Failure> {
+    money::desk(&database(&app)?, &lock, Utc::now())?.preview(&file, n, account)
+}
+
+#[tauri::command]
+fn save_statement(
+    app: AppHandle,
+    lock: State<'_, Lock>,
+    file: String,
+    n: usize,
+    account: i64,
+    given: BTreeMap<usize, Given>,
+    today: NaiveDate,
+) -> Result<Changed, Failure> {
+    money::desk(&database(&app)?, &lock, Utc::now())?.save(&file, n, account, &given, today)
+}
+
+#[tauri::command]
+fn forget_money(app: AppHandle, lock: State<'_, Lock>) -> Result<(), Failure> {
+    let db = database(&app)?;
+    money::forget(&db, &lock)?;
+    Ok(db.execute_batch("VACUUM")?)
+}
+
+#[tauri::command]
 fn target(app: AppHandle, course: String, percent: f64) -> Result<Saved, Failure> {
     let db = database(&app)?;
     set_target(&db, &course, percent)?;
@@ -1128,6 +1229,7 @@ pub fn run() {
         ))
         .plugin(tauri_plugin_notification::init())
         .manage(Running::default())
+        .manage(Lock::default())
         .on_window_event(|window, event| {
             // Checks and alerts go on without it.
             if let (WindowEvent::CloseRequested { api, .. }, "main") = (event, window.label()) {
@@ -1176,6 +1278,19 @@ pub fn run() {
             remind,
             note,
             set_note,
+            money_lock,
+            set_pin,
+            unlock_money,
+            shut_money,
+            stay_open,
+            money_view,
+            money_act,
+            money_undo,
+            money_sooner,
+            read_statement,
+            preview_statement,
+            save_statement,
+            forget_money,
             target,
             options,
             set_alerts,

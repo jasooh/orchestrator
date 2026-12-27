@@ -88,6 +88,12 @@ pub fn replace_recent(db: &Connection, kind: &str, item: &str, since: DateTime<U
     Ok(())
 }
 
+/// Drops every change to kinds that begin like this.
+pub fn forget(db: &Connection, kind: &str) -> Result<()> {
+    db.execute("DELETE FROM changes WHERE substr(kind, 1, length(?1)) = ?1", [kind])?;
+    Ok(())
+}
+
 /// Everything after `seq`, oldest first.
 pub fn since(db: &Connection, seq: i64) -> Result<Vec<Change>> {
     db.prepare("SELECT seq, device, at, kind, item, field, value FROM changes WHERE seq > ?1 ORDER BY seq")?

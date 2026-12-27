@@ -2,6 +2,7 @@
 //! window, a Mac or a website, so the phone can use it as it is.
 
 pub mod alerts;
+pub mod budget;
 pub mod changes;
 pub mod dated;
 pub mod day;

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-shut-money"
+description = "Enables the shut_money command without any pre-configured scope."
+commands.allow = ["shut_money"]
+
+[[permission]]
+identifier = "deny-shut-money"
+description = "Denies the shut_money command without any pre-configured scope."
+commands.deny = ["shut_money"]

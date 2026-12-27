@@ -7,6 +7,7 @@ use chrono::{DateTime, Days, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, Utc
 use chrono_tz::America::Toronto;
 use serde::{Deserialize, Serialize};
 
+use crate::budget::Say;
 use crate::grades;
 use crate::lines::Line;
 use crate::own::{Entry, When};
@@ -29,6 +30,7 @@ pub struct Prefs {
     pub exam: Vec<Before>,
     /// Birthdays and other dates with a bell.
     pub dates: Vec<Before>,
+    pub bills: Vec<Before>,
     /// When to list the day.
     pub summary: Option<NaiveTime>,
     pub quiet: Option<(NaiveTime, NaiveTime)>,
@@ -47,6 +49,7 @@ impl Default for Prefs {
             heavy: vec![7 * DAY],
             exam: vec![Before::Minutes(7 * DAY), Before::Evening, Before::Minutes(120)],
             dates: vec![Before::Minutes(7 * DAY), Before::Evening],
+            bills: vec![Before::Minutes(5 * DAY), Before::Minutes(DAY)],
             summary: Some(at(8, 30)),
             quiet: Some((at(23, 0), at(8, 0))),
             changes: true,
@@ -150,6 +153,41 @@ pub fn plan(entries: &[Entry], dates: &[Line], prefs: &Prefs, now: DateTime<Utc>
             .filter_map(move |day| summary(entries, day, at))
     }));
     all.sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
+    all
+}
+
+/// Alerts about money. They show on a locked screen, so they have neither
+/// names nor amounts.
+pub fn money(days: &[(NaiveDate, Say)], prefs: &Prefs, now: DateTime<Utc>) -> Vec<Alert> {
+    let mut all = vec![];
+    for &(day, say) in days {
+        let when = When {
+            day,
+            time: None,
+            until: None,
+        };
+        let Some((when, due, until)) = ahead(now)(when) else {
+            continue;
+        };
+        let (title, before) = match say {
+            Say::Bill => ("Bill due", prefs.bills.clone()),
+            Say::Trial => ("Trial ends", vec![Before::Minutes(DAY)]),
+            Say::Purchase => ("Purchase to decide", vec![Before::Minutes(0)]),
+        };
+        for b in before {
+            let (at, name) = time(b, due, prefs.quiet);
+            all.push(Alert {
+                id: format!("{say:?}@{day}/{name}"),
+                about: format!("{say:?} {day}"),
+                name: title.into(),
+                at,
+                until,
+                title: title.into(),
+                body: String::new(),
+                due: Some(when.clone()),
+            });
+        }
+    }
     all
 }
 
@@ -559,6 +597,26 @@ mod tests {
         assert_eq!(said.last().unwrap().title, "Concert tomorrow, 8:00 pm");
         assert_eq!(plan(&[], &dates[1..], &only_due(), t("01-20 12:00")), []);
         assert!(plan(&[], &[line("Concert Feb 6", Some(true))], &only_due(), t("02-07 12:00")).is_empty());
+    }
+
+    #[test]
+    fn money_says_neither_names_nor_amounts() {
+        let day = |d: &str| d.parse::<NaiveDate>().unwrap();
+        let days = [
+            (day("2027-02-12"), Say::Bill),
+            (day("2027-02-06"), Say::Purchase),
+            (day("2027-02-08"), Say::Trial),
+        ];
+        let plan = |now: &str| money(&days, &Prefs::default(), t(now));
+        let all = plan("02-04 12:00");
+        assert_eq!(all.len(), 4);
+        let said = |now: &str| -> Vec<String> {
+            let ready = ready(&plan(now), &BTreeSet::new(), t(now));
+            together(ready).into_iter().map(|(title, _)| title).collect()
+        };
+        assert_eq!(said("02-06 09:01"), ["Purchase to decide today"]);
+        assert_eq!(said("02-07 09:01"), ["Bill due Fri Feb 12", "Trial ends tomorrow"]);
+        assert_eq!(said("02-11 09:01"), ["Bill due tomorrow"]);
     }
 
     #[test]
