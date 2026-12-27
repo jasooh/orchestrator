@@ -5,6 +5,7 @@ fn main() {
         "saved",
         "change",
         "change_together",
+        "probe",
         "add",
         "undo",
         "choose_section",

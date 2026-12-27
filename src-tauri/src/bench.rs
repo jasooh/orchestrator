@@ -112,7 +112,8 @@ impl Bench {
     }
 
     fn marks(&self) -> Grades {
-        let mut all = Grades::new();
+        // A course without marks says so.
+        let mut all: Grades = self.sites.courses.iter().map(|c| (c.clone(), vec![])).collect();
         for g in &self.sites.grades {
             all.entry(g.course.clone()).or_default().push(g.clone());
         }
@@ -715,17 +716,180 @@ mod random {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
-    #[test]
-    fn her_dates_are_safe_whatever_happens() {
-        // Set AUTOPLANNER_SEED to repeat one, or AUTOPLANNER_RUNS to try more.
-        let runs = std::env::var("AUTOPLANNER_RUNS").map_or(40, |n| n.parse().unwrap());
-        if let Ok(seed) = std::env::var("AUTOPLANNER_SEED") {
-            return semester(seed.parse().unwrap());
+    /// The sentences of announcements and PDFs, each about its own work.
+    const LINES: [&str; 4] = [
+        "The poster is due February 11 at 5 pm.",
+        "Hand in the survey by Feb 12.",
+        "The poster is due February 13 at 5 pm.",
+        "The reflection is due the week of February 15.",
+    ];
+
+    /// What LEARN counts as handed in, marks and sentences, with ticks, answers
+    /// and dismissals in between. A sentence never becomes a date by itself, an
+    /// answered one stays answered, and what she ticked stays ticked.
+    fn extras(seed: u64) {
+        let folder = std::env::temp_dir().join(format!("planner extras {} {seed}", std::process::id()));
+        let mut bench = Bench {
+            folder: folder.clone(),
+            sites: Sites::default(),
+            now: start(),
+        };
+        let mut run = |name: &str, args: Value| bench.run(name, &args).map_err(|e| json!(e));
+        run("bench_reset", json!({})).unwrap();
+        let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
+        let mut log: Vec<String> = vec![];
+        let days: Vec<String> = TITLES
+            .iter()
+            .map(|_| format!("2027-02-{:02}", 16 + dice.roll(8)))
+            .collect();
+        let mut submitted = [false; 3];
+        let mut ticked: [Option<bool>; 3] = [None; 3];
+        let mut said = [false; 4];
+        // What she made of each sentence: nothing, a date, or no deadline.
+        let mut answers: [Option<Option<String>>; 4] = [const { None }; 4];
+        let mut set_up = false;
+
+        for _ in 0..20 {
+            if !set_up || dice.one_in(3) {
+                // What was handed in once stays handed in.
+                submitted[dice.roll(3)] |= dice.one_in(2);
+                said[dice.roll(4)] ^= true;
+                let marks: Vec<Value> = TITLES
+                    .iter()
+                    .filter(|_| dice.one_in(2))
+                    .enumerate()
+                    .map(|(n, t)| json!({ "id": n.to_string(), "course": "CS 136", "title": t, "shown": "8 / 10", "percent": 80.0, "weight": 5.0, "released": null }))
+                    .collect();
+                let items: Vec<Value> = (0..3)
+                    .map(|t| json!({ "source": "LearnDropbox", "course": "CS 136", "title": TITLES[t], "when": { "day": days[t], "time": "23:59" }, "submitted": submitted[t] }))
+                    .collect();
+                let posts: Vec<Value> = (0..4)
+                    .filter(|l| said[*l])
+                    .map(|l| json!({ "text": LINES[l], "from": "Announcement, Feb 2" }))
+                    .collect();
+                log.push(format!("check: submitted {submitted:?}, said {said:?}"));
+                let state =
+                    json!({ "courses": ["CS 136"], "items": items, "posts": { "CS 136": posts }, "grades": marks });
+                run("bench_sites", state).unwrap();
+                if !set_up {
+                    run("semesters", json!({ "replace": false })).unwrap();
+                    run("choose_semester", json!({ "term": "1271", "courses": {} })).unwrap();
+                    set_up = true;
+                }
+                run("check", json!({ "missing": false, "only": null })).unwrap();
+                let saved = run("saved", json!({})).unwrap();
+                assert_eq!(
+                    saved["grades"].as_array().unwrap().len(),
+                    marks.len(),
+                    "seed {seed}: marks"
+                );
+            } else {
+                let saved = run("saved", json!({})).unwrap();
+                let entries = saved["entries"].as_array().unwrap();
+                let e = entries[dice.roll(entries.len())].clone();
+                let line = LINES.iter().position(|l| e["need"]["says"] == *l);
+                let (action, undone) = if let Some(l) = line {
+                    if dice.one_in(2) {
+                        ("delete".into(), (l, None))
+                    } else {
+                        let day = format!("2027-02-{:02}", 24 + dice.roll(4));
+                        let title = format!("Line {l}");
+                        (
+                            json!({ "date": { "when": { "day": day }, "title": title } }),
+                            (l, Some(day)),
+                        )
+                    }
+                } else if let Some(t) = TITLES.iter().position(|t| e["title"] == *t) {
+                    let yes = e["done"] == false;
+                    let was = ticked[t];
+                    ticked[t] = (yes != submitted[t]).then_some(yes);
+                    let args = json!({ "id": e["id"], "mark": e["mark"], "action": { "done": yes } });
+                    let done = run("change", args).unwrap();
+                    log.push(format!("{} done: {yes}", TITLES[t]));
+                    if dice.one_in(3) {
+                        run("undo", json!({ "what": done["undo"] })).unwrap();
+                        ticked[t] = was;
+                        log.push("undone".into());
+                    }
+                    continue;
+                } else {
+                    continue;
+                };
+                let args = json!({ "id": e["id"], "mark": e["mark"], "action": action });
+                let done = run("change", args).unwrap();
+                log.push(format!("{}: {action}", LINES[undone.0]));
+                if dice.one_in(3) {
+                    run("undo", json!({ "what": done["undo"] })).unwrap();
+                    log.push("undone".into());
+                } else {
+                    answers[undone.0] = Some(undone.1);
+                }
+            }
+
+            let saved = run("saved", json!({})).unwrap();
+            let entries = saved["entries"].as_array().unwrap();
+            let say = |what: &str| format!("seed {seed}: {what}\n{}\nhas {entries:#?}", log.join("\n"));
+            for (t, title) in TITLES.iter().enumerate() {
+                let all = of(entries, title);
+                assert_eq!(all.len(), 1, "{}", say(title));
+                assert_eq!(all[0]["when"]["day"], days[t], "{}", say("a date moved"));
+                let expected = ticked[t].unwrap_or(submitted[t]);
+                assert_eq!(
+                    all[0]["done"],
+                    expected,
+                    "{}",
+                    say(&format!("{title} is not {expected}"))
+                );
+            }
+            for (l, text) in LINES.iter().enumerate() {
+                let asks = entries
+                    .iter()
+                    .any(|e| e["need"]["says"] == *text && e["when"].is_null() && e["gone"] == false);
+                let dated = entries.iter().find(|e| e["title"] == format!("Line {l}"));
+                match &answers[l] {
+                    None => assert!(
+                        asks == said[l] && dated.is_none(),
+                        "{}",
+                        say(&format!("asks {asks}: {text}"))
+                    ),
+                    Some(None) => assert!(!asks && dated.is_none(), "{}", say(&format!("asks again: {text}"))),
+                    Some(Some(day)) => assert!(
+                        !asks && dated.is_some_and(|e| e["when"]["day"] == *day),
+                        "{}",
+                        say(&format!("her date is gone: {text}"))
+                    ),
+                }
+            }
+            // Nothing has a date but what a site or she gave one.
+            let known = |e: &&Value| {
+                TITLES.iter().any(|t| e["title"] == *t) || (0..4).any(|l| e["title"] == format!("Line {l}"))
+            };
+            let guessed = entries.iter().filter(|e| !e["when"].is_null()).find(|e| !known(e));
+            assert!(guessed.is_none(), "{}", say("a date was guessed"));
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    fn many(one: fn(u64)) {
+        // Set PLANNER_SEED to repeat one, or PLANNER_RUNS to try more.
+        let runs = std::env::var("PLANNER_RUNS").map_or(40, |n| n.parse().unwrap());
+        if let Ok(seed) = std::env::var("PLANNER_SEED") {
+            return one(seed.parse().unwrap());
         }
         std::thread::scope(|s| {
             for k in 0..4 {
-                s.spawn(move || (0..runs).for_each(|n| semester(n * 4 + k + 1)));
+                s.spawn(move || (0..runs).for_each(|n| one(n * 4 + k + 1)));
             }
         });
+    }
+
+    #[test]
+    fn her_dates_are_safe_whatever_happens() {
+        many(semester);
+    }
+
+    #[test]
+    fn her_ticks_and_answers_are_safe_whatever_happens() {
+        many(extras);
     }
 }

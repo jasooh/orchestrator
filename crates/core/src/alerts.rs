@@ -166,7 +166,7 @@ fn moment(when: &When) -> Option<NaiveDateTime> {
 /// them, and the rest by the clock.
 fn earlier(due: NaiveDateTime, minutes: u32) -> NaiveDateTime {
     let day = due - Days::new(u64::from(minutes / DAY));
-    if minutes % DAY == 0 {
+    if minutes.is_multiple_of(DAY) {
         day
     } else {
         local(utc(day) - TimeDelta::minutes(i64::from(minutes % DAY)))

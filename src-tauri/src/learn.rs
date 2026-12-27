@@ -620,7 +620,7 @@ pub(crate) mod testing {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::testing::*;
     use super::*;
     use crate::merge::testing::*;
@@ -632,7 +632,7 @@ mod tests {
         "2027-02-01T12:00:00Z".parse().unwrap()
     }
 
-    fn cs136() -> Course {
+    pub fn cs136() -> Course {
         Course {
             org_unit_id: 11,
             code: "CS 136".into(),

@@ -12,6 +12,7 @@
     "allow-saved",
     "allow-change",
     "allow-change-together",
+    "allow-probe",
     "allow-add",
     "allow-undo",
     "allow-choose-section",

@@ -1258,7 +1258,7 @@ mod tests {
         let server = server(move |path| {
             if let Some(id) = path
                 .strip_suffix("/submissions/mysubmissions/")
-                .and_then(|p| p.split('/').last())
+                .and_then(|p| p.split('/').next_back())
             {
                 if path.contains("/11/") {
                     tell.send(id.to_owned()).unwrap();
@@ -1349,7 +1349,7 @@ mod tests {
                     &format!(r#"{{"Modules":[{{"Modules":[],"Topics":[{}]}}]}}"#, topics.join(",")),
                 ));
             }
-            let id = p.strip_suffix("/file")?.split('/').last()?.parse().ok()?;
+            let id = p.strip_suffix("/file")?.split('/').next_back()?.parse().ok()?;
             tell.send(id).unwrap();
             Some(response("200 OK", "", &file(id)))
         });

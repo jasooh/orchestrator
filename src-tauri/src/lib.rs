@@ -10,6 +10,8 @@ mod notify;
 mod odyssey;
 mod outline_site;
 mod pdf;
+#[cfg(debug_assertions)]
+mod probe;
 mod session;
 mod sign_in;
 #[cfg(test)]
@@ -416,7 +418,11 @@ fn change_all(db: &Connection, id: &str, mark: &str, actions: &[Action]) -> Resu
             shelf.mine.retain(|r| r.id != record);
             shelf.mine.extend(now.clone());
             let all = own::view(&shelf.items, &shelf.mine, &shelf.lines, term);
-            if let Some(e) = all.iter().find(|e| e.is_record(record)).or(all.iter().find(|e| e.id == at)) {
+            if let Some(e) = all
+                .iter()
+                .find(|e| e.is_record(record))
+                .or(all.iter().find(|e| e.id == at))
+            {
                 (at, mark) = (e.id.clone(), e.mark.clone());
             }
             last = Some((record, now));
@@ -725,6 +731,21 @@ fn choose_semester(app: AppHandle, term: String, courses: Choices) -> Result<Sav
 fn chosen(app: &AppHandle) -> Result<(Term, Choices), Failure> {
     let db = database(app)?;
     Ok((semester(&db)?.ok_or(Failure::NoSemester)?, json_setting(&db, CHOICES)?))
+}
+
+/// What kind of answers LEARN gives, for the first course of the semester. In
+/// development builds only.
+#[cfg(debug_assertions)]
+#[tauri::command]
+async fn probe(app: AppHandle, running: State<'_, Running>) -> Result<Vec<probe::Probed>, Failure> {
+    let _running = running.start()?;
+    let (opened, _) = Opened::new(&app, false).await?;
+    let (term, _) = chosen(&app)?;
+    let courses = opened.learn.list_courses(Utc::now()).await?;
+    let first = courses.iter().find(|c| c.term == Some(term)).ok_or(Failure::Changed)?;
+    let found = probe::probe(&opened.learn, first).await;
+    sign_in::close_all(&app)?;
+    Ok(found)
 }
 
 /// Reads the chosen semester. With `missing`, only the courses that are not
@@ -1060,6 +1081,8 @@ pub fn run() {
             saved,
             change,
             change_together,
+            #[cfg(debug_assertions)]
+            probe,
             add,
             undo,
             choose_section,
@@ -1424,7 +1447,12 @@ mod tests {
         let now = &done.saved.entries[0];
         assert_eq!(done.id.as_deref(), Some(now.id.as_str()));
         assert_eq!(
-            (now.title.as_str(), now.when.clone(), now.room.as_deref(), now.seat.as_deref()),
+            (
+                now.title.as_str(),
+                now.when.clone(),
+                now.room.as_deref(),
+                now.seat.as_deref()
+            ),
             ("Test 1", Some(feb8), Some("DC 1350"), Some("7"))
         );
         assert_eq!(undo_one(&db, done.undo).unwrap().entries, before);

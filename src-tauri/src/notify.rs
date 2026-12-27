@@ -155,15 +155,18 @@ mod tests {
         let told = |all: &[Happened]| changes(all);
         assert_eq!(told(&[]), None);
         assert_eq!(
-            told(&[moved.clone()]),
+            told(std::slice::from_ref(&moved)),
             Some(("A3 moved to Fri Feb 5".into(), "CS 136".into()))
         );
         let graded = of(Kind::Graded, "Quiz 2", None, None, Some("8 / 10"));
         // A mark is not for a lock screen.
-        assert_eq!(told(&[graded.clone()]), Some(("Quiz 2 graded".into(), "CS 136".into())));
+        assert_eq!(
+            told(std::slice::from_ref(&graded)),
+            Some(("Quiz 2 graded".into(), "CS 136".into()))
+        );
         let new = of(Kind::New, "A4", None, day("2027-02-12"), None);
         assert_eq!(
-            told(&[new.clone()]),
+            told(std::slice::from_ref(&new)),
             Some(("A4 added, Fri Feb 12".into(), "CS 136".into()))
         );
         assert_eq!(

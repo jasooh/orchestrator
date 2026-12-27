@@ -5,3 +5,4 @@ node_modules/
 .superpowers/
 src-tauri/gen/
 .claude/
+shots
