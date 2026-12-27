@@ -6,10 +6,10 @@ use chrono::Utc;
 use rusqlite::{params, types::Type, Connection, Error, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{de::DeserializeOwned, Serialize};
 
-use crate::changes;
 use crate::merge::{self, reconcile, Merged, Update};
 use crate::own::{self, Mine};
 use crate::types::{Deadline, Source};
+use crate::{changes, events, updates};
 
 type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -25,6 +25,8 @@ pub fn open(path: &Path, key: &Key) -> Result<Connection> {
     db.query_row("SELECT count(*) FROM sqlite_master", [], |_| Ok(()))?;
     db.busy_timeout(std::time::Duration::from_secs(5))?;
     db.execute_batch(changes::TABLES)?;
+    db.execute_batch(updates::TABLE)?;
+    db.execute_batch(events::TABLE)?;
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS deadlines (
             id         INTEGER PRIMARY KEY,
@@ -237,7 +239,7 @@ pub fn set_setting(db: &Connection, key: &str, value: &str) -> Result<()> {
 /// Forgets everything, for when a different student signs in.
 pub fn clear(db: &Connection) -> Result<()> {
     db.execute_batch(
-        "BEGIN; DELETE FROM deadlines; DELETE FROM mine; DELETE FROM settings; DELETE FROM changes; COMMIT;",
+        "BEGIN; DELETE FROM deadlines; DELETE FROM mine; DELETE FROM settings; DELETE FROM changes; DELETE FROM updates; DELETE FROM events; COMMIT;",
     )
 }
 

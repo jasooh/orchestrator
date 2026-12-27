@@ -2,9 +2,13 @@
 
 use std::sync::LazyLock;
 
-use chrono::{Datelike, NaiveDate, NaiveTime};
+use chrono::{DateTime, Datelike, NaiveDate, NaiveTime, Utc};
 use regex::Regex;
+use rusqlite::{params, types::Type, Connection, Error, Result};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::{changes, store};
 
 /// What a typed line means.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -91,9 +95,105 @@ impl Event {
     }
 }
 
+pub(crate) const TABLE: &str = "CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, data TEXT NOT NULL);";
+
+fn json(e: &Event) -> Value {
+    serde_json::to_value(e).expect("an event is plain data")
+}
+
+pub fn all(db: &Connection) -> Result<Vec<Event>> {
+    db.prepare("SELECT data FROM events ORDER BY rowid")?
+        .query_map([], |r| {
+            let text: String = r.get(0)?;
+            serde_json::from_str(&text).map_err(|e| Error::FromSqlConversionFailure(0, Type::Text, e.into()))
+        })?
+        .collect()
+}
+
+fn save(db: &Connection, id: i64, after: Option<&Event>, now: DateTime<Utc>) -> Result<()> {
+    store::atomically(db, || {
+        let before = all(db)?.into_iter().find(|e| e.id == id);
+        match after {
+            Some(e) => db.execute(
+                "INSERT OR REPLACE INTO events (id, data) VALUES (?1, ?2)",
+                params![id, json(e).to_string()],
+            )?,
+            None => db.execute("DELETE FROM events WHERE id = ?1", [id])?,
+        };
+        let (before, after) = (before.as_ref().map(json), after.map(json));
+        changes::record(db, "event", &id.to_string(), before.as_ref(), after.as_ref(), now)
+    })
+}
+
+/// Writes a line. Without an ID it is a new one, and without text it goes. An
+/// ID that is gone brings it back. Gives its ID.
+pub fn set(db: &Connection, id: Option<i64>, day: NaiveDate, text: &str, now: DateTime<Utc>) -> Result<Option<i64>> {
+    let text = text.trim();
+    let id = match id {
+        Some(id) => id,
+        None if text.is_empty() => return Ok(None),
+        None => store::next_id(db)?,
+    };
+    if text.is_empty() {
+        save(db, id, None, now)?;
+        return Ok(None);
+    }
+    let before = all(db)?.into_iter().find(|e| e.id == id);
+    let event = Event {
+        id,
+        text: text.into(),
+        // Editing a later week of a weekly one doesn't move its start.
+        day: before.as_ref().map_or(day, |e| e.day),
+        skips: before.map(|e| e.skips).unwrap_or_default(),
+    };
+    save(db, id, Some(&event), now)?;
+    Ok(Some(id))
+}
+
+/// Takes one week of a weekly event out, or puts it back.
+pub fn skip(db: &Connection, id: i64, day: NaiveDate, out: bool, now: DateTime<Utc>) -> Result<()> {
+    let Some(mut event) = all(db)?.into_iter().find(|e| e.id == id) else {
+        return Ok(());
+    };
+    event.skips.retain(|d| *d != day);
+    if out {
+        event.skips.push(day);
+    }
+    save(db, id, Some(&event), now)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn events_are_written_changed_taken_out_and_brought_back() {
+        let db = store::open(std::path::Path::new(":memory:"), &store::Key([0; 32])).unwrap();
+        let day = |d: &str| format!("2027-02-{d}").parse::<NaiveDate>().unwrap();
+        let now = "2027-02-01T12:00:00Z".parse().unwrap();
+        assert_eq!(set(&db, None, day("11"), "  ", now).unwrap(), None);
+        let id = set(&db, None, day("11"), "Volleyball 7 pm weekly ", now)
+            .unwrap()
+            .unwrap();
+        skip(&db, id, day("18"), true, now).unwrap();
+        // Edited where it shows on the 25th.
+        set(&db, Some(id), day("25"), "Volleyball 8 pm weekly", now).unwrap();
+        let e = all(&db).unwrap().remove(0);
+        assert_eq!(
+            (e.text.as_str(), e.day, e.skips.as_slice()),
+            ("Volleyball 8 pm weekly", day("11"), &[day("18")][..])
+        );
+        skip(&db, id, day("18"), false, now).unwrap();
+        assert!(all(&db).unwrap()[0].on(day("18")));
+        set(&db, Some(id), day("11"), "", now).unwrap();
+        assert_eq!(all(&db).unwrap(), []);
+        set(&db, Some(id), day("11"), "Volleyball 8 pm weekly", now).unwrap();
+        assert_eq!(all(&db).unwrap()[0].id, id);
+        assert!(changes::since(&db, 0)
+            .unwrap()
+            .iter()
+            .any(|c| c.kind == "event" && c.field.is_empty()));
+    }
 
     fn said(text: &str) -> (String, Option<String>, Option<String>, bool) {
         let t = read(text);

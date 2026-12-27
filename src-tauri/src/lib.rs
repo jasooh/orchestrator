@@ -2,6 +2,7 @@ mod access;
 mod check;
 mod courses;
 mod crowdmark;
+mod found;
 mod key;
 mod learn;
 mod odyssey;
@@ -18,7 +19,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, NaiveDate, Utc};
+use planner_core::day::{self, Item};
+use planner_core::events::{self, Event};
 use planner_core::store::Key;
+use planner_core::updates::{self, Update};
 use rusqlite::Connection;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State, Url, WindowEvent};
@@ -27,6 +31,8 @@ use tokio::sync::{Mutex, MutexGuard};
 use access::Access;
 use check::{Check, CourseReport, OutlineState, Part, Sites, Trouble};
 use courses::{Choices, Course, CourseList, Semesters};
+use found::{Grades, SourceState};
+use grades::{Grade, Standing};
 use learn::Learn;
 use lessons::{Choice, Lesson, Meeting, Sections};
 use merge::Merged;
@@ -119,6 +125,32 @@ struct Saved {
     reports: Vec<CourseReport>,
     /// Problems of the last check that are not about one course.
     problems: Vec<Trouble>,
+    sources: Vec<SourceState>,
+    /// The newest first.
+    updates: Vec<Update>,
+    grades: Vec<Grade>,
+    /// By course. Only those with marks that count.
+    standings: BTreeMap<String, Aim>,
+    /// Course and title of each PDF that has no text to read.
+    unreadable: Vec<(String, String)>,
+    /// What was typed on the calendar, of any semester.
+    events: Vec<Event>,
+}
+
+/// Where a course stands, and what it takes to end at `target`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+struct Aim {
+    now: Standing,
+    target: f64,
+    /// `None` if nothing is left.
+    needed: Option<f64>,
+}
+
+/// One day of the calendar, in order of time.
+#[derive(Debug, PartialEq, Serialize)]
+struct Day {
+    day: NaiveDate,
+    items: Vec<Item>,
 }
 
 #[derive(Serialize)]
@@ -161,6 +193,14 @@ const MEETINGS: &str = "meetings";
 const SECTIONS: &str = "sections";
 const REPORTS: &str = "reports";
 const PROBLEMS: &str = "problems";
+const SOURCES: &str = "sources";
+const GRADES: &str = "grades";
+const TARGETS: &str = "targets";
+const POSTS: &str = "announcements";
+const FILES: &str = "files";
+const UNLISTED: &str = "unlisted";
+/// Where every course aims until told otherwise, in percent.
+const TARGET: f64 = 80.0;
 /// IDs of the courses that are saved completely.
 const READ: &str = "read";
 
@@ -195,23 +235,43 @@ struct Shelf {
     items: Vec<Merged>,
     mine: Vec<Mine>,
     lines: Lines,
+    unlisted: Vec<String>,
 }
 
 impl Shelf {
     fn read(db: &Connection, term: Term) -> Result<Shelf, Failure> {
         let code = term.code();
+        let mut lines: Lines = json_setting(db, &of(term, LINES))?;
+        let posts: Lines = json_setting(db, &of(term, POSTS))?;
+        for (course, more) in posts {
+            lines.entry(course).or_default().extend(more);
+        }
+        let files: Files = json_setting(db, &of(term, FILES))?;
+        for (course, files) in files {
+            let more = files
+                .iter()
+                .flat_map(|f| f.lines.iter().map(|l| Line::new(l, &f.title)));
+            lines.entry(course).or_default().extend(more);
+        }
         Ok(Shelf {
             term,
             items: store::load(db, &code)?,
             mine: store::mine(db, &code)?,
-            lines: json_setting(db, &of(term, LINES))?,
+            lines,
+            unlisted: json_setting(db, &of(term, UNLISTED))?,
         })
     }
 
     fn entries(&self) -> Vec<Entry> {
-        own::view(&self.items, &self.mine, &self.lines, self.term)
+        let mut all = own::view(&self.items, &self.mine, &self.lines, self.term);
+        for e in &mut all {
+            e.unlisted = self.unlisted.contains(&e.id);
+        }
+        all
     }
 }
+
+type Files = BTreeMap<String, Vec<check::PdfRead>>;
 
 fn read_saved(db: &Connection) -> Result<Saved, Failure> {
     let semester = semester(db)?;
@@ -230,6 +290,12 @@ fn read_saved(db: &Connection) -> Result<Saved, Failure> {
         unread: vec![],
         reports: vec![],
         problems: vec![],
+        sources: vec![],
+        updates: vec![],
+        grades: vec![],
+        standings: BTreeMap::new(),
+        unreadable: vec![],
+        events: events::all(db)?,
     };
     let Some(term) = semester else {
         return Ok(saved);
@@ -246,6 +312,28 @@ fn read_saved(db: &Connection) -> Result<Saved, Failure> {
     saved.problems = json_setting(db, &of(term, PROBLEMS))?;
     saved.last_checked = store::setting(db, &of(term, LAST_CHECKED))?;
     saved.unread = unread(db, term)?;
+    saved.sources = json_setting(db, &of(term, SOURCES))?;
+    saved.updates = updates::list(db, &term.code())?;
+    saved.updates.retain(|u| shown(&u.what.course));
+    let files: Files = json_setting(db, &of(term, FILES))?;
+    for (course, files) in files.into_iter().filter(|(c, _)| shown(c)) {
+        let bad = files.into_iter().filter(|f| f.unreadable);
+        saved.unreadable.extend(bad.map(|f| (course.clone(), f.title)));
+    }
+    let targets: BTreeMap<String, f64> = json_setting(db, &of(term, TARGETS))?;
+    let marks: Grades = json_setting(db, &of(term, GRADES))?;
+    for (course, mut marks) in marks.into_iter().filter(|(c, _)| shown(c)) {
+        for g in marks.iter_mut().filter(|g| g.weight.is_none()) {
+            let worth = found::same_work(g, &saved.entries).and_then(|e| e.worth.as_deref());
+            g.weight = worth.and_then(grades::weight);
+        }
+        if let Some(now) = grades::standing(&marks) {
+            let target = targets.get(&course).copied().unwrap_or(TARGET);
+            let needed = grades::needed(&now, target);
+            saved.standings.insert(course, Aim { now, target, needed });
+        }
+        saved.grades.append(&mut marks);
+    }
 
     let listed = ticked(db, term)?.into_iter().map(|c| c.code);
     let dated = saved
@@ -360,6 +448,60 @@ fn save_lines(db: &Connection, term: Term, courses: &[CourseReport]) -> Result<(
     }
     let text = serde_json::to_string(&lines).map_err(anyhow::Error::from)?;
     Ok(store::set_setting(db, &of(term, LINES), &text)?)
+}
+
+/// What earlier checks found, so that less has to be asked for.
+fn known(db: &Connection, term: Term, already: Vec<String>) -> Result<check::Known, Failure> {
+    let items = store::load(db, &term.code())?;
+    let handed_in = items.iter().filter(|m| m.deadline.submitted).flat_map(|m| {
+        let folders = m.sources.iter().filter(|(s, _)| *s == types::Source::LearnDropbox);
+        folders.map(|(_, id)| (m.deadline.course.clone(), id.clone()))
+    });
+    Ok(check::Known {
+        already,
+        submitted: handed_in.collect(),
+        files: json_setting(db, &of(term, FILES))?,
+    })
+}
+
+/// Remembers that a check could not even start.
+fn note_failure(db: &Connection, problem: Problem) -> Result<(), Failure> {
+    let Some(term) = semester(db)? else {
+        return Ok(());
+    };
+    let mut sources: Vec<SourceState> = json_setting(db, &of(term, SOURCES))?;
+    match sources.iter_mut().find(|s| s.site == found::LEARN) {
+        Some(learn) => learn.problem = Some(problem),
+        None => sources.insert(
+            0,
+            SourceState {
+                site: found::LEARN.into(),
+                checked: None,
+                problem: Some(problem),
+                missing: vec![],
+            },
+        ),
+    }
+    set_json(db, &of(term, SOURCES), &sources)
+}
+
+fn set_target(db: &Connection, course: &str, percent: f64) -> Result<(), Failure> {
+    let key = of(semester(db)?.ok_or(Failure::NoSemester)?, TARGETS);
+    let mut all: BTreeMap<String, f64> = json_setting(db, &key)?;
+    all.insert(course.into(), percent.clamp(0.0, 100.0));
+    set_json(db, &key, &all)
+}
+
+/// Every day from one to another, at most half a year.
+fn days_between(db: &Connection, from: NaiveDate, to: NaiveDate) -> Result<Vec<Day>, Failure> {
+    let saved = read_saved(db)?;
+    let days = from.iter_days().take_while(|d| *d <= to).take(184);
+    Ok(days
+        .map(|day| Day {
+            day,
+            items: day::items(day, &saved.entries, &saved.lessons, &saved.events),
+        })
+        .collect())
 }
 
 /// Makes sure the saved deadlines are this student's.
@@ -580,10 +722,7 @@ async fn check(
         }
     };
     let whole = skip.is_empty();
-    let known = check::Known {
-        already: skip,
-        ..Default::default()
-    };
+    let known = known(&database(&app)?, term, skip)?;
     let result = check::check(&opened.sites(), term, &choices, &known, now, |progress| {
         let _ = app.emit_to("main", "progress", progress);
     })
@@ -608,6 +747,7 @@ fn keep(
         if store::setting(db, USER)?.is_some_and(|id| id != user.id) {
             return Err(Failure::Changed);
         }
+        let now = whole.unwrap_or_else(Utc::now);
         let before = Shelf::read(db, term)?;
         set_json(db, &of(term, HIDDEN), &result.hidden)?;
         save_list(db, &result.list)?;
@@ -623,8 +763,23 @@ fn keep(
                 .iter()
                 .any(|c| c.id() == *id && result.courses.iter().any(|r| r.course == c.code))
         };
+        let read_before: Vec<String> = json_setting(db, &of(term, READ))?;
         read.retain(|id| !checked(id));
-        read.extend(result.read);
+        let complete = |r: &&CourseReport| {
+            let mut same = result.list.courses.iter().filter(|c| c.code == r.course);
+            same.any(|c| result.read.contains(&c.id()))
+        };
+        let complete: Vec<&str> = result
+            .courses
+            .iter()
+            .filter(complete)
+            .map(|r| r.course.as_str())
+            .collect();
+        let had = |course: &str| {
+            let same = |c: &&Course| c.code == course && read_before.contains(&c.id());
+            before.items.iter().any(|m| m.deadline.course == course) || result.list.courses.iter().any(|c| same(&c))
+        };
+        read.extend(result.read.iter().cloned());
         set_json(db, &of(term, READ), &read)?;
 
         let fresh = merge::merge(result.deadlines, result.outlines);
@@ -636,6 +791,26 @@ fn keep(
         store::forget_gone(db, &code, &with_outline, &fresh)?;
         store::follow(db, &code, &before.items, &store::load(db, &code)?)?;
         save_lines(db, term, &result.courses)?;
+        let items = store::load(db, &code)?;
+        let gone = found::unlisted(
+            before.unlisted.clone(),
+            &items,
+            &fresh,
+            &complete,
+            &result.problems,
+            now,
+        );
+        set_json(db, &of(term, UNLISTED), &gone)?;
+        let mut posts: Lines = json_setting(db, &of(term, POSTS))?;
+        posts.extend(result.posts);
+        set_json(db, &of(term, POSTS), &posts)?;
+        let mut files: Files = json_setting(db, &of(term, FILES))?;
+        files.extend(result.files);
+        set_json(db, &of(term, FILES), &files)?;
+        let marks_before: Grades = json_setting(db, &of(term, GRADES))?;
+        let mut marks = marks_before.clone();
+        marks.extend(result.grades);
+        set_json(db, &of(term, GRADES), &marks)?;
 
         let mut meetings: BTreeMap<String, Vec<Meeting>> = json_setting(db, &of(term, MEETINGS))?;
         meetings.extend(result.meetings);
@@ -646,17 +821,24 @@ fn keep(
             json_setting(db, &of(term, REPORTS))?
         };
         reports.retain(|r| !result.courses.iter().any(|c| c.course == r.course));
-        reports.extend(result.courses);
+        reports.extend(result.courses.iter().cloned());
         reports.sort_by(|a, b| a.course.cmp(&b.course));
         set_json(db, &of(term, REPORTS), &reports)?;
         set_json(db, &of(term, PROBLEMS), &result.problems)?;
+        let states: Vec<SourceState> = json_setting(db, &of(term, SOURCES))?;
+        let crowdmark = store::setting(db, CROWDMARK)?.as_deref() == Some("yes");
+        let states = found::sources(&states, &reports, &result.problems, crowdmark, whole.is_some(), now);
+        set_json(db, &of(term, SOURCES), &states)?;
         if let Some(now) = whole {
             store::set_setting(db, &of(term, LAST_CHECKED), &now.to_rfc3339())?;
         }
 
-        let saved = read_saved(db)?;
+        let mut saved = read_saved(db)?;
         let mut news = own::news(&before.entries(), &Shelf::read(db, term)?.entries());
         news.retain(|n| saved.entries.iter().any(|e| e.id == n.id));
+        let told = found::happened(&news, &saved.entries, &marks_before, &saved.grades, had);
+        updates::add(db, &code, now, &told)?;
+        saved.updates = updates::list(db, &code)?;
         Ok(Checked {
             name: user.name.clone(),
             news,
@@ -735,7 +917,9 @@ mod bench;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::grades::Grade;
     use crate::merge::testing::*;
+    use crate::own::Line;
 
     fn db() -> Connection {
         store::open(std::path::Path::new(":memory:"), &Key([0; 32])).unwrap()
@@ -1111,6 +1295,231 @@ mod tests {
         assert_eq!(saved.lessons[0].meeting.section, "002");
         set_section(&db, "CS 136", "LEC", None).unwrap();
         assert_eq!(read_saved(&db).unwrap().lessons.len(), 0);
+    }
+
+    fn mark(title: &str, percent: f64, weight: Option<f64>) -> Grade {
+        Grade {
+            id: title.into(),
+            course: "CS 136".into(),
+            title: title.into(),
+            shown: format!("{percent} %"),
+            percent: Some(percent),
+            weight,
+            released: None,
+        }
+    }
+
+    fn with_marks(marks: Vec<Grade>) -> Check {
+        Check {
+            grades: BTreeMap::from([("CS 136".into(), marks)]),
+            ..result(vec![learn("1", "A3", FEB3_LATE)])
+        }
+    }
+
+    fn check_at(db: &Connection, day: &str, found: Check) -> Checked {
+        let now = format!("2027-02-{day}T12:00:00Z").parse().unwrap();
+        keep(db, term("1271"), &user("1"), found, Some(now)).unwrap()
+    }
+
+    #[test]
+    fn new_marks_are_news_once() {
+        let db = winter();
+        assert!(check_at(&db, "01", with_marks(vec![mark("Quiz 1", 80.0, Some(4.0))])).first);
+        assert_eq!(read_saved(&db).unwrap().updates, [], "at first everything is new");
+        let both = || with_marks(vec![mark("Quiz 1", 80.0, Some(4.0)), mark("Quiz 2", 60.0, Some(4.0))]);
+        check_at(&db, "02", both());
+        check_at(&db, "03", both());
+        let saved = read_saved(&db).unwrap();
+        let told: Vec<_> = saved
+            .updates
+            .iter()
+            .map(|u| (u.what.kind, u.what.title.as_str(), u.what.detail.as_deref()))
+            .collect();
+        assert_eq!(told, [(own::Kind::Graded, "Quiz 2", Some("60 %"))]);
+        let s = saved.standings["CS 136"];
+        assert_eq!((s.now.average, s.now.graded, s.target), (70.0, 8.0, 80.0));
+        // A course whose marks could not be read keeps them.
+        check_at(&db, "04", result(vec![]));
+        assert_eq!(read_saved(&db).unwrap().grades.len(), 2);
+    }
+
+    #[test]
+    fn the_outline_says_what_a_mark_is_worth_if_learn_does_not() {
+        let db = winter();
+        let worth = types::Deadline {
+            weight: Some("20%".into()),
+            ..learn("1", "Quiz 01", FEB3_LATE)
+        };
+        let found = Check {
+            grades: BTreeMap::from([(
+                "CS 136".into(),
+                vec![mark("quiz 1", 80.0, None), mark("Lab", 50.0, None)],
+            )]),
+            ..result(vec![worth])
+        };
+        let saved = check_at(&db, "01", found).saved;
+        assert_eq!(
+            saved.grades.iter().map(|g| g.weight).collect::<Vec<_>>(),
+            [Some(20.0), None]
+        );
+        set_target(&db, "CS 136", 90.0).unwrap();
+        let s = read_saved(&db).unwrap().standings["CS 136"];
+        assert_eq!(
+            (s.now.average, s.now.graded, s.target, s.needed),
+            (80.0, 20.0, 90.0, Some(92.5))
+        );
+    }
+
+    #[test]
+    fn updates_say_what_changed() {
+        let db = winter();
+        check_all(&db, FEB3_LATE);
+        check_all(&db, FEB5_LATE);
+        let u = read_saved(&db).unwrap().updates.remove(0).what;
+        let day = |w: Option<own::When>| w.unwrap().day.format("%b %-d").to_string();
+        assert_eq!(
+            (u.kind, u.title.as_str(), day(u.was), day(u.now)),
+            (own::Kind::Moved, "A3", "Feb 3".into(), "Feb 5".into())
+        );
+    }
+
+    #[test]
+    fn signed_out_midway_keeps_everything() {
+        let db = winter();
+        let stat = types::Deadline {
+            course: "STAT 230".into(),
+            ..learn("2", "Quiz", FEB5_LATE)
+        };
+        let both = Check {
+            courses: vec![
+                report("CS 136", read_outline(), &[]),
+                report("STAT 230", read_outline(), &[]),
+            ],
+            ..result(vec![learn("1", "A3", FEB5_LATE), stat])
+        };
+        check_at(&db, "01", both);
+        let trouble = |part| Trouble {
+            part,
+            problem: session::Problem::SignedOut,
+        };
+        let half = Check {
+            courses: vec![
+                report("CS 136", read_outline(), &[]),
+                CourseReport {
+                    problems: vec![trouble(Part::Assignments)],
+                    ..report("STAT 230", OutlineState::Unknown, &[])
+                },
+            ],
+            read: vec![],
+            problems: vec![trouble(Part::Calendar)],
+            ..result(vec![learn("1", "A3", FEB5_LATE), learn("3", "A4", FEB5_LATE)])
+        };
+        let saved = check_at(&db, "02", half).saved;
+        assert_eq!(saved.entries.len(), 3);
+        assert!(saved.entries.iter().all(|e| !e.unlisted));
+        let of = |saved: &Saved, site: &str| {
+            let s = saved.sources.iter().find(|s| s.site == site).unwrap().clone();
+            (s.checked.map(|t| t.format("%b %-d").to_string()), s.problem)
+        };
+        assert_eq!(
+            of(&saved, "LEARN"),
+            (Some("Feb 1".into()), Some(session::Problem::SignedOut))
+        );
+        assert_eq!(of(&saved, "Outline"), (Some("Feb 2".into()), None));
+        // When not even the course list can be read.
+        note_failure(&db, session::Problem::Offline).unwrap();
+        assert_eq!(
+            of(&read_saved(&db).unwrap(), "LEARN"),
+            (Some("Feb 1".into()), Some(session::Problem::Offline))
+        );
+    }
+
+    #[test]
+    fn a_refused_extra_is_not_a_problem_of_the_site() {
+        let db = winter();
+        let found = Check {
+            courses: vec![CourseReport {
+                problems: vec![Trouble {
+                    part: Part::Grades,
+                    problem: session::Problem::Refused,
+                }],
+                ..report("CS 136", read_outline(), &[])
+            }],
+            ..result(vec![])
+        };
+        let saved = check_at(&db, "01", found).saved;
+        assert_eq!(
+            (saved.sources[0].problem, saved.sources[0].missing.as_slice()),
+            (None, &[Part::Grades][..])
+        );
+    }
+
+    #[test]
+    fn gone_from_its_site_is_marked() {
+        let db = winter();
+        check_at(
+            &db,
+            "01",
+            result(vec![
+                learn("1", "A3", FEB5_LATE),
+                learn("2", "A2", "2027-01-20T12:00:00Z"),
+            ]),
+        );
+        let unlisted = |db: &Connection| -> Vec<String> {
+            read_saved(db)
+                .unwrap()
+                .entries
+                .into_iter()
+                .filter(|e| e.unlisted)
+                .map(|e| e.title)
+                .collect()
+        };
+        // Not read completely.
+        check_at(
+            &db,
+            "02",
+            Check {
+                read: vec![],
+                ..result(vec![])
+            },
+        );
+        assert_eq!(unlisted(&db), Vec::<String>::new());
+        check_at(&db, "02", result(vec![]));
+        assert_eq!(unlisted(&db), ["A3"], "what is over leaves by itself");
+        check_at(&db, "03", result(vec![learn("1", "A3", FEB5_LATE)]));
+        assert_eq!(unlisted(&db), Vec::<String>::new());
+    }
+
+    #[test]
+    fn announcements_and_pdfs_ask_too() {
+        let db = winter();
+        let pdf = |id, lines: &[&str], unreadable| check::PdfRead {
+            id,
+            title: format!("Week {id}"),
+            changed: None,
+            lines: lines.iter().map(|l| l.to_string()).collect(),
+            unreadable,
+        };
+        let found = || Check {
+            posts: BTreeMap::from([(
+                "CS 136".into(),
+                vec![Line::new("Quiz 2 is on February 9.", "Announcement, Feb 1")],
+            )]),
+            files: BTreeMap::from([(
+                "CS 136".into(),
+                vec![pdf(1, &["Lab 3 is due February 10"], false), pdf(2, &[], true)],
+            )]),
+            ..result(vec![])
+        };
+        let saved = check_at(&db, "01", found()).saved;
+        let mut asked: Vec<_> = saved.entries.iter().map(|e| e.from.clone().unwrap()).collect();
+        asked.sort();
+        assert_eq!(asked, ["Announcement, Feb 1", "Week 1"]);
+        assert_eq!(saved.unreadable, [("CS 136".to_owned(), "Week 2".to_owned())]);
+        // Neither could be read this time.
+        assert_eq!(check_at(&db, "02", result(vec![])).saved.entries.len(), 2);
+        let known = known(&db, term("1271"), vec![]).unwrap();
+        assert_eq!(known.files["CS 136"].len(), 2);
     }
 
     #[test]

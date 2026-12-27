@@ -17,3 +17,4 @@ pub mod store;
 pub mod suggest;
 pub mod term;
 pub mod types;
+pub mod updates;
