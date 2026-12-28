@@ -264,3 +264,40 @@ test("a new phone is filled by scanning the laptop's code", async () => {
     await Promise.all([cloud.stop(), laptop.stop()]);
   }
 });
+
+test("the camera is left with the back button, and nothing is said", async () => {
+  await bench.call("bench_reset");
+  const { page, wrong } = await bench.open({ phone: true });
+  await page.evaluate(() => {
+    const fake = (window as any).fake;
+    fake.scan = () => new Promise((_, no) => (fake.stopScan = () => no("cancelled")));
+  });
+  const scan = page.getByRole("button", { name: "Scan laptop" });
+  await scan.click();
+  await page.getByRole("button", { name: "Loading" }).waitFor();
+  assert.equal(await page.evaluate(() => (window as any).back()), true);
+  await scan.waitFor();
+  assert.equal((await page.getByRole("alert").textContent())!.trim(), "");
+  assert.equal(await page.evaluate(() => (window as any).back()), false);
+  assert.deepEqual(wrong, []);
+});
+
+test("a finger opens Money after the PIN was used once", async () => {
+  await bench.seed(semester());
+  await bench.call("set_pin", { old: null, new: PIN });
+  await bench.call("shut_money");
+  const { page, wrong } = await bench.open({ phone: true });
+  // The first one is not hers, or she would rather type.
+  await page.evaluate(() => {
+    let asked = 0;
+    (window as any).fake.finger = () => ++asked > 1;
+  });
+  await tab(page, "Money");
+  const finger = page.getByRole("button", { name: "Fingerprint" });
+  await finger.waitFor();
+  await page.waitForFunction(() => (window as any).fake.calls.some((c: any) => c[0] === "unlock_with_finger"));
+  await page.getByLabel("PIN", { exact: true }).waitFor();
+  await finger.click();
+  await page.getByRole("button", { name: "Calculator" }).waitFor();
+  assert.deepEqual(wrong, []);
+});

@@ -1,7 +1,7 @@
 //! Keeps this device the same as her others, through the cloud service in
 //! `cloud/`, which holds closed changes and never the key.
 
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::Duration;
 
 use base64::prelude::{Engine, BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
@@ -13,7 +13,9 @@ use reqwest::{redirect, Client, Method, StatusCode, Url};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager};
+#[cfg(desktop)]
+use tauri::Manager;
+use tauri::{AppHandle, Emitter};
 
 use crate::lock::{Lock, PIN};
 use crate::{store, Failure};
@@ -96,6 +98,12 @@ impl Link {
     }
 }
 
+/// The app and what wakes a phone in the background share it.
+pub static SYNCING: LazyLock<Syncing> = LazyLock::new(Syncing::default);
+/// Whether someone is looking at the phone's screen.
+#[cfg(mobile)]
+pub static SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// How it went last. One thing at a time talks to the service.
 #[derive(Default)]
 pub struct Syncing {
@@ -156,9 +164,15 @@ async fn ask(url: &str, pass: Option<&str>, method: Method, path: &str, body: Op
     let client = Client::builder()
         .timeout(Duration::from_secs(60))
         .connect_timeout(Duration::from_secs(10))
-        .redirect(redirect::Policy::none())
-        .build()
-        .map_err(|_| Trouble::Offline)?;
+        .redirect(redirect::Policy::none());
+    // Android's own list can only be asked from Java.
+    #[cfg(target_os = "android")]
+    let client = client.tls_certs_only(
+        webpki_root_certs::TLS_SERVER_ROOT_CERTS
+            .iter()
+            .filter_map(|c| reqwest::Certificate::from_der(c).ok()),
+    );
+    let client = client.build().map_err(|_| Trouble::Offline)?;
     let mut request = client.request(method, format!("{url}{path}"));
     if let Some(pass) = pass {
         request = request.bearer_auth(pass);
@@ -524,8 +538,12 @@ pub async fn run(app: AppHandle) {
     let mut known = written();
     loop {
         let on = crate::database(&app).is_ok_and(|db| Link::of(&db).is_ok_and(|l| l.is_some()));
-        let window = app.get_webview_window("main");
-        let seen = window.is_some_and(|w| w.is_focused().unwrap_or(false));
+        #[cfg(desktop)]
+        let seen = app
+            .get_webview_window("main")
+            .is_some_and(|w| w.is_focused().unwrap_or(false));
+        #[cfg(mobile)]
+        let seen = SEEN.load(std::sync::atomic::Ordering::Relaxed);
         if on && rhythm.is_due(Utc::now(), written() != known, seen) {
             let done = crate::syncer(&app).go().await;
             // Its own writing counts too. What was written meanwhile goes with

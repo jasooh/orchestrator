@@ -37,6 +37,8 @@
     "allow-money-lock",
     "allow-set-pin",
     "allow-unlock-money",
+    "allow-finger",
+    "allow-unlock-with-finger",
     "allow-shut-money",
     "allow-stay-open",
     "allow-money-view",

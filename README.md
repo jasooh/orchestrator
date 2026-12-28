@@ -1,6 +1,6 @@
 # Planner
 
-A private desktop planner for a University of Waterloo student. It collects school deadlines by itself, keeps a calendar, and holds notes and dates for a relationship. It also plans money by school and work term. An Android app that stays in sync comes next.
+A private planner for a University of Waterloo student. It collects school deadlines by itself, keeps a calendar, and holds notes and dates for a relationship. It also plans money by school and work term. An Android app shows the same and stays in sync.
 
 The problem it solves: deadlines are spread over LEARN, Crowdmark, Odyssey and course outlines, and they move. Planner reads all four, puts them in one list, and says when something changed. It only ever reads those sites, and never submits or edits anything.
 
@@ -20,7 +20,8 @@ The problem it solves: deadlines are spread over LEARN, Crowdmark, Odyssey and c
 | Relationship | Notes, a watch-out list, dates typed like "Birthday Sep 23" | Built |
 | Settings | Alert times, quiet hours, accounts, class sections | Built |
 | Money | Left to spend, budget by term, card payoff, savings, bills, RBC and CIBC statement import, behind a PIN | Built, not yet tried on a real statement |
-| Phone and sync | Android app, encrypted sync through Cloudflare | Designed |
+| Sync | Encrypted changes through a small Cloudflare service of your own | Built, not yet run on Cloudflare |
+| Phone | The same screens on Android, one-tap spending, alerts with the app closed, fingerprint | Built, not yet tried on a real phone |
 
 ## The stack
 
@@ -33,6 +34,8 @@ The problem it solves: deadlines are spread over LEARN, Crowdmark, Odyssey and c
 | [Radix](https://www.radix-ui.com/primitives) | Dialogs, sliders, switches | Keyboard and screen reader behaviour is done. The look is ours, the way shadcn/ui does it |
 | [TipTap](https://tiptap.dev/docs) | The notes editor | Bold and lists without writing an editor |
 | [SQLite](https://sqlite.org/lang.html) with [SQLCipher](https://www.zetetic.net/sqlcipher/) | Storage | One file, no server, encrypted |
+| [Cloudflare Workers](https://developers.cloudflare.com/durable-objects/) | Passes changes between laptop and phone | Free at this size, and it only ever holds what it cannot read |
+| [Kotlin](https://kotlinlang.org/docs/home.html) | The little that only Android can do: the key, alarms, waking up | Android calls apps that way |
 | [Vite](https://vite.dev/guide/) | Turns `src` into a page | Reloads at once while you work |
 | [Playwright](https://playwright.dev/docs/intro) | Presses the buttons in tests | Tests what a person does, in a real browser |
 
@@ -45,13 +48,17 @@ flowchart TD
     Shell -->|"answer, or an event"| UI
     Shell --> Core["crates/core: rules (Rust)"]
     Core --> DB[("Encrypted SQLite file")]
-    Keychain["Mac Keychain"] -->|key| Shell
+    Keychain["Mac Keychain or Android Keystore"] -->|key| Shell
+    Shell <-->|closed changes| Cloud["cloud: Cloudflare service (TypeScript)"]
+    Cloud <-->|closed changes| Other["The other device"]
 ```
 
 | Folder | What it holds |
 |---|---|
 | `crates/core` | Every rule and the database. Knows nothing of windows, Macs or websites, so the phone can use it as it is |
 | `src-tauri` | The app around it: sign-in, reading sites, background checks, alerts, and the commands |
+| `src-tauri/gen/android` | The Android app around that: key, alarms, background sync, back button |
+| `cloud` | The service that passes changes on |
 | `src` | The screens |
 | `test` | Presses the real screens with the real Rust code behind them |
 | `docs` | [Design](docs/superpowers/specs/2026-12-27-planner-design.md), [build plans](docs/superpowers/plans), [decisions](docs/decisions.md), [mockups](docs/mockups) |
@@ -90,7 +97,11 @@ Step 7 is a choice worth noticing. The screens never work out the new state them
 
 **Put risky work in a separate process.** A broken PDF can crash its reader. The app starts a short-lived copy of itself to read each one, and stops it after 20 seconds. *See `pdf.rs`.*
 
-**Write down each edit, not only the result.** Every change is recorded with its field, value, time and device. Nothing uses it yet, but sync will be a matter of exchanging those lines. *See `changes.rs`.*
+**Write down each edit, not only the result.** Every change is recorded with its field, value, time and device. Sync is a matter of exchanging those lines, and the later one wins, field by field. *See `changes.rs` and `sync.rs`.*
+
+**A service that can't read what it holds.** Changes are closed with a key that only your devices have. The laptop shows that key to the phone as a QR code, so it never passes through the service. *See `seal.rs`.*
+
+**One place decides, however it is asked.** On a phone nothing runs while the app is closed. Android wakes it, and the same Rust function that alerts on a laptop says what to show and when to be woken next. *See `look` in `notify.rs`, and `Alerts.kt`.*
 
 ## Words you will meet
 
@@ -157,6 +168,43 @@ await __TAURI_INTERNALS__.invoke("probe")
 
 Every part should say `status: 200`. What to write down: [docs/week-check.md](docs/week-check.md).
 
+## Sync
+
+One service for yourself. It needs a free [Cloudflare](https://dash.cloudflare.com/sign-up) account.
+
+1. In this folder, sign in to Cloudflare and put the service there:
+
+   ```bash
+   npx wrangler login
+   ```
+
+   ```bash
+   npx wrangler deploy --config cloud/wrangler.jsonc
+   ```
+
+   It ends with an address like `https://planner.your-name.workers.dev`.
+2. On the laptop: Settings, Devices, Set up. Paste the address.
+3. Write down the recovery code. It opens everything if both devices are lost.
+4. Add phone shows a QR code. On the phone, press Scan laptop.
+
+The first device to set it up owns the service. Nobody else can join without the code.
+
+## Build it for Android
+
+Needs Java 21, and from [Android Studio](https://developer.android.com/studio) the SDK, build tools and NDK. Android 9 or later.
+
+```bash
+rustup target add aarch64-linux-android
+```
+
+```bash
+npm run tauri -- android build --apk --target aarch64
+```
+
+The app is then `src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk`. A phone only replaces an app with one signed by the same computer. Otherwise delete the old one first; sync brings everything back.
+
+What to try on a real phone: [docs/phone-check.md](docs/phone-check.md).
+
 ## Test
 
 The rules and the site readers:
@@ -196,8 +244,10 @@ npx vite build && node test/shots.ts
 
 ## Privacy
 
-- Everything is on this computer, in one encrypted file. Its key is in the Keychain.
-- Planner only contacts the four school sites and the Waterloo sign-in page. There are no analytics.
+- Everything is on your own devices, each with one encrypted file. Its key is in the Keychain or the Android Keystore.
+- Sync is off until you set it up. The service holds changes it cannot read, and only learns when a device asked and how much it sent.
+- Sign-ins, your student number and bank files never leave the laptop.
+- Planner only contacts the four school sites, the Waterloo sign-in page and your own service. There are no analytics.
 - It never sees a password, and never writes cookies or page contents to a log.
 - Bank files are read from CSV, without account numbers. There is no bank sign-in.
 

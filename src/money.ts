@@ -133,6 +133,9 @@ export const money = {
   lock: () => invoke<LockState>("money_lock"),
   setPin: (old: string | null, pin: string) => invoke("set_pin", { old, new: pin }),
   unlock: (pin: string) => invoke("unlock_money", { pin }),
+  /** Whether a finger can open it on this device. */
+  finger: () => invoke<boolean>("finger"),
+  unlockWithFinger: () => invoke("unlock_with_finger"),
   shut: () => invoke("shut_money"),
   stay: () => invoke("stay_open"),
   forget: () => invoke("forget_money"),

@@ -30,6 +30,8 @@ fn main() {
         "money_lock",
         "set_pin",
         "unlock_money",
+        "finger",
+        "unlock_with_finger",
         "shut_money",
         "stay_open",
         "money_view",

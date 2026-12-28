@@ -248,6 +248,20 @@ fn earlier(due: NaiveDateTime, minutes: u32) -> NaiveDateTime {
     }
 }
 
+/// When the quiet hours that it is in now end.
+pub fn quiet_until(prefs: &Prefs, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    let (from, to) = prefs.quiet.filter(|(from, to)| from != to)?;
+    let here = local(now);
+    let time = here.time();
+    let day = match from > to {
+        true if time >= from => here.date() + Days::new(1),
+        true if time < to => here.date(),
+        false if time >= from && time < to => here.date(),
+        _ => return None,
+    };
+    Some(utc(day.and_time(to)))
+}
+
 /// Moves an alert out of the quiet hours: to their end, or to just before they
 /// began if that is too close to the due time.
 fn outside(at: NaiveDateTime, due: NaiveDateTime, quiet: Option<(NaiveTime, NaiveTime)>) -> NaiveDateTime {

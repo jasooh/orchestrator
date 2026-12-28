@@ -2,31 +2,51 @@
 
 use std::collections::BTreeSet;
 
-use chrono::{DateTime, Utc};
-use planner_core::alerts::{self, Prefs};
+use chrono::{DateTime, TimeDelta, Utc};
+use planner_core::alerts::{self, Alert, Prefs};
 use planner_core::budget::Books;
 use planner_core::updates::Happened;
 use rusqlite::Connection;
+use serde::Serialize;
+#[cfg(desktop)]
 use tauri::AppHandle;
+#[cfg(desktop)]
 use tauri_plugin_notification::NotificationExt;
 
 use crate::own::{Kind, When};
-use crate::{background, Failure};
+use crate::{background, store, Failure, Saved};
 
 pub const PREFS: &str = "alerts";
 const SENT: &str = "alerts_sent";
+/// When the last update was found that this phone knows of.
+pub const TOLD: &str = "updates_told";
 
 /// What to show now, as title and text. Remembers it as shown first, so that a
 /// fault never shows it over and over.
+#[cfg(desktop)]
 fn due(db: &Connection, now: DateTime<Utc>) -> Result<Vec<(String, String)>, Failure> {
     let prefs: Prefs = crate::json_setting(db, PREFS)?;
     let saved = crate::read_saved(db)?;
+    due_of(db, &prefs, &saved, &plan(db, &prefs, &saved, now)?, now)
+}
+
+fn plan(db: &Connection, prefs: &Prefs, saved: &Saved, now: DateTime<Utc>) -> Result<Vec<Alert>, Failure> {
+    let mut plan = alerts::plan(&saved.entries, &saved.dates, prefs, now);
+    let today = now.with_timezone(&chrono_tz::America::Toronto).date_naive();
+    plan.extend(alerts::money(&Books::read(db)?.to_say(today), prefs, now));
+    Ok(plan)
+}
+
+fn due_of(
+    db: &Connection,
+    prefs: &Prefs,
+    saved: &Saved,
+    plan: &[Alert],
+    now: DateTime<Utc>,
+) -> Result<Vec<(String, String)>, Failure> {
     let mut sent: Vec<String> = crate::json_setting(db, SENT)?;
     let known: BTreeSet<String> = sent.iter().cloned().collect();
-    let mut plan = alerts::plan(&saved.entries, &saved.dates, &prefs, now);
-    let today = now.with_timezone(&chrono_tz::America::Toronto).date_naive();
-    plan.extend(alerts::money(&Books::read(db)?.to_say(today), &prefs, now));
-    let mut ready = alerts::ready(&plan, &known, now);
+    let mut ready = alerts::ready(plan, &known, now);
     if prefs.signed_out {
         ready.extend(alerts::signed_out(&background::signed_out(&saved.sources), &known, now));
     }
@@ -74,6 +94,51 @@ fn changes(found: &[Happened]) -> Option<(String, String)> {
     }
 }
 
+/// What a phone does with its alerts. Nothing of this app runs while it is
+/// closed, so the phone wakes it.
+#[derive(Debug, Serialize)]
+pub struct Look {
+    /// Title and text.
+    pub show: Vec<(String, String)>,
+    pub next: DateTime<Utc>,
+}
+
+pub fn look(db: &Connection, now: DateTime<Utc>) -> Result<Look, Failure> {
+    let mut prefs: Prefs = crate::json_setting(db, PREFS)?;
+    let saved = crate::read_saved(db)?;
+    let plan = plan(db, &prefs, &saved, now)?;
+    // Mornings are planned a day ahead, so it looks at least that often.
+    let day = std::iter::once(now + TimeDelta::days(1));
+    let mut next = plan
+        .iter()
+        .map(|a| a.at)
+        .filter(|at| *at > now)
+        .chain(day)
+        .min()
+        .unwrap_or(now);
+    let quiet = alerts::quiet_until(&prefs, now);
+    let out = prefs.signed_out && !background::signed_out(&saved.sources).is_empty();
+    prefs.signed_out &= quiet.is_none();
+    let mut show = due_of(db, &prefs, &saved, &plan, now)?;
+
+    // These come at any hour, so they wait here.
+    let told: Option<DateTime<Utc>> = store::setting(db, TOLD)?.and_then(|t| t.parse().ok());
+    let latest = saved.updates.iter().map(|u| u.at).max();
+    let new = |u: &&crate::Update| told.is_some_and(|t| u.at > t);
+    let news: Vec<Happened> = saved.updates.iter().filter(new).map(|u| u.what.clone()).collect();
+    if let Some(end) = quiet.filter(|_| out || !news.is_empty()) {
+        next = next.min(end);
+    }
+    if told.is_none() || (quiet.is_none() && !news.is_empty()) {
+        // From the beginning if there is nothing yet, so that the first one counts.
+        let at = latest.unwrap_or(now);
+        store::set_setting(db, TOLD, &at.to_rfc3339())?;
+        show.extend(changes(&news).filter(|_| prefs.changes));
+    }
+    Ok(Look { show, next })
+}
+
+#[cfg(desktop)]
 pub fn show_due(app: &AppHandle) -> Result<(), Failure> {
     for (title, body) in due(&crate::database(app)?, Utc::now())? {
         show(app, title, body);
@@ -81,6 +146,7 @@ pub fn show_due(app: &AppHandle) -> Result<(), Failure> {
     Ok(())
 }
 
+#[cfg(desktop)]
 pub fn show_changes(app: &AppHandle, found: &[Happened]) -> Result<(), Failure> {
     let prefs: Prefs = crate::json_setting(&crate::database(app)?, PREFS)?;
     if let Some((title, body)) = changes(found).filter(|_| prefs.changes) {
@@ -89,6 +155,7 @@ pub fn show_changes(app: &AppHandle, found: &[Happened]) -> Result<(), Failure> 
     Ok(())
 }
 
+#[cfg(desktop)]
 fn show(app: &AppHandle, title: String, body: String) {
     // Refused in the system's settings, which show it.
     let _ = app.notification().builder().title(title).body(body).show();
@@ -112,6 +179,79 @@ mod tests {
         );
         assert_eq!(shown.iter().filter(|(t, _)| t.starts_with("A3")).count(), 1);
         assert_eq!(due(&db, now("2027-02-05T18:01:00Z")).unwrap(), []);
+    }
+
+    #[test]
+    fn a_phone_is_told_when_to_look_again() {
+        let db = winter();
+        check_all(&db, "2027-02-05T22:00:00Z");
+        let at = |t: &str| t.parse::<DateTime<Utc>>().unwrap();
+        // Two days before, then a day later, and then the summary of the day itself.
+        let first = look(&db, at("2027-02-03T21:59:00Z")).unwrap();
+        assert!(first.show.is_empty(), "{first:?}");
+        assert_eq!(first.next, at("2027-02-03T22:00:00Z"));
+        let second = look(&db, at("2027-02-03T22:00:00Z")).unwrap();
+        assert_eq!(second.show, [("A3 due Fri Feb 5, 5:00 pm".into(), "CS 136".into())]);
+        assert_eq!(second.next, at("2027-02-04T22:00:00Z"));
+        assert_eq!(look(&db, second.next).unwrap().next, at("2027-02-05T13:30:00Z"));
+    }
+
+    #[test]
+    fn a_phone_tells_what_the_laptop_found_once() {
+        let db = winter();
+        let at = |t: &str| t.parse::<DateTime<Utc>>().unwrap();
+        let found = |title: &str, t| {
+            let one = Happened {
+                entry: None,
+                course: "CS 136".into(),
+                title: title.into(),
+                kind: Kind::Graded,
+                was: None,
+                now: None,
+                detail: None,
+            };
+            planner_core::updates::add(&db, "1271", at(t), &[one]).unwrap();
+        };
+        let told = |t| look(&db, at(t)).unwrap().show;
+        // What was there before the phone was is not news.
+        found("Quiz 1", "2027-02-01T18:00:00Z");
+        assert_eq!(told("2027-02-01T18:01:00Z"), []);
+        found("Quiz 2", "2027-02-01T19:00:00Z");
+        assert_eq!(
+            told("2027-02-01T19:01:00Z"),
+            [("Quiz 2 graded".into(), "CS 136".into())]
+        );
+        assert_eq!(told("2027-02-01T19:02:00Z"), []);
+        let quiet = Prefs {
+            changes: false,
+            ..Prefs::default()
+        };
+        crate::set_json(&db, PREFS, &quiet).unwrap();
+        found("Quiz 3", "2027-02-01T20:00:00Z");
+        assert_eq!(told("2027-02-01T20:01:00Z"), []);
+        // Nor is it told later on.
+        crate::set_json(&db, PREFS, &Prefs::default()).unwrap();
+        assert_eq!(told("2027-02-01T20:02:00Z"), []);
+    }
+
+    #[test]
+    fn changes_found_at_night_wait_for_the_morning() {
+        let db = winter();
+        let at = |t: &str| t.parse::<DateTime<Utc>>().unwrap();
+        assert_eq!(look(&db, at("2027-02-01T18:00:00Z")).unwrap().show, []);
+        let one = Happened {
+            entry: None,
+            course: "CS 136".into(),
+            title: "Quiz 2".into(),
+            kind: Kind::Graded,
+            was: None,
+            now: None,
+            detail: None,
+        };
+        planner_core::updates::add(&db, "1271", at("2027-02-02T06:00:00Z"), &[one]).unwrap();
+        let night = look(&db, at("2027-02-02T06:01:00Z")).unwrap();
+        assert_eq!((night.show.len(), night.next), (0, at("2027-02-02T13:00:00Z")));
+        assert_eq!(look(&db, at("2027-02-02T13:00:00Z")).unwrap().show.len(), 1);
     }
 
     #[test]

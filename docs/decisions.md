@@ -47,6 +47,27 @@ Each with why, and what it costs if it is wrong.
 - the "for next term" slider of the mockup is a progress bar — what is set aside follows from the plan — cost: it can't be overridden.
 - the Money screens were written before their browser tests, against the mockups — cost: most weren't seen failing first; the faults found after that were fixed test-first.
 
+## Sync and phone
+
+- sync was built before the phone test — it stays whichever way that test goes — cost: none.
+- the service is one small program per person, and the first device to set it up owns it — no accounts to run — cost: someone who knows the address before that could take it; deploying again fixes it.
+- removing a device removes all others and changes the recovery code — a removed one still knows the old key — cost: the ones that stay are added again.
+- the PIN is the same on every device, sent as a closed hash — cost: whoever has the key and much time could guess a short PIN.
+- forgetting the PIN on a synced device deletes Money there only, and stops its sync — otherwise it would be a way around the PIN.
+- showing the QR code or the recovery code needs the PIN — both let someone into Money.
+- file texts and the student number don't travel; what checks collect only keeps its latest state.
+- a device that joins drops the school data it collected itself, and takes what is there.
+- devices ask every 15 seconds while you look and after 2 seconds of an edit, instead of staying connected — cost: up to 15 seconds behind.
+- "Delete everything" leaves the other devices alone.
+- quick buttons start without amounts and are the same on every device.
+- the phone doesn't collect from school or read bank files.
+- the phone keeps one alarm, for the next alert, and works out the rest when woken — cost: none known; Android may hold it back up to 9 minutes in deep sleep if another alert just showed.
+- the phone looks at least once a day, and every 15 minutes with a network if Android allows.
+- alerts about changes wait until the quiet hours end.
+- a finger opens Money only after the PIN was typed on that phone, and again after the PIN changes.
+- the phone trusts Mozilla's list of certificates instead of Android's — Android's can't be asked while the app is closed — cost: the list only changes with a new build.
+- portrait only, Android 9 or later.
+
 ## Small faults left
 
 - choosing a file for longer than a minute locks Money, and the file has to be chosen again

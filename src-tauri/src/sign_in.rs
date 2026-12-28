@@ -203,6 +203,7 @@ fn visible(app: &AppHandle) -> Option<WebviewWindow> {
 
 pub fn show(app: &AppHandle) -> anyhow::Result<()> {
     let window = visible(app).context("the sign-in window is closed")?;
+    #[cfg(desktop)]
     window.unminimize()?;
     window.set_focus()?;
     Ok(())

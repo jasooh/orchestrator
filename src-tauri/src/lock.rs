@@ -14,6 +14,9 @@ use crate::Failure;
 
 pub use planner_core::sync::PIN;
 pub const WRONG: &str = "pin_wrong";
+/// Holds the PIN's hash that was used on this device, so that a PIN changed
+/// elsewhere has to be typed here first.
+pub const FINGER: &str = "finger";
 const AWAY: TimeDelta = TimeDelta::minutes(1);
 
 /// When it was last looked at, if it is open.
@@ -79,15 +82,34 @@ impl Lock {
             .hash_password(new.as_bytes(), &salt)
             .map_err(|_| Failure::Internal("the PIN couldn't be saved".into()))?;
         store::set_setting(db, PIN, &hash.to_string())?;
+        store::set_setting(db, FINGER, &hash.to_string())?;
         *self.last() = Some(now);
         Ok(())
     }
 
     pub fn open(&self, db: &Connection, pin: &str, now: DateTime<Utc>) -> Result<(), Failure> {
         check(db, pin, now)?;
+        if let Some(hash) = store::setting(db, PIN)? {
+            store::set_setting(db, FINGER, &hash)?;
+        }
         *self.last() = Some(now);
         Ok(())
     }
+
+    /// After the system has seen the finger.
+    pub fn open_with_finger(&self, db: &Connection, now: DateTime<Utc>) -> Result<(), Failure> {
+        if !finger(db)? {
+            return Err(Failure::Locked);
+        }
+        *self.last() = Some(now);
+        Ok(())
+    }
+}
+
+/// Whether a finger may stand for the PIN on this device.
+pub fn finger(db: &Connection) -> Result<bool, Failure> {
+    let pin = store::setting(db, PIN)?;
+    Ok(pin.is_some() && pin == store::setting(db, FINGER)?)
 }
 
 /// How many were wrong in a row, and when the last was.
@@ -135,6 +157,26 @@ mod tests {
     }
     fn at(seconds: i64) -> DateTime<Utc> {
         "2027-02-04T19:10:00Z".parse::<DateTime<Utc>>().unwrap() + TimeDelta::seconds(seconds)
+    }
+
+    #[test]
+    fn a_finger_only_stands_for_a_pin_that_was_typed_here() {
+        let (lock, db) = (Lock::default(), db());
+        assert!(!finger(&db).unwrap(), "there is no PIN");
+        assert!(matches!(lock.open_with_finger(&db, at(0)), Err(Failure::Locked)));
+        lock.set(&db, None, "1234", at(0)).unwrap();
+        lock.shut();
+        lock.open_with_finger(&db, at(5)).unwrap();
+        assert!(lock.is_open(at(10)));
+        // Another device changed it.
+        let salt = SaltString::generate(&mut OsRng);
+        let hash = Argon2::default().hash_password(b"5678", &salt).unwrap();
+        store::set_setting(&db, PIN, &hash.to_string()).unwrap();
+        lock.shut();
+        assert!(!finger(&db).unwrap());
+        assert!(matches!(lock.open_with_finger(&db, at(20)), Err(Failure::Locked)));
+        lock.open(&db, "5678", at(20)).unwrap();
+        assert!(finger(&db).unwrap());
     }
 
     #[test]

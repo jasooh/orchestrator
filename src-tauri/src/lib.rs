@@ -4,7 +4,10 @@ mod check;
 mod courses;
 mod crowdmark;
 mod found;
+#[cfg(desktop)]
 mod key;
+#[cfg(desktop)]
+mod laptop;
 mod learn;
 mod lock;
 mod money;
@@ -12,6 +15,8 @@ mod notify;
 mod odyssey;
 mod outline_site;
 mod pdf;
+#[cfg(target_os = "android")]
+mod phone;
 #[cfg(debug_assertions)]
 mod probe;
 mod session;
@@ -36,10 +41,9 @@ use planner_core::store::Key;
 use planner_core::updates::{self, Happened, Update};
 use rusqlite::Connection;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
-use tauri::menu::{Menu, MenuItem};
-use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Emitter, Manager, State, Url, WindowEvent};
-use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri::{AppHandle, Emitter, Manager, State, Url};
+#[cfg(desktop)]
+use tauri_plugin_autostart::ManagerExt;
 use tokio::sync::{Mutex, MutexGuard};
 
 use access::Access;
@@ -55,7 +59,6 @@ use money::{Changed, Found};
 use own::{Action, Entry, Line, Lines, Mine, New, News, Refused};
 use session::{Problem, User};
 use sign_in::Site;
-use sync::Syncing;
 use term::Term;
 
 /// Why a command did not work, for the main window to put into words.
@@ -1050,6 +1053,32 @@ fn unlock_money(app: AppHandle, lock: State<'_, Lock>, pin: String) -> Result<()
     lock.open(&database(&app)?, &pin, Utc::now())
 }
 
+/// Whether a finger opens Money here. It has to be opened with the PIN once.
+#[tauri::command(async)]
+fn finger(app: AppHandle) -> Result<bool, Failure> {
+    Ok(lock::finger(&database(&app)?)? && can_ask_finger(&app))
+}
+
+#[tauri::command(async)]
+fn unlock_with_finger(app: AppHandle, lock: State<'_, Lock>) -> Result<(), Failure> {
+    let db = database(&app)?;
+    if !lock::finger(&db)? || !can_ask_finger(&app) || !ask_finger(&app) {
+        return Err(Failure::Locked);
+    }
+    lock.open_with_finger(&db, Utc::now())
+}
+
+#[cfg(target_os = "android")]
+use phone::{ask_finger, can_ask_finger};
+#[cfg(not(target_os = "android"))]
+fn can_ask_finger(_: &AppHandle) -> bool {
+    false
+}
+#[cfg(not(target_os = "android"))]
+fn ask_finger(_: &AppHandle) -> bool {
+    false
+}
+
 #[tauri::command]
 fn shut_money(lock: State<'_, Lock>) {
     lock.shut();
@@ -1168,7 +1197,10 @@ fn options(app: AppHandle) -> Result<Options, Failure> {
     Ok(Options {
         alerts: json_setting(&database(&app)?, notify::PREFS)?,
         // Also when the system can't say.
+        #[cfg(desktop)]
         open_at_login: app.autolaunch().is_enabled().unwrap_or(false),
+        #[cfg(mobile)]
+        open_at_login: false,
     })
 }
 
@@ -1177,6 +1209,7 @@ fn set_alerts(app: AppHandle, alerts: Prefs) -> Result<(), Failure> {
     set_json(&database(&app)?, notify::PREFS, &alerts)
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 fn open_at_login(app: AppHandle, on: bool) -> Result<(), Failure> {
     let launch = app.autolaunch();
@@ -1225,7 +1258,7 @@ type Open = Box<dyn Fn() -> Result<Connection, Failure> + Send + Sync>;
 fn syncer(app: &AppHandle) -> sync::Sync<'_, Open, fn() -> DateTime<Utc>> {
     let opener = app.clone();
     sync::Sync {
-        syncing: app.state::<Syncing>().inner(),
+        syncing: &sync::SYNCING,
         open: Box::new(move || database(&opener)),
         now: Utc::now,
         name: sync::NAME,
@@ -1282,154 +1315,93 @@ async fn sync_leave(app: AppHandle, all: bool) -> Result<(), Failure> {
     syncer(&app).leave(all).await
 }
 
-/// Given when the computer starts the app, which then stays out of the way.
-const HIDDEN_START: &str = "--hidden";
-
-fn open_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
-        // Whatever fails here leaves the window as it was.
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-    }
-}
-
-/// The icon in the menu bar.
-fn tray(app: &AppHandle) -> tauri::Result<()> {
-    let item = |id: &str, text: &str| MenuItem::with_id(app, id, text, true, None::<&str>);
-    let menu = Menu::with_items(
-        app,
-        &[
-            &item("open", "Open")?,
-            &item("check", "Check now")?,
-            &item("quit", "Quit")?,
-        ],
-    )?;
-    let mut tray = TrayIconBuilder::new().tooltip("Planner").menu(&menu);
-    if let Some(icon) = app.default_window_icon() {
-        tray = tray.icon(icon.clone());
-    }
-    tray.on_menu_event(|app, event| match event.id().as_ref() {
-        "open" => open_window(app),
-        "check" => {
-            let app = app.clone();
-            // What went wrong shows in the window.
-            tauri::async_runtime::spawn(async move { background::check(&app).await.err() });
-        }
-        _ => app.exit(0),
-    })
-    .build(app)?;
-    Ok(())
-}
-
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(desktop)]
     // This is a copy that only reads a PDF.
     if std::env::args().nth(1).as_deref() == Some(pdf::READER) {
         return pdf::read_input();
     }
-    tauri::Builder::default()
-        // Has to be the first one.
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| open_window(app)))
-        .plugin(tauri_plugin_autostart::init(
-            MacosLauncher::LaunchAgent,
-            Some(vec![HIDDEN_START]),
-        ))
-        .plugin(tauri_plugin_notification::init())
+    let app = tauri::Builder::default()
         .manage(Running::default())
-        .manage(Lock::default())
-        .manage(Syncing::default())
-        .on_window_event(|window, event| {
-            // Checks and alerts go on without it.
-            if let (WindowEvent::CloseRequested { api, .. }, "main") = (event, window.label()) {
-                if window.hide().is_ok() {
-                    api.prevent_close();
-                }
-            }
-        })
-        .setup(|app| {
-            let existing = folder(app.handle())
-                .map_err(|_| "the app has no folder")?
-                .join(DATABASE)
-                .exists();
-            app.manage(key::load_or_create(existing)?);
-            tray(app.handle())?;
-            if !std::env::args().any(|a| a == HIDDEN_START) {
-                open_window(app.handle());
-            }
-            tauri::async_runtime::spawn(background::run(app.handle().clone()));
-            tauri::async_runtime::spawn(sync::run(app.handle().clone()));
-            Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![
-            saved,
-            change,
-            change_together,
-            #[cfg(debug_assertions)]
-            probe,
-            add,
-            undo,
-            choose_section,
-            open_site,
-            sign_in,
-            show_sign_in,
-            cancel_sign_in,
-            known_semesters,
-            semesters,
-            choose_semester,
-            check,
-            include_crowdmark,
-            disconnect,
-            days,
-            set_event,
-            skip_event,
-            dates,
-            write_line,
-            remind,
-            note,
-            set_note,
-            money_lock,
-            set_pin,
-            unlock_money,
-            shut_money,
-            stay_open,
-            money_view,
-            money_act,
-            money_undo,
-            money_sooner,
-            read_statement,
-            preview_statement,
-            save_statement,
-            forget_money,
-            quick,
-            quick_spend,
-            set_buttons,
-            unspend,
-            none_on,
-            target,
-            options,
-            set_alerts,
-            open_at_login,
-            note_versions,
-            sync_state,
-            sync_start,
-            sync_invite,
-            sync_join,
-            sync_recover,
-            sync_now,
-            sync_devices,
-            sync_remove,
-            sync_leave,
-            forget_everything
-        ])
-        .build(tauri::generate_context!())
-        .expect("error while starting Planner")
-        .run(|_app, _event| {
-            // Its icon in the Dock was pressed.
-            #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen { .. } = _event {
-                open_window(_app);
-            }
-        });
+        .manage(Lock::default());
+    #[cfg(desktop)]
+    let app = laptop::add(app);
+    #[cfg(target_os = "android")]
+    let app = phone::add(app);
+    app.invoke_handler(tauri::generate_handler![
+        saved,
+        change,
+        change_together,
+        #[cfg(debug_assertions)]
+        probe,
+        add,
+        undo,
+        choose_section,
+        open_site,
+        sign_in,
+        show_sign_in,
+        cancel_sign_in,
+        known_semesters,
+        semesters,
+        choose_semester,
+        check,
+        include_crowdmark,
+        disconnect,
+        days,
+        set_event,
+        skip_event,
+        dates,
+        write_line,
+        remind,
+        note,
+        set_note,
+        money_lock,
+        set_pin,
+        unlock_money,
+        finger,
+        unlock_with_finger,
+        shut_money,
+        stay_open,
+        money_view,
+        money_act,
+        money_undo,
+        money_sooner,
+        read_statement,
+        preview_statement,
+        save_statement,
+        forget_money,
+        quick,
+        quick_spend,
+        set_buttons,
+        unspend,
+        none_on,
+        target,
+        options,
+        set_alerts,
+        #[cfg(desktop)]
+        open_at_login,
+        note_versions,
+        sync_state,
+        sync_start,
+        sync_invite,
+        sync_join,
+        sync_recover,
+        sync_now,
+        sync_devices,
+        sync_remove,
+        sync_leave,
+        forget_everything
+    ])
+    .build(tauri::generate_context!())
+    .expect("error while starting Planner")
+    .run(|_app, _event| {
+        // Its icon in the Dock was pressed.
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = _event {
+            laptop::open_window(_app);
+        }
+    });
 }
 
 #[cfg(test)]
@@ -1496,7 +1468,15 @@ mod tests {
             include_str!("lock.rs"),
             include_str!("sync.rs"),
         ];
-        let stays = ["user", "files", "pin_wrong", "alerts_sent", "sync"];
+        let stays = [
+            "user",
+            "files",
+            "pin_wrong",
+            "alerts_sent",
+            "updates_told",
+            "finger",
+            "sync",
+        ];
         let mut seen = 0;
         for name in [
             USER,
@@ -1521,6 +1501,8 @@ mod tests {
             notify::PREFS,
             lock::PIN,
             lock::WRONG,
+            lock::FINGER,
+            notify::TOLD,
         ] {
             assert_ne!(planner_core::sync::shared(name), stays.contains(&name), "{name}");
             seen += 1;

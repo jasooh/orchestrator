@@ -185,9 +185,12 @@ export const Scan = ({
   const scan = async () => {
     setBusy(true);
     try {
-      await sync.join(await sync.scan());
-      await sync.now();
-      done();
+      const text = await sync.scan();
+      if (text !== null) {
+        await sync.join(text);
+        await sync.now();
+        done();
+      }
     } catch (e) {
       failed(e);
     }

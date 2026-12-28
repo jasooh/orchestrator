@@ -79,7 +79,7 @@ struct Bench {
     sites: Sites,
     now: DateTime<Utc>,
     lock: Lock,
-    syncing: Syncing,
+    syncing: crate::sync::Syncing,
     /// Whether it plays the phone.
     phone: bool,
 }
@@ -225,7 +225,7 @@ impl Bench {
                 self.sites = Sites::default();
                 self.now = start();
                 self.lock.shut();
-                self.syncing = Syncing::default();
+                self.syncing = crate::sync::Syncing::default();
                 Value::Null
             }
             "bench_phone" => {
@@ -347,6 +347,9 @@ impl Bench {
                 self.now
             )?),
             "unlock_money" => json!(self.lock.open(&db()?, &read::<String>(&args["pin"])?, self.now)?),
+            // Whether the phone sees the finger is up to the test.
+            "finger" => json!(crate::lock::finger(&db()?)?),
+            "unlock_with_finger" => json!(self.lock.open_with_finger(&db()?, self.now)?),
             "shut_money" => json!(self.lock.shut()),
             "stay_open" => json!(self.lock.pass(self.now)?),
             "quick" => json!(money::quick(&db()?, read(&args["today"])?)?),
@@ -479,7 +482,7 @@ fn bench() {
         sites: Sites::default(),
         now: start(),
         lock: Lock::default(),
-        syncing: Syncing::default(),
+        syncing: crate::sync::Syncing::default(),
         phone: false,
     };
     for stream in listener.incoming() {
@@ -553,7 +556,7 @@ mod random {
             sites: Sites::default(),
             now: start(),
             lock: Lock::default(),
-            syncing: Syncing::default(),
+            syncing: crate::sync::Syncing::default(),
             phone: false,
         };
         bench.run("bench_reset", &json!({})).ok().unwrap();
@@ -854,7 +857,7 @@ mod random {
             sites: Sites::default(),
             now: start(),
             lock: Lock::default(),
-            syncing: Syncing::default(),
+            syncing: crate::sync::Syncing::default(),
             phone: false,
         };
         let mut run = |name: &str, args: Value| bench.run(name, &args).map_err(|e| json!(e));

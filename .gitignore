@@ -3,6 +3,6 @@ target/
 dist/
 node_modules/
 .superpowers/
-src-tauri/gen/
+src-tauri/gen/schemas/
 .claude/
 shots

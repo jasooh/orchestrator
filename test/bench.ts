@@ -148,9 +148,12 @@ export async function startBench() {
             heard.set(args.event, args.handler);
             return ++last;
           }
-          if (name === "plugin:barcode-scanner|scan") return { content: w.fake.scan };
+          if (name === "plugin:barcode-scanner|scan") return typeof w.fake.scan === "function" ? w.fake.scan() : { content: w.fake.scan };
           if (name === "plugin:barcode-scanner|request_permissions") return { camera: w.fake.camera ?? "granted" };
+          if (name === "plugin:barcode-scanner|cancel") return w.fake.stopScan?.();
           if (name.startsWith("plugin:")) return null;
+          if (name === "finger" && !w.fake.finger) return false;
+          if (name === "unlock_with_finger" && !(await w.fake.finger?.())) throw { reason: "Locked" };
           if (["open_site", "show_sign_in", "disconnect", "open_at_login"].includes(name)) return null;
           if (name === "cancel_sign_in") {
             w.fake.cancel?.();

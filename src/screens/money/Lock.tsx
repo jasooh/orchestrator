@@ -58,6 +58,19 @@ export const Locked = ({ state, opened, refresh }: { state: LockState; opened: (
     const timer = setTimeout(() => setWait(wait - 1), 1000);
     return () => clearTimeout(timer);
   }, [wait]);
+  const [finger, setFinger] = useState(false);
+  // Refused, or she would rather type: the PIN is still there.
+  const touch = () => money.unlockWithFinger().then(opened, () => {});
+  useEffect(() => {
+    let here = true;
+    const ask = (yes: boolean) => {
+      if (!here || !yes) return;
+      setFinger(true);
+      void touch();
+    };
+    money.finger().then(ask, () => {});
+    return () => void (here = false);
+  }, []);
   const ready = pin.length >= 4 && (state.pin || again === pin) && wait <= 0 && !busy;
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -94,6 +107,11 @@ export const Locked = ({ state, opened, refresh }: { state: LockState; opened: (
         <Button type="submit" variant="solid" disabled={!ready} className="w-full">
           {state.pin ? "Unlock" : "Save"}
         </Button>
+        {finger && (
+          <Button className="w-full" onClick={() => void touch()}>
+            Fingerprint
+          </Button>
+        )}
         {state.pin && (
           <button type="button" className="link reach" onClick={() => setForgot(true)}>
             Forgot PIN
