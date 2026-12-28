@@ -4,6 +4,7 @@ About a day, most of it waiting. Phone model and Android version:
 
 | Try | Good if | Result |
 |---|---|---|
+| Scan the code on the laptop | The phone has everything within a minute | |
 | Type in Notes, a list, and an amount in Money | The keyboard never covers the line | |
 | Scroll Today and Money | No stutter | |
 | Money: lock, then open | Fingerprint opens it. PIN works after pressing PIN | |

@@ -19,6 +19,7 @@ use crate::{background, store, Failure, Saved};
 pub const PREFS: &str = "alerts";
 const SENT: &str = "alerts_sent";
 /// When the last update was found that this phone knows of.
+#[cfg_attr(desktop, allow(dead_code))] // Only a phone looks ahead.
 pub const TOLD: &str = "updates_told";
 
 /// What to show now, as title and text. Remembers it as shown first, so that a
@@ -94,6 +95,7 @@ fn changes(found: &[Happened]) -> Option<(String, String)> {
     }
 }
 
+#[cfg_attr(desktop, allow(dead_code))] // Only a phone looks ahead.
 /// What a phone does with its alerts. Nothing of this app runs while it is
 /// closed, so the phone wakes it.
 #[derive(Debug, Serialize)]
@@ -103,6 +105,7 @@ pub struct Look {
     pub next: DateTime<Utc>,
 }
 
+#[cfg_attr(desktop, allow(dead_code))] // Only a phone looks ahead.
 pub fn look(db: &Connection, now: DateTime<Utc>) -> Result<Look, Failure> {
     let mut prefs: Prefs = crate::json_setting(db, PREFS)?;
     let saved = crate::read_saved(db)?;

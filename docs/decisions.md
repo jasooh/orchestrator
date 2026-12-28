@@ -68,11 +68,12 @@ Each with why, and what it costs if it is wrong.
 - the phone trusts Mozilla's list of certificates instead of Android's — Android's can't be asked while the app is closed — cost: the list only changes with a new build.
 - portrait only, Android 9 or later.
 
+Tried on a simulated phone (Android 14): joining, changes both ways, the PIN, the back button, an alert with the app closed, the alarm after a restart, and a change from the laptop while the app is closed. It could make no pictures, so how it looks was checked in a browser of the same size. Not tried: the camera, a finger, the keyboard, a real phone's battery saving, and how fast it is. `docs/phone-check.md` covers those.
+
 ## Small faults left
 
 - choosing a file for longer than a minute locks Money, and the file has to be chosen again
 - in a narrow window the spending bars are short
-
 - pressing "Change" for courses in Settings drops unsaved alert settings without asking
 - closing the window to the menu bar was not tried on a real desktop
 - switching a bell on for a date less than 7 days away shows its alert at once

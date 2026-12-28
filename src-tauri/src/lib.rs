@@ -29,6 +29,7 @@ pub(crate) use planner_core::{dated, exam, grades, lessons, merge, outline, own,
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use planner_core::alerts::Prefs;
@@ -272,9 +273,14 @@ const TARGET: f64 = 80.0;
 const READ: &str = "read";
 
 fn folder(app: &AppHandle) -> Result<PathBuf, Failure> {
+    // Asked once, since Android has to be asked each time and it never changes.
+    static KNOWN: OnceLock<PathBuf> = OnceLock::new();
+    if let Some(folder) = KNOWN.get() {
+        return Ok(folder.clone());
+    }
     let folder = app.path().app_data_dir().map_err(anyhow::Error::from)?;
     std::fs::create_dir_all(&folder).map_err(anyhow::Error::from)?;
-    Ok(folder)
+    Ok(KNOWN.get_or_init(|| folder).clone())
 }
 
 fn database(app: &AppHandle) -> Result<Connection, Failure> {

@@ -77,7 +77,19 @@ test("the cloud holds nothing that can be read", async () => {
   const saved = await cloud.saved();
   assert.ok(saved.length > 10_000);
   const all = saved + Buffer.from(saved.match(/[A-Za-z0-9+/=]{200,}/g)!.join(""), "base64").toString("latin1");
-  for (const word of ["Volleyball", "tea", "STAT", "Midterm", "ZEHRS", "Chequing", "2027-02", "argon2", code, code.replaceAll("-", "")])
+  // Long ones only, since random text has any short word sooner or later.
+  for (const word of [
+    "Volleyball",
+    "Likes tea",
+    "STAT 231",
+    "Midterm",
+    "ZEHRS WATERLOO",
+    "Chequing",
+    "2027-02",
+    "argon2",
+    code,
+    code.replaceAll("-", ""),
+  ])
     assert.ok(!all.includes(word), word);
 });
 
