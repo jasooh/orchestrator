@@ -16,6 +16,7 @@ mod pdf;
 mod probe;
 mod session;
 mod sign_in;
+mod sync;
 #[cfg(test)]
 mod test_server;
 
@@ -54,6 +55,7 @@ use money::{Changed, Found};
 use own::{Action, Entry, Line, Lines, Mine, New, News, Refused};
 use session::{Problem, User};
 use sign_in::Site;
+use sync::Syncing;
 use term::Term;
 
 /// Why a command did not work, for the main window to put into words.
@@ -81,6 +83,7 @@ pub enum Failure {
     Wait(i64),
     /// A bank file that wasn't read.
     File(planner_core::statement::Refused),
+    Sync(sync::Trouble),
     /// A fault in the app or on this computer.
     Internal(String),
 }
@@ -1020,6 +1023,12 @@ fn note(app: AppHandle) -> Result<String, Failure> {
     Ok(lines::note(&database(&app)?)?)
 }
 
+/// What the notes said before.
+#[tauri::command]
+fn note_versions(app: AppHandle) -> Result<Vec<lines::Version>, Failure> {
+    Ok(lines::note_versions(&database(&app)?)?)
+}
+
 #[tauri::command]
 fn set_note(app: AppHandle, text: String) -> Result<(), Failure> {
     Ok(lines::set_note(&database(&app)?, &text, Utc::now())?)
@@ -1104,7 +1113,7 @@ fn save_statement(
 // Spending is added on Today without the PIN. These tell no amounts.
 #[tauri::command]
 fn quick(app: AppHandle, today: NaiveDate) -> Result<Quick, Failure> {
-    money::quick(&database(&app)?, today, Utc::now())
+    money::quick(&database(&app)?, today)
 }
 
 #[tauri::command]
@@ -1177,6 +1186,8 @@ async fn forget_everything(app: AppHandle, running: State<'_, Running>) -> Resul
     if let Some(window) = app.get_webview_window("main") {
         window.clear_all_browsing_data().map_err(anyhow::Error::from)?;
     }
+    // The other devices keep theirs. It is not asked for twice if it fails.
+    let _ = syncer(&app).leave(false).await;
     let db = database(&app)?;
     store::clear(&db)?;
     Ok(db.execute_batch("VACUUM")?)
@@ -1200,6 +1211,68 @@ async fn disconnect(app: AppHandle, running: State<'_, Running>) -> Result<(), F
         window.clear_all_browsing_data().map_err(anyhow::Error::from)?;
     }
     Ok(())
+}
+
+type Open = Box<dyn Fn() -> Result<Connection, Failure> + Send + Sync>;
+
+/// What talks to the cloud service for a command.
+fn syncer(app: &AppHandle) -> sync::Sync<'_, Open, fn() -> DateTime<Utc>> {
+    let opener = app.clone();
+    sync::Sync {
+        syncing: app.state::<Syncing>().inner(),
+        open: Box::new(move || database(&opener)),
+        now: Utc::now,
+    }
+}
+
+#[tauri::command]
+fn sync_state(app: AppHandle) -> Result<sync::State, Failure> {
+    syncer(&app).state()
+}
+
+/// Gives the recovery code.
+#[tauri::command]
+async fn sync_start(app: AppHandle, lock: State<'_, Lock>, url: String) -> Result<String, Failure> {
+    sync::allowed(&database(&app)?, &lock, Utc::now())?;
+    syncer(&app).start(&url).await
+}
+
+#[tauri::command]
+async fn sync_invite(app: AppHandle, lock: State<'_, Lock>) -> Result<String, Failure> {
+    sync::allowed(&database(&app)?, &lock, Utc::now())?;
+    syncer(&app).invite().await
+}
+
+#[tauri::command]
+async fn sync_join(app: AppHandle, text: String) -> Result<(), Failure> {
+    syncer(&app).join(&text).await
+}
+
+#[tauri::command]
+async fn sync_recover(app: AppHandle, url: String, code: String) -> Result<(), Failure> {
+    syncer(&app).recover(&url, &code).await
+}
+
+#[tauri::command]
+async fn sync_now(app: AppHandle) -> Result<bool, Failure> {
+    syncer(&app).go().await
+}
+
+#[tauri::command]
+async fn sync_devices(app: AppHandle) -> Result<Vec<sync::Device>, Failure> {
+    syncer(&app).devices().await
+}
+
+/// Gives a new recovery code.
+#[tauri::command]
+async fn sync_remove(app: AppHandle, lock: State<'_, Lock>) -> Result<String, Failure> {
+    sync::allowed(&database(&app)?, &lock, Utc::now())?;
+    syncer(&app).remove_others().await
+}
+
+#[tauri::command]
+async fn sync_leave(app: AppHandle, all: bool) -> Result<(), Failure> {
+    syncer(&app).leave(all).await
 }
 
 /// Given when the computer starts the app, which then stays out of the way.
@@ -1257,6 +1330,7 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .manage(Running::default())
         .manage(Lock::default())
+        .manage(Syncing::default())
         .on_window_event(|window, event| {
             // Checks and alerts go on without it.
             if let (WindowEvent::CloseRequested { api, .. }, "main") = (event, window.label()) {
@@ -1276,6 +1350,7 @@ pub fn run() {
                 open_window(app.handle());
             }
             tauri::async_runtime::spawn(background::run(app.handle().clone()));
+            tauri::async_runtime::spawn(sync::run(app.handle().clone()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1326,6 +1401,16 @@ pub fn run() {
             options,
             set_alerts,
             open_at_login,
+            note_versions,
+            sync_state,
+            sync_start,
+            sync_invite,
+            sync_join,
+            sync_recover,
+            sync_now,
+            sync_devices,
+            sync_remove,
+            sync_leave,
             forget_everything
         ])
         .build(tauri::generate_context!())
@@ -1392,6 +1477,56 @@ mod tests {
         }
         assert_eq!(built, handled);
         assert_eq!(allowed, handled);
+    }
+
+    /// A new setting has to be thought about: it either travels or stays.
+    #[test]
+    fn it_is_decided_for_every_setting_whether_it_travels() {
+        let code = [
+            include_str!("lib.rs"),
+            include_str!("notify.rs"),
+            include_str!("lock.rs"),
+            include_str!("sync.rs"),
+        ];
+        let stays = ["user", "files", "pin_wrong", "alerts_sent", "sync"];
+        let mut seen = 0;
+        for name in [
+            USER,
+            LAST_CHECKED,
+            CROWDMARK,
+            CHOICES,
+            SEMESTER,
+            HIDDEN,
+            LINES,
+            COURSES,
+            MEETINGS,
+            SECTIONS,
+            REPORTS,
+            PROBLEMS,
+            SOURCES,
+            GRADES,
+            TARGETS,
+            POSTS,
+            FILES,
+            UNLISTED,
+            READ,
+            notify::PREFS,
+            lock::PIN,
+            lock::WRONG,
+        ] {
+            assert_ne!(planner_core::sync::shared(name), stays.contains(&name), "{name}");
+            seen += 1;
+        }
+        // Those above, and two that only their own file knows.
+        let consts = code.iter().flat_map(|c| c.lines()).filter(|l| {
+            let l = l.trim_start_matches("pub ");
+            l.starts_with("const ")
+                && l.contains(": &str = \"")
+                && !["--hidden", "planner.db", "planner:1:", "Other"]
+                    .iter()
+                    .any(|x| l.contains(&format!("\"{x}\"")))
+        });
+        assert_eq!(consts.count() + 1, seen + 2, "a setting is missing above");
     }
 
     /// A database with the winter chosen.

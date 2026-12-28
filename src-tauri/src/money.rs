@@ -41,7 +41,7 @@ pub struct Desk<'a> {
 
 pub fn desk<'a>(db: &'a Connection, lock: &Lock, now: DateTime<Utc>) -> Result<Desk<'a>, Failure> {
     lock.pass(now)?;
-    money::begin(db, now)?;
+    money::begin(db)?;
     Ok(Desk { db, now })
 }
 
@@ -135,14 +135,17 @@ fn nth(file: &str, n: usize) -> Result<Statement, Failure> {
 }
 
 /// For Today, so without the lock.
-pub fn quick(db: &Connection, today: NaiveDate, now: DateTime<Utc>) -> Result<Quick, Failure> {
-    money::begin(db, now)?;
+pub fn quick(db: &Connection, today: NaiveDate) -> Result<Quick, Failure> {
+    money::begin(db)?;
     Ok(money::quick(db, today)?)
 }
 
-/// Everything of the Money screen and its PIN, for when that is forgotten.
+/// Everything of the Money screen and its PIN, for when that is forgotten. It
+/// also stops syncing: another device would send all of it again, and forgetting
+/// the PIN would be a way around it. The others keep theirs.
 pub fn forget(db: &Connection, lock: &Lock) -> Result<(), Failure> {
     lock.shut();
+    crate::sync::forget(db)?;
     money::clear(db)?;
     store::set_setting(db, crate::lock::WRONG, "")?;
     Ok(store::forget_setting(db, crate::lock::PIN)?)

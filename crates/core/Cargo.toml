@@ -11,9 +11,13 @@ testing = []
 [dependencies]
 chrono.workspace = true
 chrono-tz.workspace = true
+chacha20poly1305.workspace = true
 ego-tree = "0.11.1"
+getrandom = "0.4"
+hkdf.workspace = true
 regex.workspace = true
 rusqlite.workspace = true
 scraper.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true

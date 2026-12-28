@@ -2,7 +2,7 @@ use super::*;
 
 fn db() -> Connection {
     let db = store::open(std::path::Path::new(":memory:"), &store::Key([0; 32])).unwrap();
-    begin(&db, at(0)).unwrap();
+    begin(&db).unwrap();
     db
 }
 fn d(day: &str) -> NaiveDate {

@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use crate::Failure;
 
-pub const PIN: &str = "pin";
+pub use planner_core::sync::PIN;
 pub const WRONG: &str = "pin_wrong";
 const AWAY: TimeDelta = TimeDelta::minutes(1);
 

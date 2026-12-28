@@ -293,9 +293,32 @@ pub fn note(db: &Connection) -> Result<String> {
     Ok(text.optional()?.unwrap_or_default())
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Version {
+    pub at: DateTime<Utc>,
+    pub text: String,
+}
+
+/// What the page said before, the newest first.
+pub fn note_versions(db: &Connection) -> Result<Vec<Version>> {
+    let mut last = note(db)?;
+    let mut old = vec![];
+    for c in changes::of(db, "note", "1")?.into_iter().rev() {
+        let text = c.value.as_str().unwrap_or_default().to_owned();
+        if c.field == "text" && text != last && !text.is_empty() {
+            last.clone_from(&text);
+            old.push(Version { at: c.at, text });
+        }
+    }
+    Ok(old)
+}
+
 pub fn set_note(db: &Connection, text: &str, now: DateTime<Utc>) -> Result<()> {
     store::atomically(db, || {
         let before = json!({ "text": note(db)? });
+        if before["text"] == text {
+            return Ok(());
+        }
         db.execute("INSERT OR REPLACE INTO notes (id, text) VALUES (1, ?1)", [text])?;
         changes::replace_recent(db, "note", "1", now - TimeDelta::minutes(10))?;
         changes::record(db, "note", "1", Some(&before), Some(&json!({ "text": text })), now)

@@ -1,12 +1,15 @@
-//! Every edit the student makes, field by field and in order. Nothing reads
-//! this yet: it is what another device will be sent.
+//! Every edit, field by field and in order. This is what other devices are
+//! sent, and theirs stand here too.
 
 use chrono::{DateTime, TimeDelta, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Result};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Change {
+    /// Its place on this device, which means nothing to another.
+    #[serde(skip)]
     pub seq: i64,
     /// Which laptop or phone it was made on.
     pub device: String,
@@ -30,7 +33,13 @@ pub(crate) const TABLES: &str = "
         item   TEXT NOT NULL,
         field  TEXT NOT NULL,
         value  TEXT NOT NULL     -- JSON
-    );";
+    );
+    CREATE INDEX IF NOT EXISTS changes_at ON changes (at, device);
+    CREATE INDEX IF NOT EXISTS changes_item ON changes (kind, item);";
+
+/// When what a device starts out with is said to be made. Any real edit is
+/// later, also one that another device made long ago.
+pub const BEGINNING: DateTime<Utc> = DateTime::UNIX_EPOCH;
 
 /// Something that isn't an object counts as one with a single field.
 fn fields(of: Option<&Value>) -> Map<String, Value> {
@@ -65,9 +74,15 @@ pub fn record(
 }
 
 fn insert(db: &Connection, kind: &str, item: &str, field: &str, value: &Value, now: DateTime<Utc>) -> Result<()> {
-    // The clock may have been set back since the last edit.
+    // The clock may have been set back since the last edit, or that of another
+    // device may be ahead. What is written after seeing its edit is later.
+    let before = (now == BEGINNING).then(|| BEGINNING + TimeDelta::days(1));
     let last: Option<DateTime<Utc>> = db
-        .query_row("SELECT at FROM changes ORDER BY seq DESC LIMIT 1", [], |r| r.get(0))
+        .query_row(
+            "SELECT at FROM changes WHERE ?1 IS NULL OR at < ?1 ORDER BY at DESC LIMIT 1",
+            [before],
+            |r| r.get(0),
+        )
         .optional()?;
     let at = last.map_or(now, |last| now.max(last + TimeDelta::milliseconds(1)));
     db.execute(
@@ -78,11 +93,11 @@ fn insert(db: &Connection, kind: &str, item: &str, field: &str, value: &Value, n
 }
 
 /// Drops the last change if it was to the same thing and made since then, for
-/// text that is saved while it is typed. Once there is another device, only what
-/// it hasn't been sent may go.
+/// text that is saved while it is typed. If it was sent already, the other
+/// devices keep it as an older version.
 pub fn replace_recent(db: &Connection, kind: &str, item: &str, since: DateTime<Utc>) -> Result<()> {
     db.execute(
-        "DELETE FROM changes WHERE seq = (SELECT max(seq) FROM changes) AND kind = ?1 AND item = ?2 AND at > ?3",
+        "DELETE FROM changes WHERE seq = (SELECT max(seq) FROM changes) AND device = (SELECT id FROM device) AND kind = ?1 AND item = ?2 AND at > ?3",
         params![kind, item, since],
     )?;
     Ok(())
@@ -94,21 +109,48 @@ pub fn forget(db: &Connection, kind: &str) -> Result<()> {
     Ok(())
 }
 
-/// Everything after `seq`, oldest first.
+const COLUMNS: &str = "seq, device, at, kind, item, field, value";
+
+fn change(r: &rusqlite::Row) -> Result<Change> {
+    Ok(Change {
+        seq: r.get(0)?,
+        device: r.get(1)?,
+        at: r.get(2)?,
+        kind: r.get(3)?,
+        item: r.get(4)?,
+        field: r.get(5)?,
+        value: serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or(Value::Null),
+    })
+}
+
+/// Everything after `seq`, in the order it came to this device.
 pub fn since(db: &Connection, seq: i64) -> Result<Vec<Change>> {
-    db.prepare("SELECT seq, device, at, kind, item, field, value FROM changes WHERE seq > ?1 ORDER BY seq")?
-        .query_map([seq], |r| {
-            Ok(Change {
-                seq: r.get(0)?,
-                device: r.get(1)?,
-                at: r.get(2)?,
-                kind: r.get(3)?,
-                item: r.get(4)?,
-                field: r.get(5)?,
-                value: serde_json::from_str(&r.get::<_, String>(6)?).unwrap_or(Value::Null),
-            })
-        })?
+    db.prepare(&format!("SELECT {COLUMNS} FROM changes WHERE seq > ?1 ORDER BY seq"))?
+        .query_map([seq], change)?
         .collect()
+}
+
+/// All that happened to one thing, oldest first.
+pub fn of(db: &Connection, kind: &str, item: &str) -> Result<Vec<Change>> {
+    db.prepare_cached(&format!(
+        "SELECT {COLUMNS} FROM changes WHERE kind = ?1 AND item = ?2 ORDER BY at, device"
+    ))?
+    .query_map([kind, item], change)?
+    .collect()
+}
+
+pub fn device(db: &Connection) -> Result<String> {
+    db.query_row("SELECT id FROM device", [], |r| r.get(0))
+}
+
+/// Writes down a change of another device. `false` if it was here already.
+pub fn receive(db: &Connection, c: &Change) -> Result<bool> {
+    let new = db.execute(
+        "INSERT INTO changes (device, at, kind, item, field, value) SELECT ?1, ?2, ?3, ?4, ?5, ?6
+         WHERE NOT EXISTS (SELECT 1 FROM changes WHERE at = ?2 AND device = ?1)",
+        params![c.device, c.at, c.kind, c.item, c.field, c.value.to_string()],
+    )?;
+    Ok(new == 1)
 }
 
 #[cfg(test)]

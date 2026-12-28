@@ -48,6 +48,16 @@ fn main() {
         "options",
         "set_alerts",
         "open_at_login",
+        "note_versions",
+        "sync_state",
+        "sync_start",
+        "sync_invite",
+        "sync_join",
+        "sync_recover",
+        "sync_now",
+        "sync_devices",
+        "sync_remove",
+        "sync_leave",
         "forget_everything",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(commands)).expect("failed to run tauri-build");

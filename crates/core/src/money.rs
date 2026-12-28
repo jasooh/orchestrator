@@ -350,13 +350,13 @@ pub fn none_on(db: &Connection, day: NaiveDate, on: bool) -> Result<()> {
 }
 
 /// A budget to begin with.
-pub fn begin(db: &Connection, now: DateTime<Utc>) -> Result<()> {
+pub fn begin(db: &Connection) -> Result<()> {
     if !all::<Basics>(db)?.is_empty() {
         return Ok(());
     }
-    edit(db, now, |e| {
-        for name in ["Food", "Dates", "Transport", OTHER] {
-            let id = store::next_id(db)?;
+    // The same on every device, so that it isn't there twice once they sync.
+    edit(db, changes::BEGINNING, |e| {
+        for (id, name) in (1..).zip(["Food", "Dates", "Transport", OTHER]) {
             let name = name.into();
             e.put(&Line { id, name, monthly: 0 })?;
         }

@@ -79,6 +79,7 @@ struct Bench {
     sites: Sites,
     now: DateTime<Utc>,
     lock: Lock,
+    syncing: Syncing,
 }
 
 /// Thursday, 2:10 pm in Waterloo.
@@ -222,6 +223,7 @@ impl Bench {
                 self.sites = Sites::default();
                 self.now = start();
                 self.lock.shut();
+                self.syncing = Syncing::default();
                 Value::Null
             }
             "bench_sites" => {
@@ -341,7 +343,7 @@ impl Bench {
             "unlock_money" => json!(self.lock.open(&db()?, &read::<String>(&args["pin"])?, self.now)?),
             "shut_money" => json!(self.lock.shut()),
             "stay_open" => json!(self.lock.pass(self.now)?),
-            "quick" => json!(money::quick(&db()?, read(&args["today"])?, self.now)?),
+            "quick" => json!(money::quick(&db()?, read(&args["today"])?)?),
             "quick_spend" => {
                 let category = read::<String>(&args["category"])?;
                 json!(planner_core::money::quick_spend(
@@ -393,6 +395,32 @@ impl Bench {
                 open_at_login: false
             }),
             "set_alerts" => json!(set_json(&db()?, notify::PREFS, &read::<Prefs>(&args["alerts"])?)?),
+            "note_versions" => json!(lines::note_versions(&db()?)?),
+            "sync_state" | "sync_start" | "sync_invite" | "sync_join" | "sync_recover" | "sync_now"
+            | "sync_devices" | "sync_remove" | "sync_leave" => {
+                let text = |key: &str| read::<String>(&args[key]);
+                if ["sync_start", "sync_invite", "sync_remove"].contains(&name) {
+                    sync::allowed(&db()?, &self.lock, self.now)?;
+                }
+                let s = sync::Sync {
+                    syncing: &self.syncing,
+                    open: db,
+                    now: || self.now,
+                };
+                tauri::async_runtime::block_on(async {
+                    Ok::<_, Failure>(match name {
+                        "sync_state" => json!(s.state()?),
+                        "sync_start" => json!(s.start(&text("url")?).await?),
+                        "sync_invite" => json!(s.invite().await?),
+                        "sync_join" => json!(s.join(&text("text")?).await?),
+                        "sync_recover" => json!(s.recover(&text("url")?, &text("code")?).await?),
+                        "sync_now" => json!(s.go().await?),
+                        "sync_devices" => json!(s.devices().await?),
+                        "sync_remove" => json!(s.remove_others().await?),
+                        _ => json!(s.leave(read(&args["all"])?).await?),
+                    })
+                })?
+            }
             "forget_everything" => json!(store::clear(&db()?)?),
             "check" => self.check(args)?,
             _ => return Err(Failure::Internal(format!("the bench has no {name}"))),
@@ -439,6 +467,7 @@ fn bench() {
         sites: Sites::default(),
         now: start(),
         lock: Lock::default(),
+        syncing: Syncing::default(),
     };
     for stream in listener.incoming() {
         let _ = answer(&mut bench, &mut stream.unwrap());
@@ -511,6 +540,7 @@ mod random {
             sites: Sites::default(),
             now: start(),
             lock: Lock::default(),
+            syncing: Syncing::default(),
         };
         bench.run("bench_reset", &json!({})).ok().unwrap();
         let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
@@ -810,6 +840,7 @@ mod random {
             sites: Sites::default(),
             now: start(),
             lock: Lock::default(),
+            syncing: Syncing::default(),
         };
         let mut run = |name: &str, args: Value| bench.run(name, &args).map_err(|e| json!(e));
         run("bench_reset", json!({})).unwrap();

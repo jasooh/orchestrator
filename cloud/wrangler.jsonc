@@ -1,0 +1,10 @@
+{
+  "name": "planner",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  // Nothing about requests is kept.
+  "observability": { "enabled": false },
+  "durable_objects": { "bindings": [{ "name": "PLANNER", "class_name": "Planner" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Planner"] }],
+}

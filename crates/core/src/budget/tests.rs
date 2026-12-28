@@ -15,7 +15,7 @@ const TODAY: &str = "02-04";
 /// Winter 2027, a study term, with the amounts of the mockups.
 fn student() -> Connection {
     let db = store::open(std::path::Path::new(":memory:"), &store::Key([0; 32])).unwrap();
-    begin(&db, now()).unwrap();
+    begin(&db).unwrap();
     let account = |name: &str, kind, balance, rate, minimum, due| Act::Account {
         id: None,
         name: name.into(),
@@ -185,10 +185,7 @@ fn paydays_come_every_two_weeks_and_never_on_a_weekend() {
         (d("03-04"), d("02-18"))
     );
     b.basics.payday = Some(d("02-20")); // a Saturday
-    assert_eq!(
-        b.paydays(d("02-04"), d("03-20")),
-        [d("02-19"), d("03-05"), d("03-19")]
-    );
+    assert_eq!(b.paydays(d("02-04"), d("03-20")), [d("02-19"), d("03-05"), d("03-19")]);
     assert_eq!(b.next_payday(d("02-19")), d("03-05"));
     b.basics.payday = Some(d("02-21")); // a Sunday
     assert_eq!(
@@ -518,7 +515,7 @@ fn the_calendar_tells_no_names_or_amounts() {
 #[test]
 fn a_new_planner_has_figures_too() {
     let db = store::open(std::path::Path::new(":memory:"), &store::Key([0; 32])).unwrap();
-    begin(&db, now()).unwrap();
+    begin(&db).unwrap();
     for day in d("01-01").iter_days().take(800) {
         let v = Books::read(&db).unwrap().view(day);
         assert_eq!((v.left, v.debt.now, v.debt.planned.months), (0, 0, 0));

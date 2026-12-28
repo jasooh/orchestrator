@@ -55,6 +55,16 @@
     "allow-options",
     "allow-set-alerts",
     "allow-open-at-login",
+    "allow-note-versions",
+    "allow-sync-state",
+    "allow-sync-start",
+    "allow-sync-invite",
+    "allow-sync-join",
+    "allow-sync-recover",
+    "allow-sync-now",
+    "allow-sync-devices",
+    "allow-sync-remove",
+    "allow-sync-leave",
     "allow-forget-everything"
   ]
 }
