@@ -1,13 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { phone } from "./phone.ts";
 
 export type Trouble = "Offline" | "Address" | "InUse" | "Invitation" | "Code" | "Removed" | "Damaged" | "Newer" | "TooBig";
 export type State = { on: boolean; url: string | null; last: string | null; trouble: Trouble | null };
 export type Device = { name: string; seen: number; me: boolean };
 
-/** The same screens run on both, and the phone lacks what only a laptop can do. */
-export const onPhone = /Android/.test(navigator.userAgent);
-export const thisOne = onPhone ? "phone" : "laptop";
+export const thisOne = phone ? "phone" : "laptop";
 
 export const troubles: Record<Trouble, string> = {
   Offline: "No connection",
@@ -28,6 +27,12 @@ export const sync = {
   /** Text for a QR code. */
   invite: () => invoke<string>("sync_invite"),
   join: (text: string) => invoke("sync_join", { text }),
+  /** What the camera reads from the laptop's screen. */
+  scan: async () => {
+    const { camera } = await invoke<{ camera: string }>("plugin:barcode-scanner|request_permissions");
+    if (camera !== "granted") throw { reason: "Camera" };
+    return (await invoke<{ content: string }>("plugin:barcode-scanner|scan", { formats: ["QR_CODE"], windowed: false })).content;
+  },
   recover: (url: string, code: string) => invoke("sync_recover", { url, code }),
   now: () => invoke<boolean>("sync_now"),
   devices: () => invoke<Device[]>("sync_devices"),

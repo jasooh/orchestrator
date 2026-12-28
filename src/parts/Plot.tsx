@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { between, monthDay } from "../dates.ts";
+import { phone } from "../phone.ts";
 import { about } from "../money.ts";
 
 type Point = [day: string, cents: number];
@@ -7,7 +8,7 @@ export type Series = { name: string; points: Point[]; look?: "dash" | "light"; a
 type Band = { from: string; to: string; title: string; text: string; on?: boolean; press?: () => void; bad?: string };
 type Props = { label: string; height: number; series: Series[]; ticks: [day: string, text: string][]; bands?: Band[]; cells?: boolean };
 
-const LEFT = 48,
+const LEFT = phone ? 46 : 48,
   BOTTOM = 24;
 const steps = [1, 2, 2.5, 5, 10];
 
@@ -71,11 +72,13 @@ export const Plot = ({ label, height, series, ticks, bands = [], cells }: Props)
           type="button"
           aria-pressed={!!b.on}
           onClick={b.press}
-          className={`absolute top-0 flex flex-col overflow-hidden border-l border-line px-2 pt-0.5 text-left whitespace-nowrap focus-visible:-outline-offset-2 ${b.on ? "bg-row" : "hover:bg-row"}`}
+          className={`absolute top-0 flex flex-col overflow-hidden border-l border-line px-2 pt-0.5 text-left phone:px-px whitespace-nowrap focus-visible:-outline-offset-2 ${b.on ? "bg-row" : "hover:bg-row"}`}
           style={{ left: x(b.from), width: x(b.to) - x(b.from), height: height - BOTTOM }}
         >
-          <span className="block truncate font-semibold">{b.title}</span>
-          <span className={`block truncate text-[14px] ${b.bad ? "font-semibold text-alert" : "text-mid"}`}>{b.bad ?? b.text}</span>
+          <span className="block truncate font-semibold phone:text-[12px]">{b.title}</span>
+          <span className={`block truncate text-[14px] phone:text-[12px] ${b.bad ? "font-semibold text-alert" : "text-mid"}`}>
+            {b.bad ?? b.text}
+          </span>
         </button>
       ))}
       <svg role="img" aria-label={label} className="pointer-events-none absolute inset-0 size-full overflow-visible text-[13px]">
@@ -138,7 +141,7 @@ export const Plot = ({ label, height, series, ticks, bands = [], cells }: Props)
 };
 
 export const Legend = ({ of }: { of: Series[] }) => (
-  <div className="flex gap-5 text-[14px] text-mid">
+  <div className="flex flex-wrap gap-x-5 gap-y-1 text-[14px] text-mid">
     {of.map((s) => (
       <span key={s.name} className="flex items-center gap-1.5">
         <svg aria-hidden viewBox="0 0 18 4" className="h-1 w-[18px]">

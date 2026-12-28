@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { Button } from "../../components/ui/button.tsx";
 import { between, monthDay } from "../../dates.ts";
 import { about, exact, money } from "../../money.ts";
-import { Heading, Figure } from "../../parts/Shell.tsx";
+import { phone } from "../../phone.ts";
+import { Heading, Figure, SlantBar } from "../../parts/Shell.tsx";
 import { usePlanner } from "../../state.tsx";
 import { Bar, Cash, useMoney } from "./parts.tsx";
 import { Select } from "../../parts/fields.tsx";
@@ -14,24 +15,64 @@ const Line = ({ name, children }: { name: string; children: React.ReactNode }) =
   </div>
 );
 
+const Lines = () => {
+  const { view } = useMoney();
+  return (
+    <>
+      <Line name="In chequing">{exact(view.chequing)}</Line>
+      <Line name={`Bills before ${monthDay(view.payday)}`}>{exact(-view.due)}</Line>
+      {view.aside > 0 && <Line name="Set aside">{exact(-view.aside)}</Line>}
+      <Line name="Term savings">{exact(view.savings)}</Line>
+    </>
+  );
+};
+
+// Never more than there is.
+const big = (left: number) => <span className={left < 0 ? "text-alert" : ""}>{about(left < 0 ? left : Math.floor(left / 100) * 100)}</span>;
+
+/** What the phone has at the bottom of Money. */
+export const LeftBar = ({ press }: { press: () => void }) => {
+  const { view } = useMoney();
+  return (
+    <SlantBar big={big(view.left)} action="Calculator" press={press}>
+      <strong className="block font-semibold">Left to spend</strong>
+      <span className="text-mid">until {monthDay(view.payday)}</span>
+    </SlantBar>
+  );
+};
+/** And after the overview. */
+export const Below = () => (
+  <>
+    <section aria-label="Left to spend">
+      <h2 className="head mb-2">Left to spend</h2>
+      <Lines />
+    </section>
+    <CardDebt />
+  </>
+);
+
 export const Panel = () => {
   const { view } = useMoney();
-  const cards = view.accounts.filter((a) => a.kind === "card");
-  const paid = view.debt.most - view.debt.now;
-  // Never more than there is.
-  const big = view.left < 0 ? about(view.left) : about(Math.floor(view.left / 100) * 100);
   return (
     <>
       <section aria-label="Left to spend">
-        <Figure label="Left to spend" big={<span className={view.left < 0 ? "text-alert" : ""}>{big}</span>}>
+        <Figure label="Left to spend" big={big(view.left)}>
           <strong className="font-semibold">Until {monthDay(view.payday)}</strong>
         </Figure>
-        <Line name="In chequing">{exact(view.chequing)}</Line>
-        <Line name={`Bills before ${monthDay(view.payday)}`}>{exact(-view.due)}</Line>
-        {view.aside > 0 && <Line name="Set aside">{exact(-view.aside)}</Line>}
-        <Line name="Term savings">{exact(view.savings)}</Line>
+        <Lines />
       </section>
       <Calculator />
+      <CardDebt />
+    </>
+  );
+};
+
+const CardDebt = () => {
+  const { view } = useMoney();
+  const cards = view.accounts.filter((a) => a.kind === "card");
+  const paid = view.debt.most - view.debt.now;
+  return (
+    <>
       {cards.length > 0 && (
         <section aria-label="Card debt" className="mt-9">
           <Heading className="mb-3" side={<strong className="font-semibold">{exact(view.debt.now)}</strong>}>
@@ -59,7 +100,7 @@ export const Panel = () => {
   );
 };
 
-const Calculator = () => {
+export const Calculator = () => {
   const { view, act, failed } = useMoney();
   const { now, say } = usePlanner();
   const [price, setPrice] = useState<number | null>(0);
@@ -82,8 +123,8 @@ const Calculator = () => {
   const into = category || (lines.includes("Other") ? "Other" : lines[0]) || "";
   const clear = () => setPrice(0);
   return (
-    <section aria-label="Purchase calculator" className="mt-6">
-      <h2 className="head mb-2.5">Purchase calculator</h2>
+    <section aria-label="Purchase calculator" className="mt-6 phone:mt-0">
+      {!phone && <h2 className="head mb-2.5">Purchase calculator</h2>}
       <Cash label="Price" before="Price $" cents={cents} onType={setPrice} className="h-11" />
       {cents > 0 && (
         <>

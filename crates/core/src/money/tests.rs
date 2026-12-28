@@ -458,7 +458,7 @@ fn what_repeats_is_suggested_once() {
 fn quick_spending_leaves_chequing_and_can_be_taken_back() {
     let db = db();
     let id = account(&db, "Chequing", Kind::Chequing, 50_000);
-    let spent = quick_spend(&db, 1250, "Food", d("02-04"), at(2)).unwrap();
+    let spent = quick_spend(&db, "", 1250, "Food", d("02-04"), at(2)).unwrap();
     assert_eq!(balance(&db, id), 48_750);
     let q = quick(&db, d("02-04")).unwrap();
     assert_eq!(q.lines, ["Food", "Dates", "Transport", "Other"]);
@@ -475,7 +475,7 @@ fn quick_spending_leaves_chequing_and_can_be_taken_back() {
     assert_eq!(all::<Entry>(&db).unwrap().len(), 1);
     // Each time it is the new one, whatever is there already.
     for cents in 1..20 {
-        let new = quick_spend(&db, cents, "Food", d("02-04"), at(70)).unwrap();
+        let new = quick_spend(&db, "", cents, "Food", d("02-04"), at(70)).unwrap();
         assert_eq!(one::<Entry>(&db, new).unwrap().unwrap().cents, -cents);
     }
 }
@@ -499,9 +499,40 @@ fn what_was_logged_is_found_in_whichever_account_paid() {
     let db = db();
     let chequing = account(&db, "Chequing", Kind::Chequing, 50_000);
     let card = account(&db, "Card", Kind::Card, 0);
-    quick_spend(&db, 1250, "Dates", d("02-04"), at(2)).unwrap();
+    quick_spend(&db, "", 1250, "Dates", d("02-04"), at(2)).unwrap();
     bring(&db, card, &[row("02-05", "BAO SANDWICH", -1250)]);
     assert_eq!((balance(&db, chequing), balance(&db, card)), (50_000, -1250));
     let entries = all::<Entry>(&db).unwrap();
     assert_eq!((entries.len(), entries[0].category.as_deref()), (1, Some("Dates")));
+}
+
+#[test]
+fn quick_buttons_have_no_made_up_amounts_and_can_be_changed() {
+    let db = db();
+    begin(&db).unwrap();
+    let first = quick(&db, d("02-04")).unwrap();
+    assert_eq!(first.buttons.len(), 4);
+    assert!(first
+        .buttons
+        .iter()
+        .all(|b| b.cents == 0 && first.lines.contains(&b.category)));
+    let b = |name: &str, cents| Button {
+        name: name.into(),
+        cents,
+        category: "Food".into(),
+    };
+    set_buttons(
+        &db,
+        &[b(" Coffee ", 425), b("  ", 100), b("Bagel", -5), b(&"x".repeat(40), 0)],
+    )
+    .unwrap();
+    let now = quick(&db, d("02-04")).unwrap().buttons;
+    let names: Vec<_> = now.iter().map(|b| (b.name.as_str(), b.cents)).collect();
+    assert_eq!(names, [("Coffee", 425), ("Bagel", 0), (&"x".repeat(12), 0)]);
+    // None is a choice too.
+    set_buttons(&db, &[]).unwrap();
+    assert!(quick(&db, d("02-04")).unwrap().buttons.is_empty());
+
+    quick_spend(&db, "Coffee", 425, "Food", d("02-04"), at(2)).unwrap();
+    assert_eq!(all::<Entry>(&db).unwrap()[0].name, "Coffee");
 }

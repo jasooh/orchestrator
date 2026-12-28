@@ -1,13 +1,15 @@
 import { useState } from "react";
 import type { Entry } from "../api.ts";
 import { siteNames } from "../api.ts";
-import { between, full, long, near, over, plus, since } from "../dates.ts";
+import { between, full, long, monthDay, weekday, near, over, plus, short, since } from "../dates.ts";
 import { Add } from "../parts/Add.tsx";
 import { DayList } from "../parts/DayList.tsx";
-import { Figure, Heading, Screen, ToCalendar } from "../parts/Shell.tsx";
+import { QuickBar } from "../parts/QuickBar.tsx";
+import { Figure, Heading, Screen, ToCalendar, ToSettings } from "../parts/Shell.tsx";
 import { Spend } from "../parts/Spend.tsx";
 import { Name, Tick } from "../parts/Tick.tsx";
 import { Button } from "../components/ui/button.tsx";
+import { phone } from "../phone.ts";
 import { useDays, useEntries, usePlanner } from "../state.tsx";
 import { examName, needsDate, place, updateText, worth } from "../words.ts";
 
@@ -34,6 +36,7 @@ export const Today = () => {
   const left = mustDo.filter((e) => !e.done).length;
   const out = saved.sources.filter((s) => s.problem === "SignedOut");
 
+  const exam = dated.find((e) => e.test && !over(e.when!, now));
   const today = useDays(now.day, now.day)?.[0].items ?? [];
   const ahead = today.filter(
     (i) => !i.done && (i.start ? (i.end ?? i.start) > now.time : i.kind === "event" || i.kind === "date" || i.kind === "money"),
@@ -43,11 +46,26 @@ export const Today = () => {
   const rest = first < 0 ? [] : ahead.filter((i, n) => n >= first || i.kind !== "free");
 
   return (
-    <Screen title={long(now.day)} actions={<Add />} panel={<Panel />}>
-      <section className="grid shrink-0 grid-cols-[minmax(140px,36%)_minmax(0,1fr)] items-center gap-12 max-[1300px]:gap-6 rounded-box border border-line px-5 py-4">
+    <Screen
+      title={phone ? `${weekday(now.day)}, ${monthDay(now.day)}` : long(now.day)}
+      actions={
+        phone ? (
+          <>
+            <ToSettings />
+            <Add />
+          </>
+        ) : (
+          <Add />
+        )
+      }
+      panel={<Panel />}
+      below={null}
+      bar={<QuickBar />}
+    >
+      <section className="grid shrink-0 grid-cols-[minmax(140px,36%)_minmax(0,1fr)] items-center gap-12 max-[1300px]:gap-6 rounded-box border border-line px-5 py-4 phone:block phone:border-0 phone:p-0">
         <div>
           <div className="flex items-baseline gap-2.5">
-            <span className="big text-[76px]">{left}</span>
+            <span className="big text-[76px] phone:text-[60px]">{left}</span>
             <span className="text-[17px] font-semibold">left today</span>
           </div>
           <div
@@ -61,14 +79,14 @@ export const Today = () => {
             />
           </div>
         </div>
-        <div className="min-w-0">
+        <div className="min-w-0 phone:mt-5">
           <h2 className="head mb-1.5">Rest of day</h2>
           {rest.length ? <DayList items={rest} urgent wide /> : <p className="flex h-[34px] items-center text-mid">Free</p>}
         </div>
       </section>
 
       {(soon.length > 0 || out.length > 0 || nextTerm) && (
-        <section aria-label="To do" className="mt-[26px]">
+        <section aria-label="To do" className="mt-[26px] phone:mt-5">
           <h2 className="head mb-2">To do</h2>
           {soon.map((e) => {
             const red = !e.done && e.when!.day <= now.day;
@@ -84,29 +102,49 @@ export const Today = () => {
             );
           })}
           {nextTerm && (
-            <div className="mb-1 flex min-h-[52px] items-center rounded bg-row py-1 pr-2 pl-[47px]">
+            <div className="mb-1 flex min-h-[52px] items-center rounded bg-row py-1 pr-2 pl-[47px] phone:pl-[51px]">
               <div className="min-w-0 flex-1">
                 <span className="block font-semibold">{nextTerm}</span>
                 <span className="block text-[14px] text-mid">Courses</span>
               </div>
-              <Button size="small" onClick={setup}>
-                Choose
-              </Button>
+              {phone ? (
+                <span className="px-1 text-mid">On laptop</span>
+              ) : (
+                <Button size="small" onClick={setup}>
+                  Choose
+                </Button>
+              )}
             </div>
           )}
           {out.map((s) => (
-            <div key={s.site} className="mb-1 flex min-h-[52px] items-center rounded bg-row py-1 pr-2 pl-[47px]">
+            <div key={s.site} className="mb-1 flex min-h-[52px] items-center rounded bg-row py-1 pr-2 pl-[47px] phone:pl-[51px]">
               <div className="min-w-0 flex-1">
                 <span className="block font-semibold">{siteNames[s.site]} sign-in</span>
                 <span className="block text-[14px] text-mid">
                   {s.checked ? `Last checked ${since(s.checked, now.day)}` : "Not checked"}
                 </span>
               </div>
-              <Button size="small" disabled={!!signingIn} onClick={() => void signIn(s.site)}>
-                Sign in
-              </Button>
+              {phone ? (
+                <span className="px-1 text-mid">On laptop</span>
+              ) : (
+                <Button size="small" disabled={!!signingIn} onClick={() => void signIn(s.site)}>
+                  Sign in
+                </Button>
+              )}
             </div>
           ))}
+        </section>
+      )}
+
+      {phone && exam && (
+        <section aria-label="Next exam" className="mt-5 flex min-h-[50px] shrink-0 items-center justify-between gap-4 border-y border-line">
+          <div className="min-w-0">
+            <Name entry={exam} className="block" text={examName(exam)} />
+            <span className="block truncate text-[14px] text-mid">
+              {[full(exam.when!, now.day), place(exam)].filter(Boolean).join(", ")}
+            </span>
+          </div>
+          <span className="shrink-0 font-semibold">{examIn(exam, now.day)}</span>
         </section>
       )}
 
@@ -133,9 +171,31 @@ export const Today = () => {
   );
 };
 
+const examIn = (e: Entry, today: string) => {
+  const days = between(today, e.when!.day);
+  return days === 0 ? "Today" : days === 1 ? "1 day" : `${days} days`;
+};
+
 const Rows = ({ entries, keep }: { entries: Entry[]; keep: (id: string) => () => void }) => {
   const { now } = usePlanner();
   if (!entries.length) return <p className="flex h-[41px] items-center border-t border-line text-mid">Nothing due</p>;
+  if (phone)
+    return (
+      <ul>
+        {entries.map((e) => (
+          <li key={e.id} className="flex min-h-[52px] items-center border-t border-line">
+            <div className="-ml-[13px] shrink-0">
+              <Tick entry={e} onTick={keep(e.id)} />
+            </div>
+            <div className="ml-0.5 min-w-0 flex-1">
+              <Name entry={e} className="block" />
+              <span className="block truncate text-[14px] text-mid">{[e.course, worth(e)].filter(Boolean).join(", ")}</span>
+            </div>
+            <span className="ml-4 whitespace-nowrap text-mid">{short(e.when!.day, now.day)}</span>
+          </li>
+        ))}
+      </ul>
+    );
   return (
     <ul>
       {entries.map((e) => (
@@ -160,7 +220,6 @@ const Panel = () => {
   const { saved, now, go } = usePlanner();
   const { dated, undated } = useEntries();
   const exam = dated.find((e) => e.test && !over(e.when!, now));
-  const days = exam && between(now.day, exam.when!.day);
   const missing = undated.filter((e) => needsDate(e, now));
   const names = missing.map((e) => e.title || e.course).slice(0, 3);
   // Questions have a line of their own.
@@ -168,7 +227,7 @@ const Panel = () => {
   return (
     <>
       {exam && (
-        <Figure label="Next exam" big={days === 0 ? "Today" : days === 1 ? "1 day" : `${days} days`}>
+        <Figure label="Next exam" big={examIn(exam, now.day)}>
           <strong className="block truncate font-semibold">{examName(exam)}</strong>
           <span className="block text-mid">{[full(exam.when!, now.day), place(exam)].filter(Boolean).join(", ")}</span>
         </Figure>

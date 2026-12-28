@@ -11,7 +11,7 @@ export const doing = [
 ] as const satisfies readonly (readonly [Doing, string])[];
 
 const Sure = ({ name, on, turn, counted }: { name: string; on: boolean; turn: (on: boolean) => void; counted?: number }) => (
-  <label className="flex min-h-[41px] items-center gap-3 border-t border-line">
+  <label className="flex min-h-[41px] items-center gap-3 border-t phone:min-h-11 border-line">
     <span className="flex-1">{name}</span>
     {counted !== undefined && !on && <span className="text-[14px] font-semibold text-alert">{about(counted)} counted</span>}
     <Switch checked={on} onCheckedChange={turn} />

@@ -7,6 +7,7 @@ import { Switch } from "../components/ui/switch.tsx";
 import { clock, inWaterloo, since } from "../dates.ts";
 import { money } from "../money.ts";
 import { Select } from "../parts/fields.tsx";
+import { phone } from "../phone.ts";
 import { Figure, Screen } from "../parts/Shell.tsx";
 import { usePlanner } from "../state.tsx";
 import { ChangePin } from "./money/ChangePin.tsx";
@@ -51,6 +52,22 @@ const stopOf = (b: Before) => {
   return exact >= 0 ? exact : stops.findIndex(([, s]) => s !== "evening" && s.minutes <= b.minutes);
 };
 
+const Ticks = ({ className = "" }: { className?: string }) => (
+  <div aria-hidden className={`relative h-4 text-[12px] text-mid ${className}`}>
+    {ticks.map(([i, t]) => (
+      <span
+        key={i}
+        className="absolute whitespace-nowrap"
+        style={
+          i === 0 ? { left: 0 } : i === 19 ? { right: 0 } : { left: `calc(8px + (100% - 16px) * ${i / 19})`, transform: "translateX(-50%)" }
+        }
+      >
+        {t}
+      </span>
+    ))}
+  </div>
+);
+
 const count = (time: string) => +time.slice(0, 2) * 60 + +time.slice(3, 5);
 const time = (n: number) => `${String(Math.floor(n / 60) % 24).padStart(2, "0")}:${String(n % 60).padStart(2, "0")}:00`;
 
@@ -58,7 +75,7 @@ const time = (n: number) => `${String(Math.floor(n / 60) % 24).padStart(2, "0")}
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 export const Settings = () => {
-  const { saved, say, guard } = usePlanner();
+  const { saved, say, guard, go } = usePlanner();
   const [base, setBase] = useState<Prefs | null>(null);
   const [now, setNow] = useState<Prefs | null>(null);
   const [login, setLogin] = useState(false);
@@ -97,28 +114,12 @@ export const Settings = () => {
   const put = (o: Partial<Prefs>) => setNow((n) => n && { ...n, ...o });
 
   return (
-    <Screen title="Settings" panel={<Panel login={login} setLogin={setLogin} />}>
+    <Screen title="Settings" panel={<Panel login={login} setLogin={setLogin} />} close={() => go("today")}>
       {now && (
         <>
           <div className="flex shrink-0 items-end gap-6 pb-2">
             <h2 className="head w-[318px] shrink-0 max-[1300px]:w-[210px]">Alerts</h2>
-            <div aria-hidden className="relative h-4 flex-1 text-[12px] text-mid">
-              {ticks.map(([i, t]) => (
-                <span
-                  key={i}
-                  className="absolute whitespace-nowrap"
-                  style={
-                    i === 0
-                      ? { left: 0 }
-                      : i === 19
-                        ? { right: 0 }
-                        : { left: `calc(8px + (100% - 16px) * ${i / 19})`, transform: "translateX(-50%)" }
-                  }
-                >
-                  {t}
-                </span>
-              ))}
-            </div>
+            {!phone && <Ticks className="flex-1" />}
           </div>
           <Times name="Assignments" value={now.assignment.map((minutes) => ({ minutes }))} set={(v) => put({ assignment: v.map(plain) })} />
           <Times name="Worth 15% or more" value={now.heavy.map((minutes) => ({ minutes }))} set={(v) => put({ heavy: v.map(plain) })} />
@@ -200,8 +201,12 @@ const Times = ({ name, value, evening, set }: TimesProps) => {
   };
   const free = [8, 14, 3, 9, 16, 5].find((i) => !at.includes(i));
   return (
-    <div role="group" aria-label={name} className="flex min-h-[85px] shrink-0 items-center gap-6 border-t border-line">
-      <div className="w-[318px] shrink-0 py-2.5 max-[1300px]:w-[210px]">
+    <div
+      role="group"
+      aria-label={name}
+      className="flex min-h-[85px] shrink-0 items-center gap-6 border-t border-line phone:flex-col phone:items-stretch phone:gap-0 phone:pb-2.5"
+    >
+      <div className="w-[318px] shrink-0 py-2.5 max-[1300px]:w-[210px] phone:w-full phone:pb-0">
         <div className="flex min-h-7 items-center justify-between">
           <span className="font-semibold">{name}</span>
           {at.length < MOST && (
@@ -219,7 +224,7 @@ const Times = ({ name, value, evening, set }: TimesProps) => {
               <button
                 type="button"
                 aria-label={`Remove ${stops[i][0]}, ${name}`}
-                className="flex h-7 w-7 items-center justify-center text-mid hover:text-ink focus-visible:-outline-offset-2"
+                className="relative flex h-7 w-7 items-center justify-center text-mid phone:after:absolute phone:after:-inset-2 hover:text-ink focus-visible:-outline-offset-2"
                 onClick={() => put(at.filter((x) => x !== i))}
               >
                 <svg aria-hidden viewBox="0 0 10 10" className="size-2.5 fill-none stroke-current stroke-[1.3]">
@@ -231,7 +236,7 @@ const Times = ({ name, value, evening, set }: TimesProps) => {
           {!at.length && <span className="text-mid">Off</span>}
         </div>
       </div>
-      <div className="flex-1">
+      <div className="flex-1 phone:flex-none">
         <Slider
           key={at.length}
           names={at.map((_, i) => `${name}, time ${i + 1}`)}
@@ -243,6 +248,7 @@ const Times = ({ name, value, evening, set }: TimesProps) => {
           value={at}
           onValueChange={slide}
         />
+        {phone && <Ticks />}
       </div>
     </div>
   );
@@ -250,12 +256,12 @@ const Times = ({ name, value, evening, set }: TimesProps) => {
 
 type ClockProps = { name: string; text: string; on: boolean; turn: (on: boolean) => void; children: React.ReactNode };
 const Clock = ({ name, text, on, turn, children }: ClockProps) => (
-  <div className="flex min-h-[63px] shrink-0 items-center gap-6 border-t border-line">
-    <div className="w-[318px] shrink-0 leading-[1.35] max-[1300px]:w-[210px]">
+  <div className="flex min-h-[63px] shrink-0 items-center gap-6 border-t border-line phone:flex-wrap phone:gap-x-4 phone:gap-y-0 phone:pt-3">
+    <div className="w-[318px] shrink-0 leading-[1.35] max-[1300px]:w-[210px] phone:w-auto phone:flex-1">
       <span className="block font-semibold">{name}</span>
       <span className="text-[14px] text-mid">{text}</span>
     </div>
-    <div className={`flex-1 ${on ? "" : "opacity-40"}`}>{children}</div>
+    <div className={`flex-1 phone:order-last phone:basis-full ${on ? "" : "opacity-40"}`}>{children}</div>
     <Switch checked={on} onCheckedChange={turn} aria-label={name} />
   </div>
 );
@@ -276,12 +282,15 @@ export const Sections = ({ heading = "Sections" }: { heading?: string }) => {
     <section aria-label="Sections" className="mt-10 shrink-0 pb-4">
       <h2 className="head mb-2">{heading}</h2>
       {saved.sections.map((s) => (
-        <label key={`${s.course} ${s.kind}`} className="flex min-h-14 items-center gap-6 border-t border-line">
-          <span className="flex-1">
+        <label
+          key={`${s.course} ${s.kind}`}
+          className="flex min-h-14 items-center gap-6 border-t border-line phone:flex-wrap phone:gap-1.5 phone:py-2.5"
+        >
+          <span className="flex-1 phone:basis-full">
             <span className="font-semibold">{s.course}</span> <span className="text-mid">{s.kind}</span>
           </span>
           <Select
-            className="w-[340px] max-[1300px]:w-[270px]"
+            className="w-[340px] max-[1300px]:w-[270px] phone:w-full"
             value={s.chosen ?? ""}
             onChange={(e) => void attempt(() => api.section(s.course, s.kind, e.target.value || null))}
           >
@@ -310,7 +319,9 @@ const Panel = ({ login, setLogin }: { login: boolean; setLogin: (on: boolean) =>
   return (
     <>
       <Figure label="Last checked" big={checked ? since(checked, now.day) : "Never"}>
-        {next && next.day === now.day && next.time > now.time && <strong className="font-semibold">Next at {clock(next.time)}</strong>}
+        {!phone && next && next.day === now.day && next.time > now.time && (
+          <strong className="font-semibold">Next at {clock(next.time)}</strong>
+        )}
       </Figure>
       <section aria-label="Accounts">
         <h2 className="head mb-3">Accounts</h2>
@@ -323,7 +334,9 @@ const Panel = ({ login, setLogin }: { login: boolean; setLogin: (on: boolean) =>
                 {siteNames[site]}
                 {s && out && <span className="block text-[14px] font-normal text-alert">Expired</span>}
               </span>
-              {out ? (
+              {phone ? (
+                !out && <span className="font-semibold">Connected</span>
+              ) : out ? (
                 <Button variant="solid" size="small" className="my-1.5" disabled={!!signingIn} onClick={() => void signIn(site)}>
                   Sign in
                 </Button>
@@ -341,23 +354,27 @@ const Panel = ({ login, setLogin }: { login: boolean; setLogin: (on: boolean) =>
             <span className="block font-semibold">{saved.semester?.name}</span>
             <span className="block text-[14px] text-mid">{saved.courses.join(", ")}</span>
           </div>
-          <button type="button" className="link reach" onClick={setup}>
-            Change
-          </button>
+          {!phone && (
+            <button type="button" className="link reach" onClick={setup}>
+              Change
+            </button>
+          )}
         </div>
       </section>
       <Devices />
-      <section aria-label="This Mac" className="mt-7">
-        <h2 className="head mb-3">This Mac</h2>
-        <label className="flex min-h-[46px] items-center border-t border-rule font-semibold">
-          <span className="flex-1">Open at login</span>
-          <Switch
-            checked={login}
-            onCheckedChange={async (on) => {
-              if (await attempt(() => api.openAtLogin(on).then(() => {}))) setLogin(on);
-            }}
-          />
-        </label>
+      <section aria-label={phone ? "This phone" : "This Mac"} className="mt-7">
+        <h2 className="head mb-3">{phone ? "This phone" : "This Mac"}</h2>
+        {!phone && (
+          <label className="flex min-h-[46px] items-center border-t border-rule font-semibold">
+            <span className="flex-1">Open at login</span>
+            <Switch
+              checked={login}
+              onCheckedChange={async (on) => {
+                if (await attempt(() => api.openAtLogin(on).then(() => {}))) setLogin(on);
+              }}
+            />
+          </label>
+        )}
         {pin && (
           <div className="flex min-h-[46px] items-center border-t border-rule">
             <span className="flex-1 font-semibold">Money PIN</span>

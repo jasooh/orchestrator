@@ -17,6 +17,11 @@ const calendar = async () => {
 const day = (page: Page, name: string) => page.getByRole("button", { name: new RegExp(`^\\w+, ${name}(,|$)`) });
 const daysWith = (page: Page, title: string) =>
   page.locator("[data-day]", { hasText: title }).evaluateAll((all) => all.map((e) => (e as HTMLElement).dataset.day!.slice(5)));
+/** The month follows the list a moment later. */
+const daysAre = async (page: Page, title: string, days: string[]) => {
+  for (let i = 0; i < 40 && String(await daysWith(page, title)) !== String(days); i++) await page.waitForTimeout(50);
+  assert.deepEqual(await daysWith(page, title), days);
+};
 
 test("typing a weekly event", async () => {
   const { page, wrong } = await calendar();
@@ -24,7 +29,7 @@ test("typing a weekly event", async () => {
   await page.getByLabel("New event").fill("Volleyball 7 pm weekly");
   await page.keyboard.press("Enter");
   await page.getByLabel("Event: Volleyball 7 pm weekly").waitFor();
-  assert.deepEqual(await daysWith(page, "Volleyball"), ["02-11", "02-18", "02-25"]);
+  await daysAre(page, "Volleyball", ["02-11", "02-18", "02-25"]);
   // The next one can be typed at once.
   const next = page.getByLabel("New event");
   assert.equal(await next.inputValue(), "");
@@ -38,14 +43,14 @@ test("typing a weekly event", async () => {
   await page.getByLabel("Event: Volleyball 7 pm weekly").fill("");
   await page.keyboard.press("Tab");
   await page.getByLabel("Event: Volleyball 7 pm weekly").waitFor({ state: "detached" });
-  assert.deepEqual(await daysWith(page, "Volleyball"), []);
+  await daysAre(page, "Volleyball", []);
   await page.getByRole("button", { name: "Undo" }).click();
   await page.getByLabel("Event: Volleyball 7 pm weekly").waitFor();
-  assert.deepEqual(await daysWith(page, "Volleyball"), ["02-11", "02-18", "02-25"]);
+  await daysAre(page, "Volleyball", ["02-11", "02-18", "02-25"]);
 
   await page.getByRole("button", { name: "Skip Volleyball 7 pm weekly on Feb 11" }).click();
   await page.waitForFunction(() => !document.querySelector('[data-day="2027-02-11"]')!.textContent!.includes("Volleyball"));
-  assert.deepEqual(await daysWith(page, "Volleyball"), ["02-18", "02-25"]);
+  await daysAre(page, "Volleyball", ["02-18", "02-25"]);
   assert.deepEqual(wrong, []);
 });
 
@@ -56,7 +61,7 @@ test("editing one from a later week keeps its first day", async () => {
   await page.getByLabel("Event: Climbing 6 pm weekly").fill("Climbing 8 pm weekly");
   await page.keyboard.press("Enter");
   await page.getByRole("region", { name: "Day" }).getByText("8:00").waitFor();
-  assert.deepEqual(await daysWith(page, "Climbing"), ["02-04", "02-11", "02-18", "02-25"]);
+  await daysAre(page, "Climbing", ["02-04", "02-11", "02-18", "02-25"]);
 });
 
 test("escape leaves the text as it was", async () => {

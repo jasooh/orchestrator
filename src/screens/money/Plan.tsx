@@ -3,6 +3,7 @@ import { monthDay, plus } from "../../dates.ts";
 import { about } from "../../money.ts";
 import { Input } from "../../parts/fields.tsx";
 import { Legend, Plot, type Series } from "../../parts/Plot.tsx";
+import { phone } from "../../phone.ts";
 import { Typed, written } from "../../parts/Typed.tsx";
 import { usePlanner } from "../../state.tsx";
 import { Bar, Box, Cash, Row, useMoney } from "./parts.tsx";
@@ -32,16 +33,16 @@ export const Plan = () => {
           bands={view.terms.map((t, i) => ({
             from: firstDay(t.code),
             to: view.terms[i + 1] ? firstDay(view.terms[i + 1].code) : plus(view.curve.at(-1)!.day, 1),
-            title: t.name,
-            text: names[t.plan.doing] + (t.planned ? "" : ", guess"),
-            bad: t.planned && t.short > 0 ? `${about(t.short)} short` : undefined,
+            title: phone ? t.name.replace(/^(Fall|...)\w* ..(..)$/, "$1 $2") : t.name,
+            text: names[t.plan.doing] + (t.planned || phone ? "" : ", guess"),
+            bad: t.planned && t.short > 0 ? (phone ? "Short" : `${about(t.short)} short`) : undefined,
             on: t.code === term.code,
             press: () => setCode(t.code),
           }))}
         />
         <Legend of={series} />
       </Box>
-      <div className="grid grid-cols-2 items-start gap-4">
+      <div className="grid grid-cols-2 items-start gap-4 phone:grid-cols-1">
         <Budget />
         <Box
           title={term.name}
@@ -134,7 +135,7 @@ const Budget = () => {
         return (
           <div key={l.id} className="flex min-h-[52px] items-center gap-3 border-t max-[1300px]:gap-2 border-line">
             <div className="w-[96px] shrink-0 max-[1300px]:w-[72px]">
-              <Typed text={l.name} name="Budget line" empty="New line" save={save} className="h-9" />
+              <Typed text={l.name} name="Budget line" empty="New line" save={save} className="h-9 phone:h-11" />
             </div>
             <div className="min-w-0 flex-1">
               <span className={`mb-1 block text-[14px] ${left < 0 ? "font-semibold text-alert" : "text-mid"}`}>

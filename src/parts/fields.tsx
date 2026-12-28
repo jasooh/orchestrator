@@ -8,6 +8,6 @@ export const Field = ({ label, children }: { label: string; children: ReactNode 
 );
 
 const box =
-  "h-10 w-full min-w-0 rounded border border-edge bg-white px-3 hover:border-ink focus-visible:border-ink focus-visible:outline-offset-0";
+  "h-10 phone:h-11 w-full min-w-0 rounded border border-edge bg-white px-3 hover:border-ink focus-visible:border-ink focus-visible:outline-offset-0";
 export const Input = ({ className = "", ...rest }: ComponentProps<"input">) => <input className={`${box} ${className}`} {...rest} />;
 export const Select = ({ className = "", ...rest }: ComponentProps<"select">) => <select className={`${box} ${className}`} {...rest} />;

@@ -87,14 +87,24 @@ export async function startBench() {
   // With real scrollbars, which take their width from the page on Windows.
   const browser = await chromium.launch({ ignoreDefaultArgs: ["--hide-scrollbars"] });
 
-  type Look = { now?: string; width?: number; height?: number; motion?: boolean; agent?: string; scale?: number; zone?: string };
+  type Look = {
+    now?: string;
+    width?: number;
+    height?: number;
+    motion?: boolean;
+    agent?: string;
+    scale?: number;
+    zone?: string;
+    phone?: boolean;
+  };
   /** What went wrong on a page: errors, and anything the CSP blocked. */
   const open = async ({
     now = "2027-02-04T14:10:00-05:00",
-    width = 1360,
-    height = 850,
+    phone,
+    width = phone ? 412 : 1360,
+    height = phone ? 860 : 850,
     motion,
-    agent,
+    agent = phone ? "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/140.0 Mobile" : undefined,
     scale,
     zone = "Asia/Tokyo",
   }: Look = {}) => {
@@ -104,6 +114,7 @@ export async function startBench() {
       timezoneId: zone,
       deviceScaleFactor: scale,
       userAgent: agent,
+      ...(phone && { hasTouch: true, isMobile: true }),
     });
     const page = await context.newPage(),
       wrong: string[] = [];
@@ -137,6 +148,8 @@ export async function startBench() {
             heard.set(args.event, args.handler);
             return ++last;
           }
+          if (name === "plugin:barcode-scanner|scan") return { content: w.fake.scan };
+          if (name === "plugin:barcode-scanner|request_permissions") return { camera: w.fake.camera ?? "granted" };
           if (name.startsWith("plugin:")) return null;
           if (["open_site", "show_sign_in", "disconnect", "open_at_login"].includes(name)) return null;
           if (name === "cancel_sign_in") {

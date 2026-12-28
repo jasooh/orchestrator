@@ -115,10 +115,16 @@ export type Act =
   | { decided: number };
 
 /** What Today may know: no amounts. */
-export type Quick = { lines: string[]; week: [day: string, known: boolean][] };
+export type QuickButton = { name: string; cents: number; category: string };
+export type Quick = {
+  buttons: QuickButton[];
+  lines: string[];
+  week: [day: string, known: boolean][];
+};
 export const quick = {
   look: (today: string) => invoke<Quick>("quick", { today }),
-  spend: (cents: number, category: string, today: string) => invoke<number>("quick_spend", { cents, category, today }),
+  spend: (name: string, cents: number, category: string, today: string) => invoke<number>("quick_spend", { name, cents, category, today }),
+  setButtons: (buttons: QuickButton[]) => invoke("set_buttons", { buttons }),
   back: (id: number) => invoke("unspend", { id }),
   none: (day: string, on: boolean) => invoke("none_on", { day, on }),
 };

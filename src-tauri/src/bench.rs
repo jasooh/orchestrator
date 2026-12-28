@@ -354,12 +354,17 @@ impl Bench {
                 let category = read::<String>(&args["category"])?;
                 json!(planner_core::money::quick_spend(
                     &db()?,
+                    &read::<Option<String>>(&args["name"])?.unwrap_or_default(),
                     read(&args["cents"])?,
                     &category,
                     read(&args["today"])?,
                     self.now
                 )?)
             }
+            "set_buttons" => json!(planner_core::money::set_buttons(
+                &db()?,
+                &read::<Vec<planner_core::money::Button>>(&args["buttons"])?
+            )?),
             "unspend" => json!(planner_core::money::unspend(&db()?, read(&args["id"])?, self.now)?),
             "none_on" => json!(planner_core::money::none_on(
                 &db()?,

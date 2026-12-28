@@ -5,6 +5,7 @@ import { Dialog } from "../../components/ui/dialog.tsx";
 import { between, dayNumber, monthDay, plus, short } from "../../dates.ts";
 import { about, exact, kinds, type Account } from "../../money.ts";
 import { Select } from "../../parts/fields.tsx";
+import { phone } from "../../phone.ts";
 import { Plot } from "../../parts/Plot.tsx";
 import { ToCalendar } from "../../parts/Shell.tsx";
 import { usePlanner } from "../../state.tsx";
@@ -36,10 +37,12 @@ export const Overview = ({ pick }: { pick: (file: string) => void }) => {
           series={[
             { name: "Balance", points: [...view.forecast, [plus(view.payday, 1), view.forecast.at(-1)![1]]], area: true, step: true },
           ]}
-          ticks={Array.from({ length: days + 1 }, (_, i) => plus(now.day, i)).map((d) => [d, String(dayNumber(d))])}
+          ticks={Array.from({ length: days + 1 }, (_, i) => plus(now.day, i))
+            .filter((_, i) => i % (phone ? Math.ceil((days + 1) / 9) : 1) === 0)
+            .map((d) => [d, String(dayNumber(d))])}
         />
       </Box>
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-2 gap-4 phone:grid-cols-1">
         <Spending />
         <Box title="Bills and income" side={<ToCalendar />}>
           {view.coming.map((c) => (
@@ -63,8 +66,11 @@ export const Overview = ({ pick }: { pick: (file: string) => void }) => {
         </Box>
       </div>
       {view.trials.map((t) => (
-        <div key={t.id} className="flex min-h-[62px] items-center gap-2 rounded-box border border-edge px-3.5">
-          <span className="flex-1 leading-[1.35]">
+        <div
+          key={t.id}
+          className="flex min-h-[62px] items-center gap-2 rounded-box border border-edge px-3.5 phone:flex-wrap phone:py-3 phone:[&>button]:flex-1"
+        >
+          <span className="flex-1 leading-[1.35] phone:mb-1 phone:basis-full">
             <strong className="block font-semibold">
               {t.title}: free trial ends {short(t.ends, now.day)}
             </strong>
@@ -162,17 +168,17 @@ const Accounts = ({ pick }: { pick: (file: string) => void }) => {
           key={a.id}
           type="button"
           onClick={() => setOpen(a)}
-          className="group flex min-h-[41px] w-full items-center gap-4 border-t border-line text-left focus-visible:-outline-offset-2"
+          className="group flex min-h-[41px] phone:min-h-11 w-full items-center gap-4 border-t border-line text-left focus-visible:-outline-offset-2"
         >
           <span className="w-[34%] truncate font-semibold group-hover:underline group-hover:underline-offset-3">{a.name}</span>
           <span className="w-[90px] shrink-0 text-mid">{kinds[a.kind]}</span>
-          <span className="min-w-0 flex-1 truncate text-mid">{a.imported && `Imported to ${monthDay(a.imported)}`}</span>
+          <span className="min-w-0 flex-1 truncate text-mid">{!phone && a.imported && `Imported to ${monthDay(a.imported)}`}</span>
           <span className={`font-semibold ${a.balance < 0 && a.kind !== "card" && a.kind !== "loan" ? "text-alert" : ""}`}>
             {exact(a.balance)}
           </span>
         </button>
       ))}
-      <div className="flex items-center gap-4 border-t border-line pt-3">
+      <div className="flex items-center gap-4 border-t border-line pt-3 phone:hidden">
         <span className="flex-1 text-mid">{view.accounts.length ? "CSV from RBC or CIBC" : "None yet"}</span>
         <input
           ref={input}
@@ -218,12 +224,15 @@ const Transactions = () => {
       }
     >
       {shown.map((e) => (
-        <div key={e.id} className="flex min-h-[45px] items-center gap-3 border-t border-line">
-          <span className="w-[60px] shrink-0 text-mid">{monthDay(e.day)}</span>
+        <div
+          key={e.id}
+          className="flex min-h-[45px] items-center gap-3 border-t border-line phone:grid phone:grid-cols-[52px_1fr_auto] phone:gap-x-2 phone:gap-y-1.5 phone:pt-3 phone:pb-2"
+        >
+          <span className="w-[60px] shrink-0 text-mid phone:w-auto">{monthDay(e.day)}</span>
           <span className="min-w-0 flex-1 truncate font-semibold">{e.name}</span>
           <Select
             aria-label={`Category of ${e.name}, ${monthDay(e.day)}`}
-            className={`h-[34px] !w-[150px] shrink-0 ${needs(e) ? "!border-alert" : ""}`}
+            className={`h-[34px] !w-[150px] shrink-0 phone:col-start-2 phone:row-start-2 ${needs(e) ? "!border-alert" : ""}`}
             value={e.category ?? ""}
             onChange={(x) => void act({ category: [e.id, x.target.value] }, `${e.name}: ${x.target.value}`)}
           >
@@ -232,8 +241,10 @@ const Transactions = () => {
               <option key={c}>{c}</option>
             ))}
           </Select>
-          <span className="w-[86px] shrink-0 text-right font-semibold">{e.cents > 0 ? `+${exact(e.cents)}` : exact(-e.cents)}</span>
-          <span className="w-12 shrink-0 text-right">
+          <span className="w-[86px] shrink-0 text-right font-semibold phone:w-auto">
+            {e.cents > 0 ? `+${exact(e.cents)}` : exact(-e.cents)}
+          </span>
+          <span className="w-12 shrink-0 text-right phone:col-start-3 phone:row-start-2 phone:justify-self-end">
             {!e.bank && (
               <button
                 type="button"

@@ -5,7 +5,7 @@ import { usePlanner } from "../state.tsx";
 /** A test is over by itself, so it has no box. */
 export const Tick = ({ entry: e, onTick }: { entry: Entry; onTick?: () => void }) => {
   const { change } = usePlanner();
-  if (e.test) return <span className="block size-10 shrink-0" />;
+  if (e.test) return <span className="block size-10 shrink-0 phone:size-11" />;
   const press = () => {
     onTick?.();
     void change(e, { done: !e.done }, `${e.title} ${e.done ? "not done" : "done"}`);
@@ -14,16 +14,16 @@ export const Tick = ({ entry: e, onTick }: { entry: Entry; onTick?: () => void }
 };
 
 /** Its name, which opens it. */
-export const Name = ({ entry: e, className = "" }: { entry: Entry; className?: string }) => {
+export const Name = ({ entry: e, className = "", text }: { entry: Entry; className?: string; text?: string }) => {
   const { edit } = usePlanner();
   return (
     <button
       type="button"
       onClick={() => edit(e.id)}
       title={e.title}
-      className={`max-w-full truncate text-left font-semibold hover:underline hover:underline-offset-3 ${e.done ? "text-quiet line-through" : ""} ${className}`}
+      className={`max-w-full truncate text-left font-semibold phone:-my-3 phone:w-full phone:py-3 hover:underline hover:underline-offset-3 ${e.done ? "text-quiet line-through" : ""} ${className}`}
     >
-      {e.title || "Unnamed"}
+      {text ?? (e.title || "Unnamed")}
     </button>
   );
 };

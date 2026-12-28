@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Button } from "../../components/ui/button.tsx";
 import { between, long } from "../../dates.ts";
 import { about, type Plan } from "../../money.ts";
+import { phone } from "../../phone.ts";
 import { Figure, Screen } from "../../parts/Shell.tsx";
 import { usePlanner } from "../../state.tsx";
 import { useMoney } from "./parts.tsx";
@@ -24,18 +25,29 @@ export const NewTerm = ({ code, close }: { code: string; close: () => void }) =>
     ["Card debt", about(before?.debt ?? view.debt.now)],
     ["Bills", `${about(view.monthly_bills)} a month`],
   ];
+  const save = (
+    <Button variant="solid" onClick={async () => (await act({ term: plan }, `${term.name} planned`)) && close()}>
+      {days > 0 ? "Start term" : "Save term"}
+    </Button>
+  );
   return (
     <Screen
       title={term.name}
+      close={close}
+      bar={
+        <div data-bar="low" className="grid shrink-0 border-t border-line px-5 py-3 short:hidden">
+          {save}
+        </div>
+      }
       actions={
-        <>
-          <button type="button" className="link reach" onClick={close}>
-            Cancel
-          </button>
-          <Button variant="solid" onClick={async () => (await act({ term: plan }, `${term.name} planned`)) && close()}>
-            {days > 0 ? "Start term" : "Save term"}
-          </Button>
-        </>
+        !phone && (
+          <>
+            <button type="button" className="link reach" onClick={close}>
+              Cancel
+            </button>
+            {save}
+          </>
+        )
       }
       panel={
         <>

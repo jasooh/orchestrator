@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { api, type Dated, type Line, type Saved } from "../api.ts";
 import { between, weekday } from "../dates.ts";
 import { Notes } from "../parts/Notes.tsx";
-import { Figure, Heading, Screen, ToCalendar } from "../parts/Shell.tsx";
+import { phone } from "../phone.ts";
+import { Figure, Heading, Screen, SlantBar, ToCalendar } from "../parts/Shell.tsx";
 import { Typed, written } from "../parts/Typed.tsx";
 import { usePlanner } from "../state.tsx";
 
@@ -10,7 +11,7 @@ export const Relationship = () => {
   const { saved } = usePlanner();
   const save = useSave("watch", (s) => s.watch);
   return (
-    <Screen title="Relationship" panel={<Panel />}>
+    <Screen title="Relationship" panel={<Panel />} bar={<NextBar />}>
       <Notes />
       <section aria-label="Watch out for" className="mt-7 shrink-0">
         <h2 className="head mb-2">Watch out for</h2>
@@ -46,9 +47,8 @@ const says = (d: Dated, today: string) => {
   return `${d.again === "week" ? "Every week" : weekday(d.next).slice(0, 3)}${again}. ${far(between(today, d.next))}`;
 };
 
-const Panel = () => {
-  const { saved, now, attempt } = usePlanner();
-  const save = useSave("date", (s) => s.dates);
+const useDates = () => {
+  const { saved, now } = usePlanner();
   const [dates, setDates] = useState<Dated[]>([]);
   useEffect(() => {
     let here = true;
@@ -57,13 +57,32 @@ const Panel = () => {
   }, [saved, now.day]);
   const next = dates.filter((d) => d.next).sort((a, b) => a.next!.localeCompare(b.next!))[0];
   const days = next && between(now.day, next.next!);
+  return { dates, next, big: !next ? "None" : days === 0 ? "Today" : days === 1 ? "1 day" : `${days} days` };
+};
+
+const NextBar = () => {
+  const { go } = usePlanner();
+  const { next, big } = useDates();
+  return (
+    <SlantBar big={big} action="Calendar" press={() => go("calendar")}>
+      <strong className="line-clamp-2 font-semibold">{next ? next.title : "Dates"}</strong>
+    </SlantBar>
+  );
+};
+
+const Panel = () => {
+  const { now, attempt } = usePlanner();
+  const save = useSave("date", (s) => s.dates);
+  const { dates, next, big } = useDates();
   return (
     <>
-      <section aria-label="Next date">
-        <Figure label="Next date" big={!next ? "None" : days === 0 ? "Today" : days === 1 ? "1 day" : `${days} days`}>
-          {next && <strong className="block truncate font-semibold">{next.title}</strong>}
-        </Figure>
-      </section>
+      {!phone && (
+        <section aria-label="Next date">
+          <Figure label="Next date" big={big}>
+            {next && <strong className="block truncate font-semibold">{next.title}</strong>}
+          </Figure>
+        </section>
+      )}
       <section aria-label="Dates">
         <Heading className="mb-2" side={<ToCalendar />}>
           Dates
@@ -71,7 +90,13 @@ const Panel = () => {
         {dates.map((d) => (
           <div key={d.id} className="flex h-[54px] items-center gap-2 border-t border-rule">
             <div className="min-w-0 flex-1">
-              <Typed text={d.text} name="Date" empty="New date" save={(now) => save(d, now)} className="block h-[25px]" />
+              <Typed
+                text={d.text}
+                name="Date"
+                empty="New date"
+                save={(now) => save(d, now)}
+                className="block h-[25px] phone:relative phone:-mt-2.5 phone:-mb-[9px] phone:h-11"
+              />
               <span className="block text-[14px] leading-[19px] text-mid">{says(d, now.day)}</span>
             </div>
             {d.next && (
@@ -80,7 +105,7 @@ const Panel = () => {
                 aria-label={`Reminder: ${d.text}`}
                 aria-pressed={d.remind}
                 onClick={() => void attempt(() => api.remind(d.id, !d.remind))}
-                className={`flex size-10 shrink-0 items-center justify-center rounded border ${
+                className={`flex size-10 shrink-0 items-center phone:size-11 justify-center rounded border ${
                   d.remind ? "border-ink bg-ink text-white" : "border-edge hover:border-ink"
                 }`}
               >

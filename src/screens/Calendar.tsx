@@ -4,6 +4,7 @@ import { Button } from "../components/ui/button.tsx";
 import { dayNumber, firstOf, lastOf, long, mondayOf, monthDay, monthName, plus, weekday } from "../dates.ts";
 import { DayList } from "../parts/DayList.tsx";
 import { Typed, written } from "../parts/Typed.tsx";
+import { phone } from "../phone.ts";
 import { Figure, Screen } from "../parts/Shell.tsx";
 import { useDays, usePlanner } from "../state.tsx";
 
@@ -73,14 +74,14 @@ export const Calendar = () => {
       }
       panel={<Panel key={day} day={day} items={at(day).filter(seen)} all={at(day)} />}
     >
-      <div role="group" aria-label="Show" className="mb-3.5 flex shrink-0 gap-2">
+      <div role="group" aria-label="Show" className="mb-3.5 flex shrink-0 gap-2 phone:gap-1.5">
         {kinds.map((k) => (
           <button
             key={k}
             type="button"
             aria-pressed={!off.includes(k)}
             onClick={() => setOff(off.includes(k) ? off.filter((x) => x !== k) : [...off, k])}
-            className={`flex h-[34px] items-center gap-1.5 rounded border px-3 text-[14px] font-semibold capitalize ${
+            className={`flex h-[34px] items-center gap-1.5 rounded border px-3 text-[14px] font-semibold capitalize phone:h-11 phone:flex-auto phone:justify-center phone:gap-1 phone:px-1 phone:text-[12.5px] ${
               off.includes(k) ? "border-rule text-quiet line-through" : "border-ink"
             }`}
           >
@@ -92,11 +93,11 @@ export const Calendar = () => {
       <div aria-hidden className="grid shrink-0 grid-cols-7 border-b border-line pb-2 text-mid">
         {cells.slice(0, 7).map((d) => (
           <span key={d} className="pl-1.5">
-            {weekday(d).slice(0, 3)}
+            {weekday(d).slice(0, phone ? 1 : 3)}
           </span>
         ))}
       </div>
-      <div className="grid flex-1 auto-rows-[minmax(112px,143px)] grid-cols-7" onKeyDown={move}>
+      <div className="grid flex-1 auto-rows-[minmax(112px,143px)] grid-cols-7 phone:flex-none phone:auto-rows-[52px]" onKeyDown={move}>
         {cells.map((d, n) => {
           const items = at(d).filter((i) => seen(i) && i.kind !== "class" && i.kind !== "free");
           const on = d === day,
@@ -117,7 +118,14 @@ export const Calendar = () => {
               <span className={`mb-1 ${on ? "" : d === now.day ? "font-bold text-alert" : outside ? "text-quiet" : ""}`}>
                 {dayNumber(d)}
               </span>
-              {items.slice(0, MOST).map((i, k) => (
+              {phone && (
+                <span className="flex gap-[3px]">
+                  {[...new Set(items.map(kindOf))].map((k) => (
+                    <Dot key={k} kind={k} />
+                  ))}
+                </span>
+              )}
+              {(phone ? [] : items.slice(0, MOST)).map((i, k) => (
                 <span
                   key={k}
                   className={`flex h-[23px] items-center gap-[5px] text-[14px] ${i.done ? (on ? "opacity-70" : "text-quiet") : ""}`}
@@ -126,7 +134,7 @@ export const Calendar = () => {
                   <span className={`truncate ${i.done ? "line-through" : ""}`}>{i.title}</span>
                 </span>
               ))}
-              {items.length > MOST && <span className="pl-[13px] text-[13px] leading-[18px]">+{items.length - MOST}</span>}
+              {!phone && items.length > MOST && <span className="pl-[13px] text-[13px] leading-[18px]">+{items.length - MOST}</span>}
             </button>
           );
         })}
@@ -148,12 +156,14 @@ const Panel = ({ day, items, all }: { day: string; items: DayItem[]; all: DayIte
   ];
   return (
     <>
-      <Figure label={weekday(day).slice(0, 3)} big={monthDay(day)}>
-        <strong className="font-semibold">{say.filter(Boolean).join(", ") || "Nothing planned"}</strong>
-      </Figure>
+      {!phone && (
+        <Figure label={weekday(day).slice(0, 3)} big={monthDay(day)}>
+          <strong className="font-semibold">{say.filter(Boolean).join(", ") || "Nothing planned"}</strong>
+        </Figure>
+      )}
       {items.length > 0 && (
         <section aria-label="Day" className="mb-[26px]">
-          <h2 className="head mb-1.5">Day</h2>
+          <h2 className="head mb-1.5">{phone ? `${weekday(day).slice(0, 3)}, ${monthDay(day)}` : "Day"}</h2>
           <DayList items={items} urgent={day === now.day} />
         </section>
       )}

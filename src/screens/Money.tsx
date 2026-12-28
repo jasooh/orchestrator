@@ -11,7 +11,8 @@ import { Import } from "./money/Import.tsx";
 import { Locked, LockButton } from "./money/Lock.tsx";
 import { NewTerm } from "./money/NewTerm.tsx";
 import { Overview } from "./money/Overview.tsx";
-import { Panel } from "./money/Panel.tsx";
+import { phone } from "../phone.ts";
+import { Below, Calculator, LeftBar, Panel } from "./money/Panel.tsx";
 import { Context, type Tab } from "./money/parts.tsx";
 import { Plan } from "./money/Plan.tsx";
 import { Savings } from "./money/Savings.tsx";
@@ -31,6 +32,7 @@ export const Money = () => {
   const [view, setView] = useState<View | null>(null);
   const [tab, setTab] = useState<Tab>("overview");
   const [file, setFile] = useState<string | null>(null);
+  const [buying, setBuying] = useState(false);
   const [term, setTerm] = useState<string | null>(null);
 
   const look = useCallback(async () => {
@@ -106,6 +108,10 @@ export const Money = () => {
         <Import file={file} close={() => setFile(null)} />
       ) : term ? (
         <NewTerm code={term} close={() => setTerm(null)} />
+      ) : phone && buying ? (
+        <Screen title="Calculator" panel={null} close={() => setBuying(false)}>
+          <Calculator />
+        </Screen>
       ) : (
         <Screen
           title="Money"
@@ -116,8 +122,10 @@ export const Money = () => {
             </>
           }
           panel={<Panel />}
+          below={tab === "overview" ? <Below /> : null}
+          bar={<LeftBar press={() => setBuying(true)} />}
         >
-          <div className="mb-3.5 shrink-0">
+          <div className="mb-3.5 shrink-0 phone:grid">
             <Segments name="Show" value={tab} options={tabs} onChange={setTab} />
           </div>
           <Shown pick={setFile} />

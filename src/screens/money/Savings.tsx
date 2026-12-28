@@ -9,7 +9,7 @@ export const Savings = () => {
   const each = view.goals.reduce((sum, g) => sum + (g.each ?? 0), 0);
   const save = (id: number | null, before: string) => (text: string) => act({ goal: { id, text } }, written(before, text));
   return (
-    <div className="grid shrink-0 grid-cols-2 items-start gap-4 pb-6">
+    <div className="grid shrink-0 grid-cols-2 items-start gap-4 pb-6 phone:grid-cols-1">
       {next ? (
         <Box title={`For ${next.name}`} side={`by ${monthDay(next.by)}`}>
           <p className="mb-2 text-[19px] font-semibold">
@@ -53,7 +53,13 @@ export const Savings = () => {
         </div>
         {view.goals.map((g) => (
           <div key={g.id} className="border-t border-line pt-1.5 pb-3">
-            <Typed text={g.text} name="Goal" empty="Name, amount and date" save={save(g.id, g.text)} className="block h-[27px]" />
+            <Typed
+              text={g.text}
+              name="Goal"
+              empty="Name, amount and date"
+              save={save(g.id, g.text)}
+              className="block h-[27px] phone:relative phone:-mt-2 phone:-mb-[9px] phone:h-11"
+            />
             <span className={`block text-[14px] ${g.cents && g.by ? "text-mid" : "text-alert"}`}>
               {!g.cents ? "Needs an amount" : !g.by ? "Needs a date" : g.each ? `${about(g.each)} a payday` : "Saved"}
             </span>

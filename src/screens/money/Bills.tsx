@@ -16,8 +16,11 @@ export const Bills = () => {
       {view.repeats.length > 0 && (
         <Box title="Found in statements">
           {view.repeats.map((r) => (
-            <div key={r.key} className="flex min-h-[53px] items-center gap-2 border-t border-line">
-              <span className="min-w-0 flex-1 truncate font-semibold">{r.text}</span>
+            <div
+              key={r.key}
+              className="flex min-h-[53px] items-center gap-2 border-t border-line phone:flex-wrap phone:py-2.5 phone:[&>button]:flex-1"
+            >
+              <span className="min-w-0 flex-1 truncate font-semibold phone:basis-full">{r.text}</span>
               <Button size="small" onClick={() => void act({ not_a_bill: r.key }, "Not a bill")}>
                 Not a bill
               </Button>
@@ -32,7 +35,13 @@ export const Bills = () => {
         {view.bills.map((b) => (
           <div key={b.id} className="flex min-h-[54px] items-center gap-4 border-t border-line">
             <div className="min-w-0 flex-1">
-              <Typed text={b.text} name="Bill" empty="Name, amount and day" save={save(b.id, b.text)} className="block h-[25px]" />
+              <Typed
+                text={b.text}
+                name="Bill"
+                empty="Name, amount and day"
+                save={save(b.id, b.text)}
+                className="block h-[25px] phone:relative phone:-mt-2.5 phone:-mb-[9px] phone:h-11"
+              />
               <span className={`block text-[14px] leading-[19px] ${b.cents && b.next ? "text-mid" : "text-alert"}`}>
                 {!b.cents ? "Needs an amount" : b.next ? `Next ${monthDay(b.next)}` : b.every === "once" ? "Over" : "Needs a day"}
               </span>

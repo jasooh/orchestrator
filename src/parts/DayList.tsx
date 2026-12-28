@@ -40,7 +40,7 @@ export const DayList = ({ items, urgent, wide }: { items: DayItem[]; urgent: boo
             {opens ? (
               <button
                 type="button"
-                className={`${row} hover:[&>span:nth-child(3)]:underline`}
+                className={`${row} relative phone:after:absolute phone:after:inset-x-0 phone:after:-inset-y-[5px] hover:[&>span:nth-child(3)]:underline`}
                 onClick={() => (i.kind === "date" ? go("relationship") : i.kind === "money" ? go("money") : edit(i.id))}
               >
                 {inside}

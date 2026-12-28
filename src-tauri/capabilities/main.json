@@ -49,6 +49,7 @@
     "allow-forget-money",
     "allow-quick",
     "allow-quick-spend",
+    "allow-set-buttons",
     "allow-unspend",
     "allow-none-on",
     "allow-target",

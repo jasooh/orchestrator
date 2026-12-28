@@ -5,7 +5,10 @@ import { cn } from "../../lib/utils.ts";
 /** The box is 18 px, and 40 px around it can be pressed. */
 export const Checkbox = ({ className, ...rest }: ComponentProps<typeof Base.Root>) => (
   <Base.Root
-    className={cn("group flex size-10 shrink-0 items-center justify-center rounded focus-visible:-outline-offset-4", className)}
+    className={cn(
+      "group flex size-10 shrink-0 phone:size-11 items-center justify-center rounded focus-visible:-outline-offset-4",
+      className,
+    )}
     {...rest}
   >
     <span className="flex size-[18px] items-center justify-center rounded border-[1.5px] border-[#6b7079] bg-white group-hover:border-ink group-data-[state=checked]:border-ink group-data-[state=checked]:bg-ink">

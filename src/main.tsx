@@ -1,4 +1,5 @@
 import "./theme.css";
+import { phone } from "./phone.ts";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { api, why, type Saved } from "./api.ts";
@@ -10,6 +11,7 @@ import { Relationship } from "./screens/Relationship.tsx";
 import { School } from "./screens/School.tsx";
 import { Settings } from "./screens/Settings.tsx";
 import { Setup } from "./screens/Setup.tsx";
+import { sync } from "./sync.ts";
 import { Today } from "./screens/Today.tsx";
 import { Provider } from "./state.tsx";
 
@@ -21,10 +23,12 @@ const App = () => {
   const [wrong, setWrong] = useState("");
   const load = () =>
     api.saved().then(
-      (s) => {
+      async (s) => {
+        // A phone has what the laptop has, even if that is nothing yet.
+        const mine = !s.semester && !(phone && (await sync.state()).on);
         setWrong("");
         setSaved(s);
-        if (!s.semester) setSetup("accounts");
+        if (mine) setSetup("accounts");
       },
       (e) => setWrong(e?.reason === "Internal" ? String(e.detail) : why(e)),
     );

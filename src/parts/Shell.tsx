@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { phone } from "../phone.ts";
 import { usePlanner, type Screen as Name } from "../state.tsx";
 
 const icons: Record<Name, ReactNode> = {
@@ -23,7 +24,8 @@ const Tab = ({ name }: { name: Name }) => {
       type="button"
       onClick={() => go(name)}
       aria-current={screen === name ? "page" : undefined}
-      className={`h-[78px] w-full pt-3.5 text-center text-[13px] capitalize focus-visible:-outline-offset-4 ${
+      data-back={name === "today" && screen !== "today" ? "" : undefined}
+      className={`h-[78px] w-full pt-3.5 text-center text-[13px] capitalize focus-visible:-outline-offset-4 phone:h-[68px] phone:w-auto phone:flex-1 phone:pt-2.5 phone:text-[12px] ${
         screen === name ? "font-bold text-ink" : "font-medium text-quiet hover:text-ink"
       }`}
     >
@@ -41,43 +43,129 @@ const Tab = ({ name }: { name: Name }) => {
   );
 };
 
-const Nav = () => (
-  <nav aria-label="Screens" className="absolute inset-y-0 left-0 flex w-24 flex-col border-r border-line pt-5 pb-3">
-    <Tab name="today" />
-    <Tab name="school" />
-    <Tab name="money" />
-    <Tab name="calendar" />
-    <Tab name="relationship" />
-    <div className="flex-1" />
-    <Tab name="settings" />
-  </nav>
-);
+const Nav = () =>
+  phone ? (
+    <nav aria-label="Screens" className="flex shrink-0 border-t border-line bg-white px-1 short:hidden">
+      <Tab name="today" />
+      <Tab name="school" />
+      <Tab name="money" />
+      <Tab name="calendar" />
+      <Tab name="relationship" />
+    </nav>
+  ) : (
+    <nav aria-label="Screens" className="absolute inset-y-0 left-0 flex w-24 flex-col border-r border-line pt-5 pb-3">
+      <Tab name="today" />
+      <Tab name="school" />
+      <Tab name="money" />
+      <Tab name="calendar" />
+      <Tab name="relationship" />
+      <div className="flex-1" />
+      <Tab name="settings" />
+    </nav>
+  );
 
-type Props = { title: string; actions?: ReactNode; panel: ReactNode; nav?: boolean; children: ReactNode };
+/** The phone has no room for it at the bottom. */
+export const ToSettings = () => {
+  const { go } = usePlanner();
+  return (
+    <button type="button" aria-label="Settings" onClick={() => go("settings")} className="flex size-11 items-center justify-center rounded">
+      <svg aria-hidden viewBox="0 0 24 24" className="size-6 fill-none stroke-current stroke-[1.8]" strokeLinecap="round">
+        {icons.settings}
+      </svg>
+    </button>
+  );
+};
+
+type Props = {
+  title: string;
+  actions?: ReactNode;
+  panel: ReactNode;
+  nav?: boolean;
+  children: ReactNode;
+  /** On the phone: what comes after the rest, instead of the panel. */
+  below?: ReactNode;
+  /** On the phone: stays at the bottom. */
+  bar?: ReactNode;
+  /** On the phone: leaves a screen that has no icon below. */
+  close?: () => void;
+};
 
 /** Everything stands in one straight box on each side of the diagonal. */
-export const Screen = ({ title, actions, panel, nav = true, children }: Props) => (
-  <div className="relative h-full">
-    <div aria-hidden className="slant absolute inset-0 bg-panel" />
-    {nav && <Nav />}
-    <main className="absolute inset-y-0 right-[460px] left-24 flex flex-col scrolls pt-[34px] pr-[30px] pb-6 pl-8">
-      <div className="mb-[18px] flex h-10 shrink-0 items-center justify-between gap-4">
-        <h1 className="truncate font-head text-[25px] leading-[1.2] font-bold tracking-[-0.03em] uppercase">{title}</h1>
-        {actions && <div className="flex shrink-0 items-center gap-3">{actions}</div>}
-      </div>
-      {children}
-    </main>
-    <aside aria-label="Details" className="absolute inset-y-0 right-0 w-[378px] scrolls pt-10 pr-10 pb-6 pl-7">
-      {panel}
-    </aside>
+export const Screen = ({ title, actions, panel, nav = true, children, below = panel, bar, close }: Props) =>
+  phone ? (
+    <div className="flex h-full flex-col">
+      <main className="flex min-h-0 flex-1 flex-col scrolls px-5 pt-3 pb-6">
+        <div className="mb-3 flex h-11 shrink-0 items-center justify-between gap-3">
+          <h1 className="truncate font-head text-[19px] leading-[1.2] font-bold tracking-[-0.03em] uppercase">{title}</h1>
+          <div className="flex shrink-0 items-center gap-1">
+            {actions}
+            {close && (
+              <button
+                type="button"
+                aria-label="Close"
+                data-back=""
+                onClick={close}
+                className="-mr-3.5 flex size-11 items-center justify-center rounded"
+              >
+                <svg aria-hidden viewBox="0 0 14 14" className="size-4 fill-none stroke-current stroke-[1.6]">
+                  <path d="M1 1 13 13M13 1 1 13" />
+                </svg>
+              </button>
+            )}
+          </div>
+        </div>
+        {children}
+        {below && (
+          <aside aria-label="Details" className="mt-7">
+            {below}
+          </aside>
+        )}
+      </main>
+      {bar}
+      {nav && <Nav />}
+    </div>
+  ) : (
+    <div className="relative h-full">
+      <div aria-hidden className="slant absolute inset-0 bg-panel" />
+      {nav && <Nav />}
+      <main className="absolute inset-y-0 right-[460px] left-24 flex flex-col scrolls pt-[34px] pr-[30px] pb-6 pl-8">
+        <div className="mb-[18px] flex h-10 shrink-0 items-center justify-between gap-4">
+          <h1 className="truncate font-head text-[25px] leading-[1.2] font-bold tracking-[-0.03em] uppercase">{title}</h1>
+          {actions && <div className="flex shrink-0 items-center gap-3">{actions}</div>}
+        </div>
+        {children}
+      </main>
+      <aside aria-label="Details" className="absolute inset-y-0 right-0 w-[378px] scrolls pt-10 pr-10 pb-6 pl-7">
+        {panel}
+      </aside>
+    </div>
+  );
+
+/** The diagonal of the phone. */
+export const SlantButton = ({ press, children }: { press: () => void; children: ReactNode }) => (
+  <button
+    type="button"
+    onClick={press}
+    className="h-full shrink-0 bg-ink pr-5 pl-9 font-semibold text-white [clip-path:polygon(16px_0,100%_0,100%_100%,0_100%)] focus-visible:-outline-offset-4 focus-visible:outline-white"
+  >
+    {children}
+  </button>
+);
+
+/** One figure and one thing to do, at the bottom of the phone. */
+export const SlantBar = ({ big, children, action, press }: { big: ReactNode; children: ReactNode; action: string; press: () => void }) => (
+  <div data-bar="low" className="flex h-[72px] shrink-0 items-center gap-3 bg-panel pl-5 short:hidden">
+    <span className="big shrink-0 text-[42px]">{big}</span>
+    <span className="min-w-0 flex-1 text-[14px] leading-[1.3]">{children}</span>
+    <SlantButton press={press}>{action}</SlantButton>
   </div>
 );
 
 /** The large figure at the top of the panel, always as high. */
 export const Figure = ({ label, big, children }: { label: string; big: ReactNode; children?: ReactNode }) => (
-  <section className="min-h-[200px]">
+  <section className="min-h-[200px] phone:mb-6 phone:min-h-0">
     <h2 className="head">{label}</h2>
-    <div className="big mt-[7px] text-[84px] whitespace-nowrap">{big}</div>
+    <div className="big mt-[7px] text-[84px] whitespace-nowrap phone:text-[60px]">{big}</div>
     <div className="mt-3.5 leading-[1.45]">{children}</div>
   </section>
 );

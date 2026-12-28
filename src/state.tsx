@@ -181,7 +181,10 @@ export function Provider({
     setup,
   };
   const shown = (
-    <div role="status" className="fixed bottom-6 left-32 z-40">
+    <div
+      role="status"
+      className="fixed bottom-6 left-32 z-40 phone:inset-x-4 phone:bottom-[80px] phone:in-[body:has([data-bar=low])]:bottom-[152px] phone:in-[body:has([data-bar=tall])]:bottom-[214px]"
+    >
       {signingIn && !toast ? (
         <Bubble text={`${siteNames[signingIn]} sign-in open`} button="Cancel" press={() => void api.cancelSignIn()} />
       ) : (
@@ -194,7 +197,7 @@ export function Provider({
 
 const Bubble = ({ text, bad, button, press }: { text: string; bad?: boolean; button?: string; press: () => void }) => (
   <div
-    className={`flex h-11 items-center gap-5 rounded px-4 font-semibold text-white shadow-[0_6px_20px_rgb(17_17_17/0.25)] ${bad ? "bg-alert" : "bg-ink"}`}
+    className={`flex min-h-11 items-center gap-5 phone:justify-between rounded px-4 font-semibold text-white shadow-[0_6px_20px_rgb(17_17_17/0.25)] ${bad ? "bg-alert" : "bg-ink"}`}
   >
     {text}
     {button && (

@@ -17,7 +17,7 @@ export const Spend = () => {
   const add = async (category: string) => {
     if (!cents) return;
     try {
-      const id = await quick.spend(cents, category, now.day);
+      const id = await quick.spend("", cents, category, now.day);
       setCents(0);
       await look();
       say({

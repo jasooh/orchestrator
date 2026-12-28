@@ -206,6 +206,8 @@ export function why(error: unknown): string {
       return file(e.detail);
     case "Sync":
       return troubles[e.detail as Trouble];
+    case "Camera":
+      return "Camera not allowed";
     case "NoSemester":
       return "No semester chosen";
     default:

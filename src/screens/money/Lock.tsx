@@ -4,6 +4,7 @@ import { Button } from "../../components/ui/button.tsx";
 import { Dialog } from "../../components/ui/dialog.tsx";
 import { money, type LockState } from "../../money.ts";
 import { Field, Input } from "../../parts/fields.tsx";
+import { sync, thisOne } from "../../sync.ts";
 import { Screen } from "../../parts/Shell.tsx";
 
 const Padlock = ({ className }: { className: string }) => (
@@ -12,7 +13,12 @@ const Padlock = ({ className }: { className: string }) => (
   </svg>
 );
 export const LockButton = ({ press }: { press: () => void }) => (
-  <button type="button" aria-label="Lock" onClick={press} className="flex size-10 items-center justify-center rounded hover:bg-row">
+  <button
+    type="button"
+    aria-label="Lock"
+    onClick={press}
+    className="flex size-10 items-center phone:size-11 justify-center rounded hover:bg-row"
+  >
     <Padlock className="size-5" />
   </button>
 );
@@ -38,6 +44,15 @@ export const Locked = ({ state, opened, refresh }: { state: LockState; opened: (
   const [wait, setWait] = useState(state.wait);
   const [busy, setBusy] = useState(false);
   const [forgot, setForgot] = useState(false);
+  const [synced, setSynced] = useState(false);
+  useEffect(
+    () =>
+      void sync.state().then(
+        (s) => setSynced(s.on),
+        () => {},
+      ),
+    [],
+  );
   useEffect(() => {
     if (wait <= 0) return;
     const timer = setTimeout(() => setWait(wait - 1), 1000);
@@ -86,7 +101,10 @@ export const Locked = ({ state, opened, refresh }: { state: LockState; opened: (
         )}
       </form>
       <Dialog title="Delete Money?" open={forgot} onClose={() => setForgot(false)}>
-        <p>Accounts, statements, bills, goals and terms are deleted. A new PIN can be set after that. No undo.</p>
+        <p>
+          Accounts, statements, bills, goals and terms are deleted. A new PIN can be set after that. No undo.
+          {synced && ` Other devices keep theirs, and this ${thisOne} stops syncing.`}
+        </p>
         <div className="mt-6 flex justify-end gap-3">
           <Button onClick={() => setForgot(false)}>Cancel</Button>
           <Button

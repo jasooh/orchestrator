@@ -27,7 +27,7 @@ export const Box = ({
   className?: string;
   children: ReactNode;
 }) => (
-  <section aria-label={title} className={`min-w-0 rounded-box border border-line px-4 pt-[15px] pb-3.5 ${className}`}>
+  <section aria-label={title} className={`min-w-0 rounded-box border border-line px-4 pt-[15px] pb-3.5 phone:px-3.5 ${className}`}>
     <div className="mb-2 flex min-h-[23px] items-baseline justify-between gap-3">
       <h2 className="head">{title}</h2>
       <span className="shrink-0 text-[14px] text-mid">{side}</span>
@@ -78,7 +78,8 @@ export const Cash = ({ label, cents, onSave, onType, className = "h-10", before 
   };
   return (
     <span
-      className={`flex items-center rounded border bg-white px-2.5 focus-within:border-ink hover:border-ink has-focus-visible:outline-2 has-focus-visible:outline-ink ${bad ? "border-alert" : "border-edge"} ${className}`}
+      data-box=""
+      className={`flex items-center rounded border bg-white phone:h-11 px-2.5 focus-within:border-ink hover:border-ink has-focus-visible:outline-2 has-focus-visible:outline-ink ${bad ? "border-alert" : "border-edge"} ${className}`}
     >
       <span aria-hidden className="mr-1 shrink-0 text-mid">
         {before}

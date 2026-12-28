@@ -11,7 +11,7 @@ const look = cva(
         solid: "border-ink bg-ink text-white hover:bg-[#333] disabled:border-line disabled:bg-line disabled:text-quiet",
         alert: "border-alert bg-alert text-white hover:bg-[#8d0a1e]",
       },
-      size: { normal: "h-10 px-3.5", small: "h-9 px-3.5", icon: "h-7 w-8 border-edge" },
+      size: { normal: "h-10 px-3.5 phone:h-11", small: "h-9 px-3.5 phone:h-11", icon: "h-7 w-8 border-edge phone:size-11" },
     },
     defaultVariants: { variant: "plain", size: "normal" },
   },

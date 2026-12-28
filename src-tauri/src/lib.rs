@@ -1117,14 +1117,20 @@ fn quick(app: AppHandle, today: NaiveDate) -> Result<Quick, Failure> {
 }
 
 #[tauri::command]
-fn quick_spend(app: AppHandle, cents: i64, category: String, today: NaiveDate) -> Result<i64, Failure> {
+fn quick_spend(app: AppHandle, name: String, cents: i64, category: String, today: NaiveDate) -> Result<i64, Failure> {
     Ok(core::quick_spend(
         &database(&app)?,
+        &name,
         cents,
         &category,
         today,
         Utc::now(),
     )?)
+}
+
+#[tauri::command]
+fn set_buttons(app: AppHandle, buttons: Vec<core::Button>) -> Result<(), Failure> {
+    Ok(core::set_buttons(&database(&app)?, &buttons)?)
 }
 
 #[tauri::command]
@@ -1396,6 +1402,7 @@ pub fn run() {
             forget_money,
             quick,
             quick_spend,
+            set_buttons,
             unspend,
             none_on,
             target,

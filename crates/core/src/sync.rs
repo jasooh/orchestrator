@@ -24,7 +24,7 @@ pub type Tables = BTreeMap<(String, String), Map<String, Value>>;
 /// the student's number, what was shown, and the texts of course files, which
 /// only the laptop reads. The PIN is a slow hash. If it stayed, a device
 /// without one would let anyone choose one and open Money.
-pub const SHARED: [&str; 20] = [
+pub const SHARED: [&str; 21] = [
     "alerts",
     "announcements",
     "course_choices",
@@ -37,6 +37,7 @@ pub const SHARED: [&str; 20] = [
     "no spending",
     PIN,
     "problems",
+    "quick buttons",
     "read",
     "reports",
     "sections",

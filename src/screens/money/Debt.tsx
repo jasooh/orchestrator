@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Slider } from "../../components/ui/slider.tsx";
 import { monthName } from "../../dates.ts";
 import { about, exact } from "../../money.ts";
+import { phone } from "../../phone.ts";
 import { Legend, Plot, type Series } from "../../parts/Plot.tsx";
 import { Box, useMoney } from "./parts.tsx";
 
@@ -32,10 +33,13 @@ export const Debt = () => {
       ? planned.curve
           .concat(minimum.curve)
           .map(([d]) => d)
-          .filter((d, i, all) => ["01", "04", "07", "10"].includes(d.slice(5, 7)) && d.endsWith("-01") && all.indexOf(d) === i)
+          .filter(
+            (d, i, all) =>
+              (phone ? ["01", "07"] : ["01", "04", "07", "10"]).includes(d.slice(5, 7)) && d.endsWith("-01") && all.indexOf(d) === i,
+          )
           .map((d) => [d, `${monthName(d).slice(0, 3)}${d.slice(5, 7) === "01" ? ` ${d.slice(0, 4)}` : ""}`])
       : Array.from({ length: years }, (_, i) => +start.slice(0, 4) + 1 + i)
-          .filter((_, i) => years < 12 || i % Math.ceil(years / 10) === 0)
+          .filter((_, i) => i % Math.ceil(years / (phone ? 5 : years < 12 ? 11 : 10)) === 0)
           .map((y) => [`${y}-01-01`, String(y)]);
   const pay = (work: number, study: number) => void act({ payments: { work, study } }, "Payments saved");
   return (
@@ -45,7 +49,7 @@ export const Debt = () => {
           <p className="border-t border-line py-2 text-mid">No card debt</p>
         ) : (
           <>
-            <div className="mb-4 grid grid-cols-4 gap-3">
+            <div className="mb-4 grid grid-cols-4 gap-3 phone:grid-cols-2">
               <Stat name="Debt-free by" bad={!planned.free}>
                 {planned.free ? monthYear(planned.free) : "Never"}
               </Stat>
@@ -61,14 +65,54 @@ export const Debt = () => {
             <div className="mt-2 mb-3">
               <Legend of={[series[1], series[0]]} />
             </div>
-            <div className="grid grid-cols-2 gap-7">
+            <div className="grid grid-cols-2 gap-7 phone:grid-cols-1 phone:gap-1">
               <Pay name="Work terms" cents={debt.work} least={view.minimums} save={(work) => pay(work, debt.study)} />
               <Pay name="Study terms" cents={debt.study} least={view.minimums} save={(study) => pay(debt.work, study)} />
             </div>
           </>
         )}
       </Box>
-      {cards.length > 0 && (
+      {phone && cards.length > 0 && (
+        <Box title={monthName(debt.month)} side="Balance">
+          {cards.map((c) => {
+            const change = c.spent + c.interest - c.paid;
+            return (
+              <div key={c.id} className="border-t border-line py-2.5">
+                <div className="flex justify-between gap-3 font-semibold">
+                  <span className="truncate">{c.of.name}</span>
+                  <span>{exact(Math.max(-c.of.balance, 0))}</span>
+                </div>
+                <p className="text-[14px] text-mid">
+                  {c.of.rate / 100}% interest{c.first ? ", extra payments go here" : ""}
+                </p>
+                {c.known ? (
+                  <dl className="mt-2 grid grid-cols-2 gap-x-5 text-[14px] [&>div]:flex [&>div]:justify-between [&_dt]:text-mid">
+                    <div>
+                      <dt>Spending</dt>
+                      <dd className={c.spent > 0 ? "font-semibold text-alert" : ""}>{signed(c.spent)}</dd>
+                    </div>
+                    <div>
+                      <dt>Interest</dt>
+                      <dd>{signed(c.interest)}</dd>
+                    </div>
+                    <div>
+                      <dt>Paid</dt>
+                      <dd>{exact(-c.paid)}</dd>
+                    </div>
+                    <div>
+                      <dt>Change</dt>
+                      <dd className={`font-semibold ${change > 0 ? "text-alert" : ""}`}>{signed(change)}</dd>
+                    </div>
+                  </dl>
+                ) : (
+                  <p className="mt-1 text-[14px] text-mid">No statement</p>
+                )}
+              </div>
+            );
+          })}
+        </Box>
+      )}
+      {!phone && cards.length > 0 && (
         <table className="w-full border-collapse" aria-label="Cards">
           <thead>
             <tr className="text-right text-mid [&>th]:pb-2 [&>th]:pl-3 [&>th]:font-normal">

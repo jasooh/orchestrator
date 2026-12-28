@@ -42,6 +42,7 @@ fn main() {
         "forget_money",
         "quick",
         "quick_spend",
+        "set_buttons",
         "unspend",
         "none_on",
         "target",

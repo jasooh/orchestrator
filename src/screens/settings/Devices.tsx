@@ -7,11 +7,12 @@ import { since } from "../../dates.ts";
 import { money } from "../../money.ts";
 import { Field, Input } from "../../parts/fields.tsx";
 import { usePlanner } from "../../state.tsx";
-import { onPhone, sync, thisOne, troubles, type Device, type State } from "../../sync.ts";
+import { phone } from "../../phone.ts";
+import { sync, thisOne, troubles, type Device, type State } from "../../sync.ts";
 import { Pin } from "../money/Lock.tsx";
 
 type Open = "start" | "recover" | "add" | "remove" | "off" | null;
-const other = onPhone ? "laptop" : "phone";
+const other = phone ? "laptop" : "phone";
 
 export const Devices = () => {
   const { now, saved, say } = usePlanner();
@@ -46,9 +47,19 @@ export const Devices = () => {
           <button type="button" className="link reach mr-2" onClick={() => setOpen("recover")}>
             Recovery code
           </button>
-          <button type="button" className="link reach" onClick={() => setOpen("start")}>
-            Set up
-          </button>
+          {phone ? (
+            <Scan done={() => void look()} failed={(e) => say({ text: why(e), bad: true })}>
+              {(scan) => (
+                <button type="button" className="link reach" onClick={scan}>
+                  Scan laptop
+                </button>
+              )}
+            </Scan>
+          ) : (
+            <button type="button" className="link reach" onClick={() => setOpen("start")}>
+              Set up
+            </button>
+          )}
         </div>
       ) : (
         <>
@@ -73,9 +84,12 @@ export const Devices = () => {
           ))}
           <div className={`${row} flex-wrap justify-between`}>
             {!others.length ? (
-              <button type="button" className="link reach" onClick={() => setOpen("add")}>
-                Add {other}
-              </button>
+              // A laptop has no camera to scan with. It takes the recovery code.
+              !phone && (
+                <button type="button" className="link reach" onClick={() => setOpen("add")}>
+                  Add {other}
+                </button>
+              )
             ) : (
               <button type="button" className="link reach" onClick={() => setOpen("remove")}>
                 Remove {others.length > 1 ? "others" : others[0].name.toLowerCase()}
@@ -155,6 +169,31 @@ export const Devices = () => {
       </Dialog>
     </section>
   );
+};
+
+/** Joins what the laptop shows. */
+export const Scan = ({
+  done,
+  failed,
+  children,
+}: {
+  done: () => void;
+  failed: (e: unknown) => void;
+  children: (scan: () => void, busy: boolean) => ReactNode;
+}) => {
+  const [busy, setBusy] = useState(false);
+  const scan = async () => {
+    setBusy(true);
+    try {
+      await sync.join(await sync.scan());
+      await sync.now();
+      done();
+    } catch (e) {
+      failed(e);
+    }
+    setBusy(false);
+  };
+  return children(() => void scan(), busy);
 };
 
 /** Whatever lets someone into Money asks for its PIN first, if it is locked. */

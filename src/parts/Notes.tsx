@@ -93,7 +93,7 @@ const Editor = ({ text }: { text: string }) => {
       aria-pressed={pressed}
       onMouseDown={(e) => e.preventDefault()}
       onClick={run}
-      className={`flex h-9 w-10 items-center justify-center rounded font-bold ${pressed ? "bg-ink text-white" : "hover:bg-row"}`}
+      className={`flex h-9 w-10 items-center justify-center rounded font-bold phone:h-11 ${pressed ? "bg-ink text-white" : "hover:bg-row"}`}
     >
       {inside}
     </button>
@@ -121,7 +121,10 @@ const Editor = ({ text }: { text: string }) => {
           )}
         </div>
       </div>
-      <EditorContent editor={editor} className="h-[400px] scrolls [&>div]:h-auto [&>div]:min-h-full" />
+      <EditorContent
+        editor={editor}
+        className="h-[400px] scrolls phone:h-[260px] phone:short:h-[200px] [&>div]:h-auto [&>div]:min-h-full"
+      />
     </section>
   );
 };

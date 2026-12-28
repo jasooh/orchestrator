@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- Never leaves the device: PINs, sign-ins, the student number, which alerts were shown, bank files
+- Never leaves the device: sign-ins, the student number, which alerts were shown, bank files
 - Keys never reach the cloud, logs or error texts
 - Device names sent to the cloud are only "Laptop" and "Phone"
 - Tests never contact a real site: the cloud service runs on this computer

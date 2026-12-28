@@ -5,7 +5,8 @@ import { Checkbox } from "../components/ui/checkbox.tsx";
 import { Select } from "../parts/fields.tsx";
 import { Figure, Screen } from "../parts/Shell.tsx";
 import { clock } from "../dates.ts";
-import { Restore } from "./settings/Devices.tsx";
+import { phone } from "../phone.ts";
+import { Restore, Scan } from "./settings/Devices.tsx";
 
 type Step = "accounts" | "courses" | "checking" | "sections";
 const steps: [Step, string][] = [
@@ -15,8 +16,38 @@ const steps: [Step, string][] = [
 ];
 const sites: Site[] = ["LEARN", "Outline", "Odyssey", "Crowdmark"];
 
+/** The phone gets everything from the laptop. */
+const Fresh = ({ done }: { done: (s: Saved) => void }) => {
+  const [wrong, setWrong] = useState("");
+  const [restoring, setRestoring] = useState(false);
+  const filled = () => void api.saved().then(done);
+  return (
+    <Screen title="Planner" nav={false} panel={null}>
+      <Scan done={filled} failed={(e) => setWrong(why(e))}>
+        {(scan, busy) => (
+          <div className="m-auto flex w-[240px] flex-col items-center gap-4 pb-16">
+            <Button variant="solid" className="w-full" disabled={busy} onClick={scan}>
+              {busy ? "Loading" : "Scan laptop"}
+            </Button>
+            <p role="alert" className="min-h-5 text-alert">
+              {!busy && wrong}
+            </p>
+            <button type="button" className="link reach" onClick={() => setRestoring(true)}>
+              Recovery code
+            </button>
+          </div>
+        )}
+      </Scan>
+      <Restore open={restoring} close={() => setRestoring(false)} done={filled} />
+    </Screen>
+  );
+};
+
+type SetupProps = { from: "accounts" | "courses"; done: (s: Saved) => void };
+export const Setup = (props: SetupProps) => (phone ? <Fresh done={props.done} /> : <Collect {...props} />);
+
 /** From nothing to a filled planner. Later on only for its courses. */
-export const Setup = ({ from, done }: { from: "accounts" | "courses"; done: (s: Saved) => void }) => {
+const Collect = ({ from, done }: SetupProps) => {
   const [step, setStep] = useState<Step>(from);
   const [connected, setConnected] = useState<Site[]>([]);
   const [restoring, setRestoring] = useState(false);

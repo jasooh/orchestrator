@@ -291,9 +291,53 @@ const TAKE_BACK: i64 = 10;
 /// Tells no amounts.
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Quick {
+    pub buttons: Vec<Button>,
     pub lines: Vec<String>,
     /// The last seven days, and whether anything is known of them.
     pub week: Vec<(NaiveDate, bool)>,
+}
+
+/// One tap on the phone. Without an amount it asks for one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Button {
+    pub name: String,
+    pub cents: Cents,
+    pub category: String,
+}
+
+const BUTTONS: &str = "quick buttons";
+const MOST_BUTTONS: usize = 4;
+
+fn buttons(db: &Connection) -> Result<Vec<Button>> {
+    let kept = store::setting(db, BUTTONS)?.and_then(|b| serde_json::from_str(&b).ok());
+    Ok(kept.unwrap_or_else(|| {
+        [
+            ("Coffee", "Food"),
+            ("Lunch", "Food"),
+            ("Bus", "Transport"),
+            ("Snack", "Food"),
+        ]
+        .map(|(name, category)| Button {
+            name: name.into(),
+            cents: 0,
+            category: category.into(),
+        })
+        .into()
+    }))
+}
+
+pub fn set_buttons(db: &Connection, buttons: &[Button]) -> Result<()> {
+    let kept: Vec<_> = buttons
+        .iter()
+        .filter(|b| !b.name.trim().is_empty())
+        .take(MOST_BUTTONS)
+        .map(|b| Button {
+            name: b.name.trim().chars().take(12).collect(),
+            cents: b.cents.max(0),
+            category: b.category.clone(),
+        })
+        .collect();
+    store::set_setting(db, BUTTONS, &serde_json::to_string(&kept).expect("buttons"))
 }
 
 fn none_days(db: &Connection) -> Result<BTreeSet<NaiveDate>> {
@@ -305,6 +349,7 @@ pub fn quick(db: &Connection, today: NaiveDate) -> Result<Quick> {
     let (entries, none) = (all::<Entry>(db)?, none_days(db)?);
     let known = |day| none.contains(&day) || entries.iter().any(|e| e.day == day && spent(e));
     Ok(Quick {
+        buttons: buttons(db)?,
         lines: all::<Line>(db)?.into_iter().map(|l| l.name).collect(),
         week: (0..7)
             .rev()
@@ -315,10 +360,17 @@ pub fn quick(db: &Connection, today: NaiveDate) -> Result<Quick> {
 }
 
 /// Gives the entry, to take it back.
-pub fn quick_spend(db: &Connection, cents: Cents, category: &str, today: NaiveDate, now: DateTime<Utc>) -> Result<i64> {
+pub fn quick_spend(
+    db: &Connection,
+    name: &str,
+    cents: Cents,
+    category: &str,
+    today: NaiveDate,
+    now: DateTime<Utc>,
+) -> Result<i64> {
     // Taken for chequing until a bank says that another account paid.
     let spend = Act::Spend {
-        name: String::new(),
+        name: name.into(),
         cents,
         category: category.into(),
         day: today,
