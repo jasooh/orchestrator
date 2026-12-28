@@ -10,6 +10,7 @@ import { Select } from "../parts/fields.tsx";
 import { Figure, Screen } from "../parts/Shell.tsx";
 import { usePlanner } from "../state.tsx";
 import { ChangePin } from "./money/ChangePin.tsx";
+import { Devices } from "./settings/Devices.tsx";
 
 const DAY = 1440;
 /** From long before on the left to just before on the right. */
@@ -57,20 +58,23 @@ const time = (n: number) => `${String(Math.floor(n / 60) % 24).padStart(2, "0")}
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 export const Settings = () => {
-  const { say, guard } = usePlanner();
+  const { saved, say, guard } = usePlanner();
   const [base, setBase] = useState<Prefs | null>(null);
   const [now, setNow] = useState<Prefs | null>(null);
   const [login, setLogin] = useState(false);
+  const dirty = useRef(false);
   const [leaving, setLeaving] = useState<(() => void) | null>(null);
   useEffect(() => {
+    // Another device may have changed them, which waits while something here isn't saved.
+    if (dirty.current) return;
     void api.options().then((o) => {
+      if (dirty.current) return;
       setBase(o.alerts);
       setNow(o.alerts);
       setLogin(o.open_at_login);
     });
-  }, []);
+  }, [saved]);
   const changed = base && now ? (Object.keys(now) as (keyof Prefs)[]).filter((k) => !same(now[k], base[k])).length : 0;
-  const dirty = useRef(false);
   dirty.current = changed > 0;
   useEffect(() => {
     guard((then) => {
@@ -342,6 +346,7 @@ const Panel = ({ login, setLogin }: { login: boolean; setLogin: (on: boolean) =>
           </button>
         </div>
       </section>
+      <Devices />
       <section aria-label="This Mac" className="mt-7">
         <h2 className="head mb-3">This Mac</h2>
         <label className="flex min-h-[46px] items-center border-t border-rule font-semibold">

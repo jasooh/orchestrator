@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { When } from "./dates.ts";
+import { troubles, type Trouble } from "./sync.ts";
 
 export type Said = { from: string; when: When };
 export type Need = { says: string | null; days: { day: string; time: string | null }[]; later: boolean; line: boolean; noted: string[] };
@@ -158,6 +159,7 @@ export const api = {
   line: (kind: "watch" | "date", id: number | null, text: string, today: string) => invoke<Saved>("write_line", { kind, id, text, today }),
   remind: (id: number, on: boolean) => invoke<Saved>("remind", { id, on }),
   note: () => invoke<string>("note"),
+  oldNotes: () => invoke<{ at: string; text: string }[]>("note_versions"),
   setNote: (text: string) => invoke("set_note", { text }),
   target: (course: string, percent: number) => invoke<Saved>("target", { course, percent }),
   options: () => invoke<{ alerts: Prefs; open_at_login: boolean }>("options"),
@@ -202,6 +204,8 @@ export function why(error: unknown): string {
       return "Too many tries, wait a little";
     case "File":
       return file(e.detail);
+    case "Sync":
+      return troubles[e.detail as Trouble];
     case "NoSemester":
       return "No semester chosen";
     default:

@@ -1,9 +1,10 @@
 import { Dialog as Base } from "radix-ui";
 import { useRef, type ReactNode } from "react";
 
-type Props = { title: string; open: boolean; onClose: () => void; children: ReactNode };
+/** A `fixed` one is closed only by what is in it. */
+type Props = { title: string; open: boolean; onClose: () => void; children: ReactNode; fixed?: boolean };
 
-export const Dialog = ({ title, open, onClose, children }: Props) => {
+export const Dialog = ({ title, open, onClose, children, fixed }: Props) => {
   // Many things open the same one, so it remembers which it was.
   // Seen before it is drawn, as a field may take the focus at once.
   const opener = useRef<Element | null>(null),
@@ -24,11 +25,13 @@ export const Dialog = ({ title, open, onClose, children }: Props) => {
         >
           <div className="mb-4 flex items-center justify-between gap-4">
             <Base.Title className="head">{title}</Base.Title>
-            <Base.Close aria-label="Close" className="reach -mr-1 p-1 text-mid hover:text-ink">
-              <svg aria-hidden viewBox="0 0 14 14" className="size-3.5 fill-none stroke-current stroke-[1.6]">
-                <path d="M1 1 13 13M13 1 1 13" />
-              </svg>
-            </Base.Close>
+            {!fixed && (
+              <Base.Close aria-label="Close" className="reach -mr-1 p-1 text-mid hover:text-ink">
+                <svg aria-hidden viewBox="0 0 14 14" className="size-3.5 fill-none stroke-current stroke-[1.6]">
+                  <path d="M1 1 13 13M13 1 1 13" />
+                </svg>
+              </Base.Close>
+            )}
           </div>
           {children}
         </Base.Content>

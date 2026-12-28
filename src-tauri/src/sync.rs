@@ -20,7 +20,7 @@ use crate::{store, Failure};
 
 /// Where this device stands, saved in its own database.
 const LINK: &str = "sync";
-const NAME: &str = if cfg!(mobile) { "Phone" } else { "Laptop" };
+pub const NAME: &str = if cfg!(mobile) { "Phone" } else { "Laptop" };
 /// Bytes of changes that go into one row. The service takes a little more.
 const ROW: usize = 500_000;
 const MOST: usize = 1_200_000;
@@ -226,6 +226,7 @@ pub struct Sync<'a, D, N> {
     pub syncing: &'a Syncing,
     pub open: D,
     pub now: N,
+    pub name: &'static str,
 }
 
 impl<D: Fn() -> Result<Connection>, N: Fn() -> DateTime<Utc>> Sync<'_, D, N> {
@@ -248,7 +249,7 @@ impl<D: Fn() -> Result<Connection>, N: Fn() -> DateTime<Utc>> Sync<'_, D, N> {
 
     fn me(&self, pass: &str) -> Result<Value> {
         let id = changes::device(&(self.open)()?)?;
-        Ok(json!({ "id": id, "name": NAME, "pass": pass }))
+        Ok(json!({ "id": id, "name": self.name, "pass": pass }))
     }
 
     /// Begins with a service that nobody uses yet. Gives the recovery code,

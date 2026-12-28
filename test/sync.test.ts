@@ -6,7 +6,10 @@ import { startCloud } from "./cloud.ts";
 import { fill, PIN } from "./purse.ts";
 
 let laptop: Bench, phone: Bench, cloud: Awaited<ReturnType<typeof startCloud>>;
-before(async () => void ([laptop, phone] = await Promise.all([startBench(), startBench()])));
+before(async () => {
+  [laptop, phone] = await Promise.all([startBench(), startBench()]);
+  await phone.call("bench_phone");
+});
 after(() => Promise.all([laptop.stop(), phone.stop()]));
 beforeEach(async () => {
   [cloud] = await Promise.all([startCloud(), laptop.seed(semester()), phone.call("bench_reset")]);
@@ -26,7 +29,8 @@ const both = async () => {
 };
 const event = (d: Bench, text: string, id: number | null = null) => d.call("set_event", { id, day: "2027-02-06", text });
 const texts = async (d: Bench) => (await d.call("saved")).events.map((e) => e.text).sort();
-const reason = async (d: Bench, name: string, args = {}) => (await d.ask(name, args)).error as { reason: string; detail?: string } | undefined;
+const reason = async (d: Bench, name: string, args = {}) =>
+  (await d.ask(name, args)).error as { reason: string; detail?: string } | undefined;
 const without = ({ sources, ...saved }: any) => saved;
 
 test("the phone gets everything the laptop has", async () => {
@@ -170,4 +174,117 @@ test("an address that is something else is refused", async () => {
   for (const url of ["planner", "http://example.com", ""]) {
     assert.deepEqual(await reason(phone, "sync_start", { url }), { reason: "Sync", detail: "Address" });
   }
+});
+
+const settings = async (d: Bench, name = "Settings") => {
+  const { page, wrong } = await d.open();
+  await page.getByRole("navigation").getByRole("button", { name }).click();
+  return { page, wrong, devices: page.getByRole("region", { name: "Devices" }), dialog: page.getByRole("dialog") };
+};
+
+test("setting it up in Settings, and adding a phone", async () => {
+  await fill(laptop);
+  await laptop.call("shut_money");
+  const { page, wrong, devices, dialog } = await settings(laptop);
+  await devices.getByRole("button", { name: "Set up" }).click();
+  await dialog.getByLabel("Address").fill("nowhere");
+  await dialog.getByRole("button", { name: "Start" }).click();
+  // The recovery code opens Money too.
+  await dialog.getByLabel("PIN").fill(PIN);
+  await page.keyboard.press("Enter");
+  await dialog.getByText("No planner at that address").waitFor();
+  await dialog.getByLabel("Address").fill(cloud.url);
+  await page.keyboard.press("Enter");
+  const code = await dialog.getByTestId("code").innerText();
+  assert.match(code.replaceAll(/\s+/g, "-"), /^([0-9A-Z]{4}-){5}[0-9A-Z]{4}$/);
+  // It isn't closed by accident.
+  await page.keyboard.press("Escape");
+  await dialog.getByRole("button", { name: "Written down" }).click();
+  await devices.getByText("Synced").waitFor();
+  await devices.getByText("Laptop, this one").waitFor();
+
+  await devices.getByRole("button", { name: "Add phone" }).click();
+  await dialog.getByRole("img", { name: "QR code" }).waitFor();
+  const text = await page.evaluate(() => (window as any).fake.calls.filter((c: any[]) => c[0] === "sync_invite").length);
+  assert.equal(text, 1);
+  await phone.call("sync_join", { text: await laptop.call<string>("sync_invite") });
+  await page.getByText("Phone added").waitFor({ timeout: 8000 });
+  await devices.getByText("Phone", { exact: true }).waitFor();
+
+  await devices.getByRole("button", { name: "Remove phone" }).click();
+  await dialog.getByRole("button", { name: "Remove" }).click();
+  assert.notEqual(await dialog.getByTestId("code").innerText(), code);
+  await dialog.getByRole("button", { name: "Written down" }).click();
+  await devices.getByText("Phone", { exact: true }).waitFor({ state: "detached" });
+
+  await devices.getByRole("button", { name: "Turn off" }).click();
+  await dialog.getByRole("button", { name: "This laptop only" }).click();
+  await devices.getByRole("button", { name: "Set up" }).waitFor();
+  assert.deepEqual(wrong, []);
+});
+
+test("a new laptop is filled from the recovery code", async () => {
+  await event(laptop, "Volleyball 7 pm");
+  const code = await start();
+  await laptop.call("sync_now");
+  const { page } = await phone.open();
+  await page.getByRole("button", { name: "Recovery code" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Address").fill(cloud.url);
+  await dialog.getByLabel("Recovery code").fill("AAAA AAAA AAAA AAAA AAAA AAAA");
+  await dialog.getByRole("button", { name: "Restore" }).click();
+  await dialog.getByText("Wrong code").waitFor();
+  await dialog.getByLabel("Recovery code").fill(code);
+  await dialog.getByRole("button", { name: "Restore" }).click();
+  await page.getByRole("navigation").waitFor();
+  assert.deepEqual(await texts(phone), ["Volleyball 7 pm"]);
+});
+
+test("a removed device says so", async () => {
+  await pair();
+  await laptop.call("sync_remove");
+  await phone.ask("sync_now");
+  const { devices } = await settings(phone);
+  await devices.getByText("Removed on another device").waitFor();
+});
+
+test("an open screen follows what another device writes, and typing stays", async () => {
+  await fill(laptop);
+  await laptop.call("set_note", { text: "<p>Likes tea</p>" });
+  await pair();
+  const tell = (p: any) => p.evaluate(() => (window as any).fake.tell("changed", null));
+  const { page } = await settings(laptop, "Relationship");
+  const notes = page.getByRole("textbox", { name: "Notes", exact: true });
+  await notes.getByText("Likes tea").waitFor();
+  await phone.call("set_note", { text: "<p>Likes coffee</p>" });
+  await both();
+  await tell(page);
+  await notes.getByText("Likes coffee").waitFor();
+  // Only looking at it changed nothing.
+  await notes.click();
+  await page.getByRole("navigation").getByRole("button", { name: "Today" }).click();
+  assert.equal(await laptop.call("note"), "<p>Likes coffee</p>");
+
+  await page.getByRole("navigation").getByRole("button", { name: "Relationship" }).click();
+  await page.getByRole("button", { name: "Older" }).click();
+  await page.getByRole("dialog").getByText("Likes tea").waitFor();
+  await page.getByRole("dialog").getByRole("button", { name: "Restore" }).first().click();
+  await notes.getByText("Likes tea").waitFor();
+  assert.equal(await laptop.call("note"), "<p>Likes tea</p>");
+});
+
+test("Money follows too", async () => {
+  await fill(laptop);
+  await pair();
+  const { page } = await laptop.open();
+  await page.getByRole("navigation").getByRole("button", { name: "Money" }).click();
+  if (await page.getByLabel("PIN").count()) {
+    await page.getByLabel("PIN").fill(PIN);
+    await page.keyboard.press("Enter");
+  }
+  await page.getByRole("heading", { name: "Transactions" }).waitFor();
+  await phone.call("quick_spend", { cents: 777, category: "Food", today: "2027-02-04" });
+  await both();
+  await page.evaluate(() => (window as any).fake.tell("changed", null));
+  await page.getByText("$7.77").first().waitFor();
 });

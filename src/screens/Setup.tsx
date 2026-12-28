@@ -5,6 +5,7 @@ import { Checkbox } from "../components/ui/checkbox.tsx";
 import { Select } from "../parts/fields.tsx";
 import { Figure, Screen } from "../parts/Shell.tsx";
 import { clock } from "../dates.ts";
+import { Restore } from "./settings/Devices.tsx";
 
 type Step = "accounts" | "courses" | "checking" | "sections";
 const steps: [Step, string][] = [
@@ -18,6 +19,7 @@ const sites: Site[] = ["LEARN", "Outline", "Odyssey", "Crowdmark"];
 export const Setup = ({ from, done }: { from: "accounts" | "courses"; done: (s: Saved) => void }) => {
   const [step, setStep] = useState<Step>(from);
   const [connected, setConnected] = useState<Site[]>([]);
+  const [restoring, setRestoring] = useState(false);
   const [busy, setBusy] = useState<Site | "list" | null>(null);
   const [wrong, setWrong] = useState("");
   const [other, setOther] = useState<string | null>(null);
@@ -154,6 +156,12 @@ export const Setup = ({ from, done }: { from: "accounts" | "courses"; done: (s: 
           </Button>
         </div>
         {error}
+        <div className="mt-6 flex justify-end">
+          <button type="button" className="link reach" onClick={() => setRestoring(true)}>
+            Recovery code
+          </button>
+        </div>
+        <Restore open={restoring} close={() => setRestoring(false)} done={() => void api.saved().then(done)} />
       </Screen>
     );
 

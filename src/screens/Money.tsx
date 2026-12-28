@@ -26,7 +26,7 @@ const tabs = [
 const LOOK = 10_000;
 
 export const Money = () => {
-  const { now, say } = usePlanner();
+  const { now, say, saved } = usePlanner();
   const [lock, setLock] = useState<LockState | null>(null);
   const [view, setView] = useState<View | null>(null);
   const [tab, setTab] = useState<Tab>("overview");
@@ -62,7 +62,8 @@ export const Money = () => {
   };
   useEffect(() => {
     if (lock?.open) money.view(now.day).then(setView, failed);
-  }, [lock?.open, now.day]);
+    // `saved` is new whenever another device sent something.
+  }, [lock?.open, now.day, saved]);
 
   if (!lock) return <Screen title="Money" panel={null} children={null} />;
   if (!lock.open)

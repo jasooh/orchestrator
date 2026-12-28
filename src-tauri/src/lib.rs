@@ -1222,6 +1222,7 @@ fn syncer(app: &AppHandle) -> sync::Sync<'_, Open, fn() -> DateTime<Utc>> {
         syncing: app.state::<Syncing>().inner(),
         open: Box::new(move || database(&opener)),
         now: Utc::now,
+        name: sync::NAME,
     }
 }
 

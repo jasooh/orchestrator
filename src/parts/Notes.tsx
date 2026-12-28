@@ -2,6 +2,9 @@ import { EditorContent, useEditor, useEditorState } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { useEffect, useRef, useState } from "react";
 import { api, why } from "../api.ts";
+import { Button } from "../components/ui/button.tsx";
+import { Dialog } from "../components/ui/dialog.tsx";
+import { since } from "../dates.ts";
 import { usePlanner } from "../state.tsx";
 
 const WAIT = 800;
@@ -23,8 +26,9 @@ const kit = StarterKit.configure({
 
 /** Saved on its own a moment after typing, and at once when it is left. */
 export const Notes = () => {
-  const { say } = usePlanner();
+  const { say, saved } = usePlanner();
   const [text, setText] = useState<string | null>(null);
+  // Again when another device sent something.
   useEffect(() => {
     let here = true;
     api.note().then(
@@ -32,7 +36,7 @@ export const Notes = () => {
       (e) => say({ text: why(e), bad: true }),
     );
     return () => void (here = false);
-  }, []);
+  }, [saved]);
   return text === null ? <div className="h-[449px] shrink-0 rounded-box border border-line" /> : <Editor text={text} />;
 };
 
@@ -62,6 +66,11 @@ const Editor = ({ text }: { text: string }) => {
     },
     onBlur: save,
   });
+  // What another device wrote, unless something is being typed here. Then the
+  // other one becomes the older version.
+  useEffect(() => {
+    if (unsaved.current === null && (editor.isEmpty ? "" : editor.getHTML()) !== text) put(text);
+  }, [text]);
   useEffect(() => {
     document.addEventListener("visibilitychange", save);
     return () => {
@@ -69,6 +78,7 @@ const Editor = ({ text }: { text: string }) => {
       save();
     };
   }, []);
+  const put = (now: string) => editor.commands.setContent(now, { emitUpdate: false });
   const on = useEditorState({
     editor,
     selector: ({ editor: e }) => {
@@ -92,7 +102,13 @@ const Editor = ({ text }: { text: string }) => {
     <section aria-label="Notes" className="shrink-0 rounded-box border border-line">
       <div className="flex h-12 items-center justify-between border-b border-line pr-2 pl-4">
         <h2 className="head">Notes</h2>
-        <div className="flex gap-0.5">
+        <div className="flex items-center gap-0.5">
+          <Older
+            put={(old) => {
+              put(old);
+              void api.setNote(old).catch((e) => say({ text: why(e), bad: true }));
+            }}
+          />
           {tool("Bold", on.bold, () => editor.chain().focus().toggleBold().run(), "B")}
           {tool("Italic", on.italic, () => editor.chain().focus().toggleItalic().run(), <i>I</i>)}
           {tool(
@@ -107,5 +123,40 @@ const Editor = ({ text }: { text: string }) => {
       </div>
       <EditorContent editor={editor} className="h-[400px] scrolls [&>div]:h-auto [&>div]:min-h-full" />
     </section>
+  );
+};
+
+/** What the page said before, for when two devices wrote it at once. */
+const Older = ({ put }: { put: (text: string) => void }) => {
+  const { now } = usePlanner();
+  const [all, setAll] = useState<{ at: string; text: string }[] | null>(null);
+  // Only the words: this is not the editor, which decides what it takes in.
+  const words = (html: string) => new DOMParser().parseFromString(html.replaceAll("</p>", "\n</p>"), "text/html").body.textContent?.trim();
+  return (
+    <>
+      <button type="button" className="link reach mr-3 text-[14px]" onClick={() => void api.oldNotes().then(setAll)}>
+        Older
+      </button>
+      <Dialog title="Older notes" open={all !== null} onClose={() => setAll(null)}>
+        {!all?.length && <p className="text-mid">None</p>}
+        {all?.map((v) => (
+          <div key={v.at} className="flex items-start gap-4 border-t border-line py-3">
+            <div className="min-w-0 flex-1">
+              <span className="block text-[14px] text-mid">{since(v.at, now.day)}</span>
+              <p className="words line-clamp-6 whitespace-pre-line">{words(v.text)}</p>
+            </div>
+            <Button
+              size="small"
+              onClick={() => {
+                put(v.text);
+                setAll(null);
+              }}
+            >
+              Restore
+            </Button>
+          </div>
+        ))}
+      </Dialog>
+    </>
   );
 };

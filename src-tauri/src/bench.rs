@@ -80,6 +80,8 @@ struct Bench {
     now: DateTime<Utc>,
     lock: Lock,
     syncing: Syncing,
+    /// Whether it plays the phone.
+    phone: bool,
 }
 
 /// Thursday, 2:10 pm in Waterloo.
@@ -224,6 +226,10 @@ impl Bench {
                 self.now = start();
                 self.lock.shut();
                 self.syncing = Syncing::default();
+                Value::Null
+            }
+            "bench_phone" => {
+                self.phone = true;
                 Value::Null
             }
             "bench_sites" => {
@@ -406,6 +412,7 @@ impl Bench {
                     syncing: &self.syncing,
                     open: db,
                     now: || self.now,
+                    name: if self.phone { "Phone" } else { "Laptop" },
                 };
                 tauri::async_runtime::block_on(async {
                     Ok::<_, Failure>(match name {
@@ -468,6 +475,7 @@ fn bench() {
         now: start(),
         lock: Lock::default(),
         syncing: Syncing::default(),
+        phone: false,
     };
     for stream in listener.incoming() {
         let _ = answer(&mut bench, &mut stream.unwrap());
@@ -541,6 +549,7 @@ mod random {
             now: start(),
             lock: Lock::default(),
             syncing: Syncing::default(),
+            phone: false,
         };
         bench.run("bench_reset", &json!({})).ok().unwrap();
         let mut dice = Dice(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
@@ -841,6 +850,7 @@ mod random {
             now: start(),
             lock: Lock::default(),
             syncing: Syncing::default(),
+            phone: false,
         };
         let mut run = |name: &str, args: Value| bench.run(name, &args).map_err(|e| json!(e));
         run("bench_reset", json!({})).unwrap();
