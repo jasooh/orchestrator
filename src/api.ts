@@ -44,7 +44,15 @@ export type Part =
   | "Announcements"
   | "Files";
 export type Site = "LEARN" | "Outline" | "Odyssey" | "Crowdmark";
-export type Source = { site: Site; checked: string | null; first: string | null; problem: Problem | null; missing: Part[] };
+export type Source = {
+  site: Site;
+  checked: string | null;
+  first: string | null;
+  problem: Problem | null;
+  /** You never signed in there. */
+  left_out: boolean;
+  missing: Part[];
+};
 export type Update = {
   id: number;
   at: string;
@@ -65,7 +73,13 @@ export type Saved = {
   semester: Term | null;
   span: { first: string; last: string } | null;
   courses: string[];
+  /** You said that the term has none. */
+  no_courses: boolean;
+  /** A later one that a site has courses of. */
+  newer: Term | null;
   entries: Entry[];
+  /** Your classes, each with the first and last day of every stretch. */
+  lessons: { course: string; dates: [string, string][] }[];
   sections: Sections[];
   /** What has no class times yet, such as "CS 136" or "CS 136 LEC/TUT". */
   untimed: string[];
@@ -105,9 +119,9 @@ export type DayItem = {
 };
 export type Day = { day: string; items: DayItem[] };
 export type Done = { saved: Saved; id: string | null; undo: { id: number; rev: number } };
-export type Checked = { name: string; first: boolean; newer: Term | null; saved: Saved };
+export type Checked = { name: string; first: boolean; saved: Saved };
 export type Course = { id: string; code: string; name: string; checked: boolean };
-export type Semesters = { semesters: { term: Term; courses: Course[] }[]; suggested: Term; other: Course[] };
+export type Semesters = { semesters: { term: Term; none: boolean; courses: Course[] }[]; suggested: Term; other: Course[] };
 export type Progress =
   { step: "listed"; courses: string[] } | { step: "course"; report: { course: string } } | { step: "rest"; part: Part; ok: boolean };
 export type Before = "evening" | { minutes: number };
@@ -152,7 +166,12 @@ export const api = {
   crowdmark: (include: boolean) => invoke("include_crowdmark", { include }),
   knownSemesters: () => invoke<Semesters | null>("known_semesters"),
   semesters: (replace: boolean) => invoke<Semesters>("semesters", { replace }),
-  choose: (term: string, courses: Record<string, boolean>) => invoke<Saved>("choose_semester", { term, courses }),
+  choose: (term: string, courses: Record<string, boolean>, none: boolean) => invoke<Saved>("choose_semester", { term, courses, none }),
+  /** Chooses a term if there is none yet, without its courses. */
+  skipSetup: (term: string | null) => invoke<Saved>("skip_setup", { term }),
+  /** Says whether it opens at login now. */
+  finishSetup: () => invoke<boolean>("finish_setup"),
+  leaveOut: (site: Site, out: boolean) => invoke<Saved>("leave_out_site", { site, out }),
   check: (missing: boolean) => invoke<Checked>("check", { missing, only: null }),
   days: (from: string, to: string) => invoke<Day[]>("days", { from, to }),
   event: (id: number | null, day: string, text: string) => invoke<Saved>("set_event", { id, day, text }),

@@ -62,11 +62,27 @@ export const twoDates = (e: Entry) => !e.gone && !e.done && (e.open || e.clash.l
 const DAY = 86_400_000;
 /** Nothing of your courses has ever been read. */
 export const blank = ({ courses, sources }: Saved) => courses.length > 0 && !sources.some((s) => s.checked);
+/** The courses are still to be chosen. */
+const unset = ({ courses, no_courses }: Saved) => !courses.length && !no_courses;
+/** What stands where there is nothing. */
+export const none = (saved: Saved, text = "None") => (unset(saved) ? "No courses" : blank(saved) ? "Not checked" : text);
 /** Why a day may hold more than what is seen on it. */
 export const unknown = (saved: Saved, day: string) => {
   if (blank(saved)) return "Not checked";
   const { span, untimed } = saved;
-  return span && span.first <= day && day <= span.last && untimed.length > 0 ? `No class times: ${untimed.join(", ")}` : null;
+  if (!span || day < span.first || day > span.last) return null;
+  return unset(saved) ? "No courses" : untimed.length ? `No class times: ${untimed.join(", ")}` : null;
+};
+
+/** The term whose courses are to be chosen: this one if they never were, and the next once nothing of this one is ahead. */
+export const nextTerm = (saved: Saved, now: Now): string | null => {
+  const { semester, span, newer, no_courses, entries, lessons } = saved;
+  if (!semester || !span) return null;
+  if (now.day > span.last) return newer?.name ?? "New term";
+  if (unset(saved)) return semester.name;
+  const ahead = (e: Entry) => !e.gone && !e.done && (e.when ? [e.when] : (e.need?.days ?? [])).some((w) => !over(w, now));
+  const classes = lessons.some((l) => l.dates.some(([, last]) => last >= now.day));
+  return newer && !no_courses && !classes && !entries.some(ahead) ? newer.name : null;
 };
 
 export type OldSite = { name: string; text: string; problem: Problem | null };

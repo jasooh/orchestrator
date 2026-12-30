@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-leave-out-site"
+description = "Enables the leave_out_site command without any pre-configured scope."
+commands.allow = ["leave_out_site"]
+
+[[permission]]
+identifier = "deny-leave-out-site"
+description = "Denies the leave_out_site command without any pre-configured scope."
+commands.deny = ["leave_out_site"]

@@ -248,6 +248,8 @@ test("a new laptop is filled from the recovery code", async () => {
   await dialog.getByText("Wrong code").waitFor();
   await dialog.getByLabel("Recovery code").fill(code);
   await dialog.getByRole("button", { name: "Restore" }).click();
+  await page.getByRole("heading", { name: "Alerts" }).waitFor();
+  await page.getByRole("button", { name: "Done" }).click();
   await page.getByRole("navigation").waitFor();
   assert.deepEqual(await texts(phone), ["Volleyball 7 pm"]);
 });

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { problems, siteNames, type Entry, type Part, type Saved, type Source, type Update } from "../api.ts";
+import { problems, siteNames, type Entry, type Part, type Source, type Update } from "../api.ts";
 import { api } from "../api.ts";
 import { Button } from "../components/ui/button.tsx";
 import { Slider } from "../components/ui/slider.tsx";
@@ -8,9 +8,10 @@ import { siteName } from "../parts/Item.tsx";
 import { Add } from "../parts/Add.tsx";
 import { phone } from "../phone.ts";
 import { Figure, Heading, Screen, ToCalendar, ToSettings } from "../parts/Shell.tsx";
+import { SignIn } from "../parts/SignIn.tsx";
 import { Name } from "../parts/Tick.tsx";
 import { useEntries, usePlanner } from "../state.tsx";
-import { blank, percent, questions, twoDates, updateText, weight, worth } from "../words.ts";
+import { none, percent, questions, twoDates, updateText, weight, worth } from "../words.ts";
 
 const partNames: Partial<Record<Part, string>> = {
   Submissions: "Submissions",
@@ -19,11 +20,9 @@ const partNames: Partial<Record<Part, string>> = {
   Files: "PDFs",
 };
 const FEW = 6;
-/** What stands where there is nothing. */
-const none = (saved: Saved, text = "None") => (blank(saved) ? "Not checked" : text);
 
 export const School = () => {
-  const { saved, now, checking, check } = usePlanner();
+  const { saved, now, checking, check, signingIn } = usePlanner();
   const [picked, pick] = useState<string | null>(null);
   const course = saved.courses.find((c) => c === picked) ?? saved.courses.find((c) => saved.standings[c]) ?? saved.courses[0];
   const reading = checking?.all.find((c) => !checking.read.includes(c));
@@ -33,22 +32,29 @@ export const School = () => {
         {null}
       </Screen>
     );
+  const small = phone && (
+    <>
+      <ToSettings />
+      <Add />
+    </>
+  );
+  if (!course)
+    return (
+      <Screen title="School" actions={small} panel={null}>
+        <p className="border-t border-line pt-2.5 text-mid">No courses</p>
+      </Screen>
+    );
   return (
     <Screen
       title="School"
       actions={
-        phone ? (
-          <>
-            <ToSettings />
-            <Add />
-          </>
-        ) : (
-          <Button onClick={() => void check()} disabled={!!checking}>
+        small || (
+          <Button onClick={() => void check()} disabled={!!checking || !!signingIn}>
             {checking ? (reading ? `${reading}, ${checking.read.length + 1} of ${checking.all.length}` : "Checking") : "Refresh"}
           </Button>
         )
       }
-      panel={course && <Course course={course} />}
+      panel={<Course course={course} />}
       below={null}
     >
       <section aria-label="Grades" className="shrink-0 rounded-box border border-line px-1.5 pt-3.5 pb-3">
@@ -270,7 +276,7 @@ const Updates = ({ today }: { today: string }) => {
 };
 
 const SourceRow = ({ source: s }: { source: Source }) => {
-  const { now, signIn, signingIn } = usePlanner();
+  const { now } = usePlanner();
   const at = s.checked && since(s.checked, now.day);
   const missing = s.missing.map((p) => partNames[p] ?? p);
   return (
@@ -280,11 +286,7 @@ const SourceRow = ({ source: s }: { source: Source }) => {
         {s.problem ? `${problems[s.problem]}${at ? `, last checked ${at}` : ""}` : (at ?? "Not checked")}
         {missing.length > 0 && <span className="text-mid">. Not available: {missing.join(", ")}</span>}
       </span>
-      {s.problem === "SignedOut" && !phone && (
-        <Button variant="solid" size="small" className="my-1" disabled={!!signingIn} onClick={() => void signIn(s.site)}>
-          Sign in
-        </Button>
-      )}
+      {s.problem === "SignedOut" && !phone && <SignIn site={s.site} solid className="my-1" />}
     </div>
   );
 };

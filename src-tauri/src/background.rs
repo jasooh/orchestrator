@@ -2,10 +2,11 @@
 
 use chrono::{DateTime, TimeDelta, Utc};
 use planner_core::alerts::OLD;
+use rusqlite::Connection;
 
 use crate::found::{SourceState, LEARN};
 use crate::session::Problem;
-use crate::Saved;
+use crate::{store, Saved};
 
 #[cfg(desktop)]
 pub use laptop::*;
@@ -14,9 +15,17 @@ fn is_out(s: &SourceState) -> bool {
     s.problem == Some(Problem::SignedOut)
 }
 
-/// The sites that need you to sign in again.
+/// The sites that need you to sign in again. Not those that you never used.
 pub fn signed_out(sources: &[SourceState]) -> Vec<&str> {
-    sources.iter().filter(|s| is_out(s)).map(|s| s.site.as_str()).collect()
+    let out = sources.iter().filter(|s| is_out(s) && !s.left_out);
+    out.map(|s| s.site.as_str()).collect()
+}
+
+/// Whether there is an account and a semester to check.
+#[cfg_attr(mobile, allow(dead_code))] // A phone doesn't check.
+pub fn ready(db: &Connection) -> bool {
+    store::setting(db, crate::USER).is_ok_and(|u| u.is_some())
+        && crate::read_saved(db).is_ok_and(|s| s.semester.is_some() && !s.no_courses)
 }
 
 /// Whether sites weren't read for too long while the term is on: which and
@@ -68,6 +77,7 @@ mod laptop {
     use chrono::{DateTime, TimeDelta, Utc};
     use tauri::{AppHandle, Emitter, Manager};
 
+    use super::ready;
     use crate::session::Problem;
     use crate::{notify, store, Failure, Running};
 
@@ -120,10 +130,10 @@ mod laptop {
         });
         let mut pace = Pace::since(last);
         loop {
-            if pace.should_check(Utc::now()) && ready(&app) {
+            if pace.should_check(Utc::now()) && crate::database(&app).is_ok_and(|db| ready(&db)) {
                 // Something is running already: tried again in a moment.
                 match check(&app).await {
-                    Err(Failure::Busy) => {}
+                    Err(Failure::Busy | Failure::Stopped) => {}
                     Err(Failure::Problem(p)) => pace.tried(Utc::now(), Some(p)),
                     _ => pace.tried(Utc::now(), None),
                 }
@@ -134,19 +144,14 @@ mod laptop {
         }
     }
 
-    /// Whether there is an account and a semester to check.
-    fn ready(app: &AppHandle) -> bool {
-        crate::database(app).is_ok_and(|db| {
-            store::setting(&db, crate::USER).is_ok_and(|u| u.is_some())
-                && crate::semester(&db).is_ok_and(|t| t.is_some())
-        })
-    }
-
     /// One check that nobody waits for. Opens no window.
     pub async fn check(app: &AppHandle) -> Result<(), Failure> {
+        if !crate::database(app).is_ok_and(|db| ready(&db)) {
+            return Ok(());
+        }
         let running = app.state::<Running>();
         let _running = running.start()?;
-        let result = crate::check_now(app, false, None).await;
+        let result = running.check(crate::check_now(app, false, None)).await;
         let _ = app.emit_to("main", "changed", ());
         if let Ok(found) = &result {
             let _ = notify::show_changes(app, &found.updates_now);
@@ -195,5 +200,22 @@ mod tests {
         assert!(matches!(running.start(), Err(Failure::Busy)));
         drop(first);
         assert!(running.start().is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_sign_in_ends_a_check() {
+        let running = Running::default();
+        let check = async {
+            let _running = running.start().unwrap();
+            running.check(std::future::pending::<Result<(), Failure>>()).await
+        };
+        let sign_in = async {
+            let _running = running.instead().await;
+            assert!(matches!(running.start(), Err(Failure::Busy)));
+        };
+        let both = async { tokio::join!(check, sign_in).0 };
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(2), both).await;
+        assert!(matches!(ended, Ok(Err(Failure::Stopped))));
+        assert!(running.check(async { Ok(1) }).await.is_ok_and(|n| n == 1));
     }
 }

@@ -1,25 +1,26 @@
 import { useState, type ReactNode } from "react";
-import type { Entry } from "../api.ts";
-import { siteNames } from "../api.ts";
+import { api, siteNames, why, type Entry, type Site } from "../api.ts";
 import { between, full, long, monthDay, weekday, near, over, plus, since } from "../dates.ts";
 import { Add } from "../parts/Add.tsx";
 import { DayList } from "../parts/DayList.tsx";
 import { QuickBar } from "../parts/QuickBar.tsx";
 import { ChooseSection } from "../parts/Sections.tsx";
 import { Figure, Heading, Screen, ToCalendar, ToSettings } from "../parts/Shell.tsx";
+import { SignIn } from "../parts/SignIn.tsx";
 import { Spend } from "../parts/Spend.tsx";
 import { Name, Tick } from "../parts/Tick.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { phone } from "../phone.ts";
-import { useDays, useEntries, usePlanner } from "../state.tsx";
-import { blank, examName, maybe, oldSites, place, questions, unknown, updateText, worth } from "../words.ts";
+import { useDays, useEntries, usePlanner, useSync } from "../state.tsx";
+import { blank, examName, maybe, nextTerm, none, oldSites, place, questions, unknown, updateText, worth } from "../words.ts";
+import { Scan } from "./settings/Devices.tsx";
 
 const FEW = 5;
 const at = (e: Entry) => `${e.when!.day} ${e.when!.time ?? "99"}`;
 const inOrder = (a: Entry, b: Entry) => at(a).localeCompare(at(b));
 
 export const Today = () => {
-  const { saved, now, signIn, signingIn, nextTerm, setup, check, checking } = usePlanner();
+  const { saved, setSaved, now, signingIn, setup, check, checking, say, attempt } = usePlanner();
   const { dated, undated } = useEntries();
   const [all, setAll] = useState(false);
   // What was ticked just now stays where it is, to be seen and taken back.
@@ -38,8 +39,14 @@ export const Today = () => {
   const later = open.filter((e) => e.when!.day > week);
   const mustDo = dated.filter((e) => !e.test && (e.when!.day === now.day || (e.when!.day < now.day && (!e.done || ticked.includes(e.id)))));
   const left = mustDo.filter((e) => !e.done).length;
-  const out = saved.sources.filter((s) => s.problem === "SignedOut"),
+  const out = saved.sources.filter((s) => s.problem === "SignedOut" && !s.left_out),
     old = oldSites(saved, now);
+  const unused: Site[] = saved.sources.filter((s) => s.left_out).map((s) => s.site);
+  if (saved.crowdmark === null && saved.sources.some((s) => s.checked)) unused.push("Crowdmark");
+  const sync = useSync();
+  // A phone has nothing of its own to choose from.
+  const alone = phone && !saved.courses.length && sync?.on === false;
+  const term = alone ? null : nextTerm(saved, now);
   const [choosing, choose] = useState<string | null>(null);
   const unchosen = saved.sections.filter((s) => !s.chosen);
 
@@ -75,7 +82,7 @@ export const Today = () => {
       <section className="grid shrink-0 grid-cols-[minmax(140px,36%)_minmax(0,1fr)] items-center gap-12 max-[1300px]:gap-6 rounded-box border border-line px-5 py-4 phone:block phone:border-0 phone:p-0">
         <div>
           <div className="flex items-baseline gap-2.5">
-            <span className="big text-[76px] phone:text-[60px]">{!mustDo.length && blank(saved) ? "–" : left}</span>
+            <span className="big text-[76px] phone:text-[60px]">{!mustDo.length && none(saved, "") ? "–" : left}</span>
             <span className="text-[17px] font-semibold">left today</span>
           </div>
           <div
@@ -98,7 +105,7 @@ export const Today = () => {
         </div>
       </section>
 
-      {(soon.length > 0 || out.length > 0 || old.length > 0 || unchosen.length > 0 || nextTerm) && (
+      {(soon.length > 0 || out.length > 0 || old.length > 0 || unused.length > 0 || unchosen.length > 0 || term || alone) && (
         <section aria-label="To do" className="mt-[26px] phone:mt-5">
           <h2 className="head mb-2">To do</h2>
           {soon.map((e) => {
@@ -116,20 +123,27 @@ export const Today = () => {
               </div>
             );
           })}
-          {nextTerm && (
-            <div className="mb-1 flex min-h-[52px] items-center rounded bg-row py-1 pr-2 pl-[47px] phone:pl-[51px]">
-              <div className="min-w-0 flex-1">
-                <span className="block font-semibold">{nextTerm}</span>
-                <span className="block text-[14px] text-mid">Courses</span>
-              </div>
+          {alone && (
+            <Notice name="Laptop" text="Not connected">
+              <Scan done={() => void api.saved().then(setSaved)} failed={(e) => say({ text: why(e), bad: true })}>
+                {(scan, busy) => (
+                  <Button size="small" disabled={busy} onClick={scan}>
+                    Scan
+                  </Button>
+                )}
+              </Scan>
+            </Notice>
+          )}
+          {term && (
+            <Notice name={term} text="Courses">
               {phone ? (
-                <span className="px-1 text-mid">On laptop</span>
+                onLaptop
               ) : (
-                <Button size="small" onClick={setup}>
+                <Button size="small" onClick={() => setup(true)}>
                   Choose
                 </Button>
               )}
-            </div>
+            </Notice>
           )}
           {[...new Set(unchosen.map((s) => s.course))].map((course) => (
             <Notice
@@ -146,33 +160,46 @@ export const Today = () => {
             </Notice>
           ))}
           {out.map((s) => (
-            <div key={s.site} className="mb-1 flex min-h-[52px] items-center rounded bg-row py-1 pr-2 pl-[47px] phone:pl-[51px]">
-              <div className="min-w-0 flex-1">
-                <span className="block font-semibold">{siteNames[s.site]} sign-in</span>
-                <span className="block text-[14px] text-mid">
-                  {s.checked ? `Last checked ${since(s.checked, now.day)}` : "Not checked"}
-                </span>
-              </div>
-              {phone ? (
-                <span className="px-1 text-mid">On laptop</span>
-              ) : (
-                <Button size="small" disabled={!!signingIn} onClick={() => void signIn(s.site)}>
-                  Sign in
-                </Button>
-              )}
-            </div>
+            <Notice
+              key={s.site}
+              name={`${siteNames[s.site]} sign-in`}
+              text={s.checked ? `Last checked ${since(s.checked, now.day)}` : "Not checked"}
+            >
+              {phone ? onLaptop : <SignIn site={s.site} />}
+            </Notice>
           ))}
           {old.map((s) => (
             <Notice key={s.name} name={s.name} text={s.text} bad={!!s.problem}>
               {!phone ? (
-                <Button size="small" disabled={!!checking} onClick={() => void check()}>
+                <Button size="small" disabled={!!checking || !!signingIn} onClick={() => void check()}>
                   Refresh
                 </Button>
               ) : (
-                !s.problem && <span className="px-1 text-mid">On laptop</span>
+                !s.problem && onLaptop
               )}
             </Notice>
           ))}
+          {unused.map((site) => {
+            const leave = (out: boolean) => api.leaveOut(site, out);
+            return (
+              <Notice key={site} name={siteNames[site]}>
+                {phone ? (
+                  onLaptop
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="link reach mr-4"
+                      onClick={() => void attempt(() => leave(true), { text: `${siteNames[site]} not used`, undo: () => leave(false) })}
+                    >
+                      Not used
+                    </button>
+                    <SignIn site={site} />
+                  </>
+                )}
+              </Notice>
+            );
+          })}
         </section>
       )}
       <ChooseSection course={choosing} close={() => choose(null)} />
@@ -218,15 +245,16 @@ export const Today = () => {
 };
 
 /** Something else to see to, among what there is to do. */
-const Notice = ({ name, text, bad, children }: { name: string; text: string; bad?: boolean; children: ReactNode }) => (
+const Notice = ({ name, text, bad, children }: { name: string; text?: string; bad?: boolean; children: ReactNode }) => (
   <div className="mb-1 flex min-h-[52px] items-center rounded bg-row py-1 pr-2 pl-[47px] phone:pl-[51px]">
     <div className="min-w-0 flex-1">
       <span className="block font-semibold">{name}</span>
-      <span className={`block text-[14px] ${bad ? "text-alert" : "text-mid"}`}>{text}</span>
+      {text && <span className={`block text-[14px] ${bad ? "text-alert" : "text-mid"}`}>{text}</span>}
     </div>
     {children}
   </div>
 );
+const onLaptop = <span className="px-1 text-mid">On laptop</span>;
 
 const examIn = (e: Entry, today: string) => {
   const days = between(today, e.when!.day);
@@ -246,8 +274,7 @@ const Due = ({ text }: { text: string }) =>
 const UNSURE = "Not confirmed";
 const Rows = ({ entries, keep }: { entries: Entry[]; keep: (id: string) => () => void }) => {
   const { saved, now } = usePlanner();
-  if (!entries.length)
-    return <p className="flex h-[41px] items-center border-t border-line text-mid">{blank(saved) ? "Not checked" : "Nothing due"}</p>;
+  if (!entries.length) return <p className="flex h-[41px] items-center border-t border-line text-mid">{none(saved, "Nothing due")}</p>;
   if (phone)
     return (
       <ul>

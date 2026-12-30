@@ -8,6 +8,7 @@ import { clock, inWaterloo, since } from "../dates.ts";
 import { money } from "../money.ts";
 import { Select } from "../parts/fields.tsx";
 import { times } from "../parts/Sections.tsx";
+import { SignIn } from "../parts/SignIn.tsx";
 import { phone } from "../phone.ts";
 import { Figure, Screen } from "../parts/Shell.tsx";
 import { usePlanner } from "../state.tsx";
@@ -308,7 +309,7 @@ export const Sections = ({ heading = "Sections" }: { heading?: string }) => {
 };
 
 const Panel = ({ login, setLogin }: { login: boolean; setLogin: (on: boolean) => void }) => {
-  const { saved, now, signIn, signingIn, setup, attempt } = usePlanner();
+  const { saved, now, setup, attempt } = usePlanner();
   const [sure, setSure] = useState(false);
   const [pin, setPin] = useState(false);
   const [changing, setChanging] = useState(false);
@@ -339,17 +340,9 @@ const Panel = ({ login, setLogin }: { login: boolean; setLogin: (on: boolean) =>
             <div key={site} className="flex min-h-[46px] items-center border-t border-rule">
               <span className="flex-1 font-semibold">
                 {siteNames[site]}
-                {s && out && <span className="block text-[14px] font-normal text-alert">Expired</span>}
+                {s && out && !s.left_out && <span className="block text-[14px] font-normal text-alert">Expired</span>}
               </span>
-              {phone ? (
-                !out && state
-              ) : out ? (
-                <Button variant="solid" size="small" className="my-1.5" disabled={!!signingIn} onClick={() => void signIn(site)}>
-                  Sign in
-                </Button>
-              ) : (
-                state
-              )}
+              {phone ? !out && state : out ? <SignIn site={site} solid className="my-1.5" /> : state}
             </div>
           );
         })}
@@ -359,10 +352,10 @@ const Panel = ({ login, setLogin }: { login: boolean; setLogin: (on: boolean) =>
         <div className="flex min-h-[46px] items-center gap-4 border-t border-rule">
           <div className="min-w-0 flex-1 py-1.5">
             <span className="block font-semibold">{saved.semester?.name}</span>
-            <span className="block text-[14px] text-mid">{saved.courses.join(", ")}</span>
+            <span className="block text-[14px] text-mid">{saved.courses.join(", ") || "No courses"}</span>
           </div>
           {!phone && (
-            <button type="button" className="link reach" onClick={setup}>
+            <button type="button" className="link reach" onClick={() => setup(false)}>
               Change
             </button>
           )}

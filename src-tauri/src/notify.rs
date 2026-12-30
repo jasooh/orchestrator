@@ -173,7 +173,7 @@ pub fn show_changes(app: &AppHandle, found: &[Happened]) -> Result<(), Failure> 
 }
 
 #[cfg(desktop)]
-fn show(app: &AppHandle, title: String, body: String) {
+pub fn show(app: &AppHandle, title: String, body: String) {
     // Refused in the system's settings, which show it.
     let _ = app.notification().builder().title(title).body(body).show();
 }

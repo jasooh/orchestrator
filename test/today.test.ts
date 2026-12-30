@@ -108,6 +108,90 @@ const siteRows = async (now: string | undefined, phone: boolean) => {
   return text;
 };
 
+test("a site that was left out is asked for until you say that you don't use it", async () => {
+  await bench.call("bench_reset");
+  const out = ["Outline", "Odyssey"].map((part) => ({ part, problem: "SignedOut" }));
+  await bench.call("bench_sites", { ...semester(), problems: out });
+  await bench.call("semesters", { replace: false });
+  await bench.call("choose_semester", { term: "1271", courses: {} });
+  await bench.call("check", { missing: false, only: null });
+  const { page, wrong } = await bench.open();
+  const todo = page.getByRole("region", { name: "To do" });
+  const rows = todo.locator(":scope > div", { hasText: "Not used" });
+  await rows.nth(2).waitFor();
+  assert.deepEqual(await parts(rows), [
+    "Course outlines | Not used | Sign in",
+    "Odyssey | Not used | Sign in",
+    "Crowdmark | Not used | Sign in",
+  ]);
+  const phone = await bench.open({ phone: true });
+  const there = phone.page.getByRole("region", { name: "To do" }).locator(":scope > div", { hasText: "On laptop" });
+  await there.nth(2).waitFor();
+  assert.deepEqual(await parts(there), ["Course outlines | On laptop", "Odyssey | On laptop", "Crowdmark | On laptop"]);
+
+  const not = (site: string) => rows.filter({ hasText: site }).getByRole("button", { name: "Not used" });
+  await not("Odyssey").click();
+  await page.getByRole("status").getByText("Odyssey not used").waitFor();
+  assert.equal(await rows.count(), 2);
+  await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+  await rows.nth(2).waitFor();
+  for (const site of ["Crowdmark", "Odyssey", "Course outlines"]) await not(site).click();
+  await rows.first().waitFor({ state: "detached" });
+  // Also after the next check.
+  await bench.call("check", { missing: false, only: null });
+  await page.reload();
+  await todo.waitFor();
+  assert.equal(await rows.count(), 0);
+  assert.deepEqual([...wrong, ...phone.wrong], []);
+});
+
+test("several sign-ins, one after another", async () => {
+  const out = ["Outline", "Odyssey", "Crowdmark"].map((part) => ({ part, problem: "SignedOut" }));
+  await bench.seed(semester(), { ...semester(), problems: out });
+  await bench.call("bench_sites", semester());
+  const { page, wrong } = await bench.open();
+  await page.evaluate(() => {
+    const fake = (window as any).fake;
+    fake.before = new Promise((done) => (fake.end = done));
+  });
+  const row = (site: string) => page.getByRole("region", { name: "To do" }).locator(":scope > div", { hasText: `${site} sign-in` });
+  for (const site of ["Course outlines", "Odyssey", "Crowdmark"]) {
+    await row(site).getByRole("button", { name: "Sign in" }).click();
+    // Read later, by the last of the checks.
+    await row(site).getByText("Signed in").waitFor();
+  }
+  await page.waitForTimeout(100);
+  assert.equal(await page.getByRole("status").innerText(), "");
+  await page.evaluate(() => (window as any).fake.end());
+  await row("Crowdmark").waitFor({ state: "detached" });
+  assert.equal(await row("Odyssey").count(), 0);
+  const checks = await page.evaluate(() => (window as any).fake.calls.filter(([name]: [string]) => name === "check").length);
+  assert.equal(checks, 3, "each new one ended the one before");
+  assert.equal(await page.getByRole("status").innerText(), "");
+  assert.deepEqual(wrong, []);
+});
+
+test("a check that a sign-in ended is made again if you leave the sign-in", async () => {
+  await bench.seed(semester(), { ...semester(), problems: [{ part: "Crowdmark", problem: "SignedOut" }] });
+  const { page } = await bench.open();
+  await page.evaluate(() => {
+    const fake = (window as any).fake;
+    fake.before = new Promise((done) => (fake.end = done));
+    fake.signIn.crowdmark = () => new Promise((done) => (fake.cancel = () => done(false)));
+  });
+  const tab = (name: string) => page.getByRole("navigation").getByRole("button", { name });
+  await tab("School").click();
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await page.getByRole("button", { name: "Checking" }).waitFor();
+  await page.getByRole("button", { name: "Sign in" }).click();
+  // Nothing else until then.
+  assert.equal(await page.getByRole("button", { name: "Refresh" }).isDisabled(), true);
+  await page.getByRole("status").getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: "Checking" }).waitFor();
+  await page.evaluate(() => (window as any).fake.end());
+  await page.getByRole("button", { name: "Refresh" }).waitFor();
+});
+
 test("a site that wasn't read for a day is said", async () => {
   await bench.seed(semester(), down(), down());
   assert.deepEqual(await siteRows(undefined, false), ["LEARN | Site down, last checked Tue 2 | Refresh"]);

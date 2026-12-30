@@ -28,6 +28,7 @@ mod test_server;
 pub(crate) use planner_core::{dated, exam, grades, lessons, merge, outline, own, store, term, types};
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -45,7 +46,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State, Url};
 #[cfg(desktop)]
 use tauri_plugin_autostart::ManagerExt;
-use tokio::sync::{Mutex, MutexGuard};
+use tokio::sync::{Mutex, MutexGuard, Notify};
 
 use access::Access;
 use check::{Check, CourseReport, OutlineState, Part, Sites, Trouble};
@@ -71,6 +72,8 @@ pub enum Failure {
     NoSemester,
     /// Something else is still running.
     Busy,
+    /// You wanted something else meanwhile.
+    Stopped,
     /// The saved deadlines belong to someone else. Holds the new name.
     DifferentStudent(String),
     /// Not a day of the semester, or not a time that makes sense there.
@@ -122,11 +125,30 @@ impl From<rusqlite::Error> for Failure {
 
 /// Held while signing in or checking, so two never overlap.
 #[derive(Default)]
-struct Running(Mutex<()>);
+struct Running {
+    lock: Mutex<()>,
+    /// Rung to end a check.
+    stop: Notify,
+}
 
 impl Running {
     fn start(&self) -> Result<MutexGuard<'_, ()>, Failure> {
-        self.0.try_lock().map_err(|_| Failure::Busy)
+        self.lock.try_lock().map_err(|_| Failure::Busy)
+    }
+
+    /// For what you asked for yourself. A check that is running ends first, with
+    /// nothing saved.
+    async fn instead(&self) -> MutexGuard<'_, ()> {
+        self.stop.notify_waiters();
+        self.lock.lock().await
+    }
+
+    /// A check, for as long as you want nothing else.
+    async fn check<T>(&self, work: impl Future<Output = Result<T, Failure>>) -> Result<T, Failure> {
+        tokio::select! {
+            done = work => done,
+            () = self.stop.notified() => Err(Failure::Stopped),
+        }
     }
 }
 
@@ -152,6 +174,10 @@ struct Saved {
     last_checked: Option<String>,
     /// Whether to include Crowdmark. `None` until the student has chosen.
     crowdmark: Option<bool>,
+    /// You said that this semester has none.
+    no_courses: bool,
+    /// A later one that a site has courses of.
+    newer: Option<Term>,
     /// Codes of ticked courses that have not been read, or not completely.
     unread: Vec<String>,
     /// How the last check of each course went.
@@ -226,8 +252,6 @@ struct Checked {
     news: Vec<News>,
     /// Nothing was saved before, so everything is new.
     first: bool,
-    /// A later semester the student could switch to.
-    newer: Option<Term>,
     saved: Saved,
     /// Only what this check found.
     #[serde(skip)]
@@ -264,6 +288,9 @@ const SECTIONS: &str = "sections";
 const REPORTS: &str = "reports";
 const PROBLEMS: &str = "problems";
 const SOURCES: &str = "sources";
+/// Which sites you use: `true` once one was read, `false` if you said that you
+/// don't.
+const SITES: &str = "sites";
 const GRADES: &str = "grades";
 const TARGETS: &str = "targets";
 const POSTS: &str = "announcements";
@@ -363,6 +390,8 @@ fn read_saved(db: &Connection) -> Result<Saved, Failure> {
         untimed: vec![],
         last_checked: None,
         crowdmark: store::setting(db, CROWDMARK)?.map(|v| v == "yes"),
+        no_courses: false,
+        newer: None,
         unread: vec![],
         reports: vec![],
         problems: vec![],
@@ -391,6 +420,13 @@ fn read_saved(db: &Connection) -> Result<Saved, Failure> {
     saved.last_checked = store::setting(db, &of(term, LAST_CHECKED))?;
     saved.unread = unread(db, term)?;
     saved.sources = json_setting(db, &of(term, SOURCES))?;
+    let (list, choices): (Option<CourseList>, Choices) = (json_setting(db, COURSES)?, json_setting(db, CHOICES)?);
+    let newest = list.and_then(|l| courses::known(&l.courses, l.listed_at));
+    saved.newer = newest.filter(|t| *t > term);
+    if courses::is_none(term, &choices) {
+        saved.no_courses = true;
+        (saved.sources, saved.problems) = (vec![], vec![]);
+    }
     saved.updates = updates::list(db, &term.code())?;
     saved.updates.retain(|u| shown(&u.what.course));
     let files: Files = json_setting(db, &of(term, FILES))?;
@@ -441,6 +477,9 @@ fn read_saved(db: &Connection) -> Result<Saved, Failure> {
 /// The courses of a semester that you ticked.
 fn ticked(db: &Connection, term: Term) -> Result<Vec<Course>, Failure> {
     let (list, choices): (Option<CourseList>, Choices) = (json_setting(db, COURSES)?, json_setting(db, CHOICES)?);
+    if courses::is_none(term, &choices) {
+        return Ok(vec![]);
+    }
     let courses = list.map(|l| l.courses).unwrap_or_default();
     Ok(courses
         .into_iter()
@@ -588,6 +627,7 @@ fn note_failure(db: &Connection, problem: Problem) -> Result<(), Failure> {
                 checked: None,
                 first: None,
                 problem: Some(problem),
+                left_out: false,
                 missing: vec![],
             },
         ),
@@ -605,13 +645,14 @@ fn set_target(db: &Connection, course: &str, percent: f64) -> Result<(), Failure
 /// Every day from one to another, at most half a year.
 fn days_between(db: &Connection, from: NaiveDate, to: NaiveDate) -> Result<Vec<Day>, Failure> {
     let saved = read_saved(db)?;
+    let missing = !saved.untimed.is_empty() || (saved.courses.is_empty() && !saved.no_courses);
     let days = from.iter_days().take_while(|d| *d <= to).take(184);
     let money = Books::read(db)?.on_calendar(from, to.min(from + chrono::Days::new(184)));
     Ok(days
         .map(|day| {
             let mut items = day::items(day, &saved.entries, &saved.lessons, &saved.events, &saved.dates);
             // There may be a class at any time.
-            if !saved.untimed.is_empty() && saved.span.as_ref().is_some_and(|s| s.first <= day && day <= s.last) {
+            if missing && saved.span.as_ref().is_some_and(|s| s.first <= day && day <= s.last) {
                 items.retain(|i| i.kind != day::Kind::Free);
             }
             let here = money.iter().filter(|m| m.0 == day);
@@ -648,6 +689,48 @@ fn choose(db: &Connection, term: Term, changed: Choices) -> Result<(), Failure> 
     }
     store::set_setting(db, SEMESTER, &term.code())?;
     Ok(())
+}
+
+/// Chooses a semester if there is none yet. Its courses can come later.
+fn skip(db: &Connection, term: Option<Term>, now: DateTime<Utc>) -> Result<(), Failure> {
+    if semester(db)?.is_some() {
+        return Ok(());
+    }
+    let list: Option<CourseList> = json_setting(db, COURSES)?;
+    let courses = list.map(|l| l.courses).unwrap_or_default();
+    let term = term.unwrap_or_else(|| courses::suggested(&courses, now));
+    choose(db, term, Choices::new())
+}
+
+/// Stops asking for a site that you don't use, or takes that back.
+fn leave_out(db: &Connection, site: &str, out: bool) -> Result<(), Failure> {
+    if site == "Crowdmark" {
+        let done = match out {
+            true => store::set_setting(db, CROWDMARK, "no"),
+            false => store::forget_setting(db, CROWDMARK),
+        };
+        return Ok(done?);
+    }
+    let mut used: BTreeMap<String, bool> = json_setting(db, SITES)?;
+    match out {
+        true => used.insert(site.into(), false),
+        false => used.remove(site),
+    };
+    set_json(db, SITES, &used)?;
+    let key = of(semester(db)?.ok_or(Failure::NoSemester)?, SOURCES);
+    let mut sources: Vec<SourceState> = json_setting(db, &key)?;
+    sources.retain(|s| s.site != site);
+    if !out {
+        sources.push(SourceState {
+            site: site.into(),
+            checked: None,
+            first: None,
+            problem: Some(Problem::SignedOut),
+            left_out: true,
+            missing: vec![],
+        });
+    }
+    set_json(db, &key, &sources)
 }
 
 #[tauri::command]
@@ -715,7 +798,7 @@ fn site_address(site: &str) -> Option<&'static str> {
 /// Waits for the student. `false` means they closed the window.
 #[tauri::command]
 async fn sign_in(app: AppHandle, running: State<'_, Running>, site: String) -> Result<bool, Failure> {
-    let _running = running.start()?;
+    let _running = running.instead().await;
     let site = match site.as_str() {
         "crowdmark" => Site::Crowdmark,
         "outline" => Site::Outline,
@@ -795,7 +878,7 @@ fn known_semesters(app: AppHandle) -> Result<Option<Semesters>, Failure> {
 /// data.
 #[tauri::command]
 async fn semesters(app: AppHandle, running: State<'_, Running>, replace: bool) -> Result<Semesters, Failure> {
-    let _running = running.start()?;
+    let _running = running.instead().await;
     let (opened, _) = Opened::new(&app, replace).await?;
     let now = Utc::now();
     let list = check::list_courses(&opened.sites(), now).await?.list(now);
@@ -804,12 +887,29 @@ async fn semesters(app: AppHandle, running: State<'_, Running>, replace: bool) -
     Ok(courses::semesters(&list, &json_setting(&db, CHOICES)?, now))
 }
 
-/// Remembers the semester, and which courses are ticked, by course ID.
+/// Remembers the semester, and which courses are ticked, by course ID. `none`
+/// is that it has no courses.
 #[tauri::command]
-fn choose_semester(app: AppHandle, term: String, courses: Choices) -> Result<Saved, Failure> {
+fn choose_semester(app: AppHandle, term: String, mut courses: Choices, none: bool) -> Result<Saved, Failure> {
     let term = Term::from_code(&term).ok_or(Failure::NoSemester)?;
     let db = database(&app)?;
+    courses.insert(courses::none(term), none);
     choose(&db, term, courses)?;
+    read_saved(&db)
+}
+
+/// Goes on without courses, which can come later.
+#[tauri::command]
+fn skip_setup(app: AppHandle, term: Option<String>) -> Result<Saved, Failure> {
+    let db = database(&app)?;
+    skip(&db, term.as_deref().and_then(Term::from_code), Utc::now())?;
+    read_saved(&db)
+}
+
+#[tauri::command]
+fn leave_out_site(app: AppHandle, site: String, out: bool) -> Result<Saved, Failure> {
+    let db = database(&app)?;
+    leave_out(&db, &site, out)?;
     read_saved(&db)
 }
 
@@ -842,8 +942,11 @@ async fn check(
     missing: bool,
     only: Option<String>,
 ) -> Result<Checked, Failure> {
-    let _running = running.start()?;
-    check_now(&app, missing, only).await
+    let _running = running.instead().await;
+    let found = running.check(check_now(&app, missing, only)).await;
+    // Whoever asked may not be there any more.
+    let _ = app.emit_to("main", "changed", ());
+    found
 }
 
 /// Remembers also why a check could not start.
@@ -929,6 +1032,31 @@ fn keep(
             let same = |c: &&Course| c.code == course && read_before.contains(&c.id());
             before.items.iter().any(|m| m.deadline.course == course) || result.list.courses.iter().any(|c| same(&c))
         };
+        let mut meetings: BTreeMap<String, Vec<Meeting>> = json_setting(db, &of(term, MEETINGS))?;
+        let mut reports: Vec<CourseReport> = json_setting(db, &of(term, REPORTS))?;
+        let problems: Vec<Trouble> = json_setting(db, &of(term, PROBLEMS))?;
+        // What LEARN has is news also if nobody signed in to the outline site.
+        let fine = |t: &Trouble| match t.part {
+            Part::Outline => t.problem == Problem::SignedOut,
+            Part::Crowdmark | Part::Odyssey => true,
+            part => part.is_extra(),
+        };
+        let of_learn: BTreeSet<String> = reports
+            .iter()
+            .filter(|r| problems.iter().chain(&r.problems).all(fine))
+            .map(|r| r.course.clone())
+            .collect();
+        // Everything in an outline is new when it is read for the first time.
+        let outlined: BTreeSet<String> = reports
+            .iter()
+            .filter(|r| r.outline != OutlineState::Unknown)
+            .map(|r| r.course.clone())
+            .chain(meetings.keys().cloned())
+            .collect();
+        let known = |e: &Entry| {
+            (had(&e.course) || of_learn.contains(&e.course))
+                && (e.from.as_deref() != Some("Outline") || outlined.contains(&e.course))
+        };
         read.extend(result.read.iter().cloned());
         set_json(db, &of(term, READ), &read)?;
 
@@ -962,23 +1090,32 @@ fn keep(
         marks.extend(result.grades);
         set_json(db, &of(term, GRADES), &marks)?;
 
-        let mut meetings: BTreeMap<String, Vec<Meeting>> = json_setting(db, &of(term, MEETINGS))?;
         meetings.extend(result.meetings);
         set_json(db, &of(term, MEETINGS), &meetings)?;
-        let mut reports: Vec<CourseReport> = if whole {
-            vec![]
-        } else {
-            json_setting(db, &of(term, REPORTS))?
-        };
+        if whole {
+            reports.clear();
+        }
         reports.retain(|r| !result.courses.iter().any(|c| c.course == r.course));
         reports.extend(result.courses.iter().cloned());
         reports.sort_by(|a, b| a.course.cmp(&b.course));
         set_json(db, &of(term, REPORTS), &reports)?;
         set_json(db, &of(term, PROBLEMS), &result.problems)?;
         let states: Vec<SourceState> = json_setting(db, &of(term, SOURCES))?;
-        let crowdmark = store::setting(db, CROWDMARK)?.as_deref() == Some("yes");
-        let states = found::sources(&states, &reports, &result.problems, crowdmark, whole, now);
+        let mut used: BTreeMap<String, bool> = json_setting(db, SITES)?;
+        used.insert(
+            "Crowdmark".into(),
+            store::setting(db, CROWDMARK)?.as_deref() == Some("yes"),
+        );
+        let states = found::sources(&states, &reports, &result.problems, &used, whole, now);
         set_json(db, &of(term, SOURCES), &states)?;
+        used.remove("Crowdmark");
+        used.extend(
+            states
+                .iter()
+                .filter(|s| s.checked.is_some())
+                .map(|s| (s.site.clone(), true)),
+        );
+        set_json(db, SITES, &used)?;
         if whole {
             store::set_setting(db, &of(term, LAST_CHECKED), &now.to_rfc3339())?;
         }
@@ -986,14 +1123,13 @@ fn keep(
         let mut saved = read_saved(db)?;
         let mut news = own::news(&before.entries(), &Shelf::read(db, term)?.entries());
         news.retain(|n| saved.entries.iter().any(|e| e.id == n.id));
-        let told = found::happened(&news, &saved.entries, &marks_before, &saved.grades, had);
+        let told = found::happened(&news, &saved.entries, &marks_before, &saved.grades, known);
         updates::add(db, &code, now, &told)?;
         saved.updates = updates::list(db, &code)?;
         Ok(Checked {
             name: user.name.clone(),
             news,
             first: before.items.is_empty(),
-            newer: result.newer,
             saved,
             updates_now: told,
         })
@@ -1241,10 +1377,19 @@ fn open_at_login(app: AppHandle, on: bool) -> Result<(), Failure> {
     done.map_err(|e| Failure::Internal(e.to_string()))
 }
 
+/// At the end of set-up: starts with the computer from now on, if it can, and
+/// shows an alert, so that the system asks about them now.
+#[cfg(desktop)]
+#[tauri::command]
+fn finish_setup(app: AppHandle) -> bool {
+    notify::show(&app, "Alerts on".into(), String::new());
+    app.autolaunch().enable().is_ok()
+}
+
 /// Deletes everything that is saved, and the sign-ins.
 #[tauri::command]
 async fn forget_everything(app: AppHandle, running: State<'_, Running>) -> Result<(), Failure> {
-    let _running = running.start()?;
+    let _running = running.instead().await;
     sign_in::close_all(&app)?;
     if let Some(window) = app.get_webview_window("main") {
         window.clear_all_browsing_data().map_err(anyhow::Error::from)?;
@@ -1268,7 +1413,7 @@ fn include_crowdmark(app: AppHandle, include: bool) -> Result<(), Failure> {
 /// Forgets the sign-ins. Saved deadlines stay.
 #[tauri::command]
 async fn disconnect(app: AppHandle, running: State<'_, Running>) -> Result<(), Failure> {
-    let _running = running.start()?;
+    let _running = running.instead().await;
     sign_in::close_all(&app)?;
     if let Some(window) = app.get_webview_window("main") {
         window.clear_all_browsing_data().map_err(anyhow::Error::from)?;
@@ -1369,6 +1514,10 @@ pub fn run() {
         known_semesters,
         semesters,
         choose_semester,
+        skip_setup,
+        #[cfg(desktop)]
+        finish_setup,
+        leave_out_site,
         check,
         include_crowdmark,
         disconnect,
@@ -1500,6 +1649,7 @@ mod tests {
             "updates_told",
             "finger",
             "sync",
+            "sites",
         ];
         let mut seen = 0;
         for name in [
@@ -1522,6 +1672,7 @@ mod tests {
             FILES,
             UNLISTED,
             READ,
+            SITES,
             notify::PREFS,
             lock::PIN,
             lock::WRONG,
@@ -1601,7 +1752,6 @@ mod tests {
             posts: BTreeMap::new(),
             files: BTreeMap::new(),
             problems: vec![],
-            newer: None,
         }
     }
 
@@ -2174,6 +2324,187 @@ mod tests {
             .for_each(|s| drop(s.as_object_mut().unwrap().remove("first")));
         set_json(&db, "sources 1271", &old).unwrap();
         assert_eq!(first("04", &[]), (None, None));
+    }
+
+    fn trouble(part: Part, problem: session::Problem) -> Trouble {
+        Trouble { part, problem }
+    }
+
+    const OUT: session::Problem = session::Problem::SignedOut;
+
+    #[test]
+    fn a_site_that_was_never_used_can_be_left_out() {
+        let db = winter();
+        store::set_setting(&db, CROWDMARK, "yes").unwrap();
+        let check = |day, out: &[Part]| {
+            let found = Check {
+                problems: out.iter().map(|p| trouble(*p, OUT)).collect(),
+                ..result(vec![])
+            };
+            check_at(&db, day, found).saved.sources
+        };
+        let left_out = |sources: &[SourceState]| {
+            let of = sources.iter().filter(|s| s.left_out);
+            of.map(|s| s.site.clone()).collect::<Vec<_>>().join(", ")
+        };
+        let all = [Part::Outline, Part::Odyssey, Part::Crowdmark];
+        let sources = check("01", &all);
+        // Crowdmark is only read once you signed in to it.
+        assert_eq!((sources.len(), left_out(&sources).as_str()), (4, "Outline, Odyssey"));
+        assert_eq!(
+            background::signed_out(&sources),
+            ["Crowdmark"],
+            "no alert for the others"
+        );
+        leave_out(&db, "Odyssey", true).unwrap();
+        assert_eq!(left_out(&read_saved(&db).unwrap().sources), "Outline");
+        assert_eq!(check("02", &all).len(), 3);
+        leave_out(&db, "Odyssey", false).unwrap();
+        assert_eq!(left_out(&read_saved(&db).unwrap().sources), "Outline, Odyssey");
+        leave_out(&db, "Odyssey", true).unwrap();
+        // You signed in after all, and a sign-in ends some day.
+        assert_eq!(left_out(&check("03", &[])), "");
+        let sources = check("04", &all);
+        assert_eq!((sources.len(), left_out(&sources).as_str()), (4, ""));
+        assert_eq!(background::signed_out(&sources).len(), 3);
+        // Also in the next semester, when nothing was read yet.
+        choose(&db, term("1275"), Choices::new()).unwrap();
+        let found = Check {
+            problems: all.iter().map(|p| trouble(*p, OUT)).collect(),
+            ..result(vec![])
+        };
+        let now = "2027-05-03T12:00:00Z".parse().unwrap();
+        let spring = keep(&db, term("1275"), &user("1"), found, now, true).unwrap().saved;
+        assert_eq!(background::signed_out(&spring.sources).len(), 3);
+
+        leave_out(&db, "Crowdmark", true).unwrap();
+        assert_eq!(read_saved(&db).unwrap().crowdmark, Some(false));
+        leave_out(&db, "Crowdmark", false).unwrap();
+        assert_eq!(read_saved(&db).unwrap().crowdmark, None);
+    }
+
+    #[test]
+    fn first_news_do_not_wait_for_the_outline_site() {
+        let check = |db: &Connection, day, outline: Option<session::Problem>, learned: &[&str], outlined: &[&str]| {
+            let state = if outline.is_some() {
+                OutlineState::Unknown
+            } else {
+                read_outline()
+            };
+            let of = |n: &str, source| types::Deadline {
+                source,
+                ..learn(n, n, FEB5_LATE)
+            };
+            let found = Check {
+                courses: vec![report("CS 136", state, &[])],
+                outlines: outlined.iter().map(|n| of(n, types::Source::Outline)).collect(),
+                meetings: outline
+                    .is_none()
+                    .then(|| ("CS 136".into(), vec![]))
+                    .into_iter()
+                    .collect(),
+                read: if outline.is_some() {
+                    vec![]
+                } else {
+                    vec!["1271 CS 136".into()]
+                },
+                problems: outline.map(|p| trouble(Part::Outline, p)).into_iter().collect(),
+                ..result(learned.iter().map(|n| of(n, types::Source::LearnDropbox)).collect())
+            };
+            let told = check_at(db, day, found).updates_now;
+            told.into_iter().map(|h| h.title).collect::<Vec<_>>()
+        };
+        let db = winter();
+        let none: [&str; 0] = [];
+        // Nobody signed in to it, and LEARN had nothing yet.
+        assert_eq!(check(&db, "01", Some(OUT), &[], &[]), none);
+        assert_eq!(check(&db, "02", Some(OUT), &["Quiz 1"], &[]), ["Quiz 1"]);
+        // All that it has is new when it is read for the first time, but no news.
+        assert_eq!(check(&db, "03", None, &["Quiz 1"], &["Essay", "Report"]), none);
+        assert_eq!(
+            check(&db, "04", None, &["Quiz 1"], &["Essay", "Report", "Talk"]),
+            ["Talk"]
+        );
+        // What came while the site was down is news as well.
+        assert_eq!(check(&db, "05", Some(session::Problem::Down), &["Quiz 1"], &[]), none);
+        assert_eq!(
+            check(&db, "06", None, &["Quiz 1"], &["Essay", "Report", "Talk", "Lab"]),
+            ["Lab"]
+        );
+        // If nothing can be said yet, it waits.
+        let db = winter();
+        assert_eq!(check(&db, "01", Some(session::Problem::Down), &[], &[]), none);
+        assert_eq!(check(&db, "02", None, &["Quiz 1"], &[]), none);
+    }
+
+    /// Whether there is time between two things on that day.
+    fn is_free(db: &Connection, day: &str) -> bool {
+        let day = day.parse().unwrap();
+        for text in ["Dentist 9-10 am", "Gym 2-3 pm"] {
+            events::set(db, None, day, text, Utc::now()).unwrap();
+        }
+        let items = &days_between(db, day, day).unwrap()[0].items;
+        items.iter().any(|i| i.kind == day::Kind::Free)
+    }
+
+    #[test]
+    fn a_semester_without_courses_is_quiet() {
+        let db = winter();
+        let two = [
+            trouble(Part::Calendar, OUT),
+            trouble(Part::Odyssey, session::Problem::Down),
+        ];
+        let found = Check {
+            problems: two.into(),
+            ..result(vec![])
+        };
+        check_at(&db, "01", found);
+        let now = "2027-02-04T18:00:00Z".parse().unwrap();
+        let saved = read_saved(&db).unwrap();
+        assert!(!saved.no_courses && saved.courses.len() == 2);
+        assert!(background::not_read(&saved, false, now).is_some() && background::ready(&db));
+        choose(&db, term("1271"), Choices::from([(courses::none(term("1271")), true)])).unwrap();
+        let saved = read_saved(&db).unwrap();
+        assert!(saved.no_courses && is_free(&db, "2027-02-09"));
+        assert_eq!(
+            (saved.courses.len(), saved.untimed.len(), saved.sources.len()),
+            (0, 0, 0)
+        );
+        assert_eq!(background::not_read(&saved, false, now), None);
+        assert!(!background::ready(&db), "nothing to check");
+        choose(&db, term("1271"), Choices::from([(courses::none(term("1271")), false)])).unwrap();
+        assert_eq!(read_saved(&db).unwrap().courses.len(), 2);
+    }
+
+    #[test]
+    fn a_newer_semester_is_still_known_after_a_restart() {
+        let db = winter();
+        check_at(&db, "01", result(vec![]));
+        assert_eq!(read_saved(&db).unwrap().newer, None);
+        let mut next = result(vec![]);
+        next.list.courses.extend(list(&["CS 246"], None).courses);
+        next.list.courses.last_mut().unwrap().term = term("1275").into();
+        check_at(&db, "02", next);
+        assert_eq!(read_saved(&db).unwrap().newer, Some(term("1275")));
+    }
+
+    #[test]
+    fn set_up_can_be_skipped() {
+        let db = db();
+        let now = "2026-12-30T18:00:00Z".parse().unwrap();
+        skip(&db, None, now).unwrap();
+        let saved = read_saved(&db).unwrap();
+        assert_eq!((saved.semester, saved.courses.len()), (Some(term("1271")), 0));
+        assert!(!saved.no_courses, "it still has to be asked");
+        assert!(!is_free(&db, "2027-01-06"));
+        // An item of your own can be written already.
+        let new = r#"{"course":"Other","title":"Buy books","when":{"day":"2027-01-05","time":null,"until":null}}"#;
+        let new: New = serde_json::from_str(new).unwrap();
+        assert_eq!(add_one(&db, &new).unwrap().saved.entries.len(), 1);
+        // What was chosen stays.
+        choose(&db, term("1275"), Choices::new()).unwrap();
+        skip(&db, Some(term("1271")), now).unwrap();
+        assert_eq!(semester(&db).unwrap(), Some(term("1275")));
     }
 
     #[test]
