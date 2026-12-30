@@ -72,7 +72,7 @@ pub fn atomically<T, E: From<Error>>(db: &Connection, work: impl FnOnce() -> Res
     Ok(done)
 }
 
-/// Everything she decided in one semester. A row that can't be read is an
+/// Everything you decided in one semester. A row that can't be read is an
 /// error: it can't be collected again, and must not be lost or passed over.
 pub fn mine(db: &Connection, term: &str) -> Result<Vec<Mine>> {
     db.prepare("SELECT data FROM mine WHERE term = ?1 AND data IS NOT NULL ORDER BY rowid")?
@@ -139,7 +139,7 @@ pub fn undo_mine(db: &Connection, term: &str, id: i64, rev: i64) -> Result<bool>
     })
 }
 
-/// Lets her records follow their items after a check. What undoing brings
+/// Lets your records follow their items after a check. What undoing brings
 /// back has to follow too.
 pub fn follow(db: &Connection, term: &str, before: &[Merged], after: &[Merged]) -> Result<()> {
     for column in ["data", "before"] {
@@ -427,7 +427,7 @@ mod tests {
         assert_eq!(setting(&db, "user").unwrap(), None);
     }
 
-    fn hers(id: i64, title: &str) -> Mine {
+    fn yours(id: i64, title: &str) -> Mine {
         let when = own::When {
             day: "2027-02-05".parse().unwrap(),
             time: None,
@@ -454,8 +454,8 @@ mod tests {
                 .map(|r| r.facts.title)
                 .collect::<Vec<_>>()
         };
-        let first = set_mine(&db, T, 1, Some(&hers(1, "One"))).unwrap();
-        let second = set_mine(&db, T, 1, Some(&hers(1, "Two"))).unwrap();
+        let first = set_mine(&db, T, 1, Some(&yours(1, "One"))).unwrap();
+        let second = set_mine(&db, T, 1, Some(&yours(1, "Two"))).unwrap();
         assert!(!undo_mine(&db, T, 1, first).unwrap(), "something has changed since");
         assert!(!undo_mine(&db, "1269", 1, second).unwrap());
         assert_eq!(names(), ["Two"]);
@@ -473,7 +473,7 @@ mod tests {
         let db = db();
         let failed: Result<()> = atomically(&db, || {
             save(&db, T, &merge(vec![learn("1", "A3", FEB3_LATE)], vec![]))?;
-            set_mine(&db, T, 1, Some(&hers(1, "One")))?;
+            set_mine(&db, T, 1, Some(&yours(1, "One")))?;
             Err(Error::InvalidQuery)
         });
         assert!(failed.is_err());
@@ -484,7 +484,7 @@ mod tests {
     #[test]
     fn a_damaged_change_is_an_error_and_stays() {
         let db = db();
-        set_mine(&db, T, 1, Some(&hers(1, "One"))).unwrap();
+        set_mine(&db, T, 1, Some(&yours(1, "One"))).unwrap();
         db.execute("UPDATE mine SET data = '{'", []).unwrap();
         assert!(mine(&db, T).is_err());
         assert_eq!(
@@ -534,9 +534,9 @@ mod tests {
     fn records_stay_in_the_order_they_were_made() {
         let db = db();
         for id in [9, 2, 5] {
-            set_mine(&db, T, id, Some(&hers(id, "One"))).unwrap();
+            set_mine(&db, T, id, Some(&yours(id, "One"))).unwrap();
         }
-        set_mine(&db, T, 9, Some(&hers(9, "Two"))).unwrap();
+        set_mine(&db, T, 9, Some(&yours(9, "Two"))).unwrap();
         assert_eq!(
             mine(&db, T).unwrap().iter().map(|m| m.id).collect::<Vec<_>>(),
             [9, 2, 5]
@@ -546,7 +546,7 @@ mod tests {
     #[test]
     fn edits_and_undoing_them_are_recorded() {
         let db = db();
-        let m = hers(7, "One");
+        let m = yours(7, "One");
         set_mine(&db, T, 7, Some(&m)).unwrap();
         let start = crate::changes::since(&db, 0).unwrap().last().unwrap().seq;
         let rev = set_mine(&db, T, 7, Some(&Mine { gone: true, ..m })).unwrap();

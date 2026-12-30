@@ -59,7 +59,7 @@ export const Locked = ({ state, opened, refresh }: { state: LockState; opened: (
     return () => clearTimeout(timer);
   }, [wait]);
   const [finger, setFinger] = useState(false);
-  // Refused, or she would rather type: the PIN is still there.
+  // Refused, or you would rather type: the PIN is still there.
   const touch = () => money.unlockWithFinger().then(opened, () => {});
   useEffect(() => {
     let here = true;

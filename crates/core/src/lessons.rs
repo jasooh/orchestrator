@@ -26,7 +26,7 @@ pub struct Meeting {
     pub room: Option<String>,
 }
 
-/// Which section she is in, by course and then kind: "CS 136", "TUT", "102".
+/// Which section you are in, by course and then kind: "CS 136", "TUT", "102".
 pub type Sections = BTreeMap<String, BTreeMap<String, String>>;
 
 /// The rows of a schedule: course and section, days and dates, time, room.
@@ -112,7 +112,7 @@ fn meeting(row: &[String], year: i32, months: &RangeInclusive<u32>) -> Option<Me
     })
 }
 
-/// A class of hers, for the calendar.
+/// A class of yours, for the calendar.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Lesson {
     pub course: String,
@@ -130,9 +130,9 @@ pub struct Choice {
     pub chosen: Option<String>,
 }
 
-/// Her classes, and which sections she could be in. A kind with several
-/// sections shows nothing until she has said which is hers.
-pub fn hers(all: &BTreeMap<String, Vec<Meeting>>, chosen: &Sections) -> (Vec<Lesson>, Vec<Choice>) {
+/// Your classes, and which sections you could be in. A kind with several
+/// sections shows nothing until you have said which is yours.
+pub fn yours(all: &BTreeMap<String, Vec<Meeting>>, chosen: &Sections) -> (Vec<Lesson>, Vec<Choice>) {
     let (mut lessons, mut choices) = (vec![], vec![]);
     for (course, meetings) in all {
         let mut kinds: BTreeMap<&str, BTreeMap<&str, Vec<Meeting>>> = BTreeMap::new();
@@ -255,7 +255,7 @@ mod tests {
 
     #[test]
     fn the_only_section_is_hers() {
-        let (lessons, choices) = hers(
+        let (lessons, choices) = yours(
             &sections(&[("LEC", "001"), ("LEC", "001"), ("TUT", "101")]),
             &Sections::new(),
         );
@@ -266,16 +266,16 @@ mod tests {
     fn with_several_sections_she_says_which() {
         let all = sections(&[("LEC", "001"), ("LEC", "002"), ("TUT", "101")]);
         let pick = |s: &str| Sections::from([("CS 136".into(), BTreeMap::from([("LEC".into(), s.into())]))]);
-        let (lessons, choices) = hers(&all, &Sections::new());
+        let (lessons, choices) = yours(&all, &Sections::new());
         assert_eq!((lessons.len(), choices.len(), &choices[0].chosen), (1, 1, &None));
         assert_eq!(
             choices[0].sections.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>(),
             ["001", "002"]
         );
-        let (lessons, choices) = hers(&all, &pick("002"));
+        let (lessons, choices) = yours(&all, &pick("002"));
         assert_eq!((lessons.len(), choices[0].chosen.as_deref()), (2, Some("002")));
-        // Her section has been cancelled: ask again.
-        let (lessons, choices) = hers(&all, &pick("003"));
+        // Your section has been cancelled: ask again.
+        let (lessons, choices) = yours(&all, &pick("003"));
         assert_eq!((lessons.len(), &choices[0].chosen), (1, &None));
     }
 }

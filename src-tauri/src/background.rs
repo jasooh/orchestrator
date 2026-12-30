@@ -6,7 +6,7 @@ use crate::session::Problem;
 #[cfg(desktop)]
 pub use laptop::*;
 
-/// The sites that need her to sign in again.
+/// The sites that need you to sign in again.
 pub fn signed_out(sources: &[found::SourceState]) -> Vec<&str> {
     let out = sources.iter().filter(|s| s.problem == Some(Problem::SignedOut));
     out.map(|s| s.site.as_str()).collect()

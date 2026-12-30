@@ -491,8 +491,8 @@ fn bench() {
 }
 
 /// Random semesters: sites move, drop and disagree about dates, checks fail,
-/// and she extends, answers, deletes and undoes in between. Whatever the order,
-/// what she decided stays, and no date a site gives goes by without a word.
+/// and you extend, answer, delete and undo in between. Whatever the order,
+/// what you decided stays, and no date a site gives goes by without a word.
 mod random {
     use super::*;
     use std::collections::HashMap;
@@ -580,8 +580,8 @@ mod random {
                 .unwrap()
                 .clone()
         };
-        // What she decided, and what the sites had said by then.
-        let mut hers: HashMap<&str, Value> = HashMap::new();
+        // What you decided, and what the sites had said by then.
+        let mut yours: HashMap<&str, Value> = HashMap::new();
         let mut seen: HashMap<&str, Vec<(usize, Value)>> = HashMap::new();
         let said = |dates: &Dates, t: usize| {
             dates
@@ -666,11 +666,11 @@ mod random {
                             say("a check changed what is done")
                         );
                     }
-                    if let Some(w) = hers.get(title) {
-                        assert!(now.iter().any(|e| same(&e["when"], w)), "{}", say("her date is gone"));
+                    if let Some(w) = yours.get(title) {
+                        assert!(now.iter().any(|e| same(&e["when"], w)), "{}", say("your date is gone"));
                     }
                     for (s, w) in said(&fresh, t) {
-                        // Another site saying what she had already seen is no news.
+                        // Another site saying what you had already seen is no news.
                         let known = seen.get(title).is_some_and(|all| {
                             let spoke = all.iter().any(|(x, _)| *x == s);
                             all.iter().any(|(x, y)| (*x == s || !spoke) && same(y, &w))
@@ -682,7 +682,7 @@ mod random {
                         assert!(
                             known || shown,
                             "{}",
-                            say(&format!("{} says {w}, and nothing tells her", SITES[s]))
+                            say(&format!("{} says {w}, and nothing tells you", SITES[s]))
                         );
                     }
                 }
@@ -720,7 +720,7 @@ mod random {
                     json!({ "use": { "day": w["day"], "time": w["time"] } })
                 }
             };
-            // One she saw before a check is never taken, unless it isn't about the date.
+            // One you saw before a check is never taken, unless it isn't about the date.
             if action["done"].is_null() {
                 let old = run(
                     &mut bench,
@@ -784,12 +784,12 @@ mod random {
                 "date" => assert!(
                     same(&changed["when"], &action["date"]["when"]),
                     "{}",
-                    say("not her date")
+                    say("not your date")
                 ),
                 "use" => assert!(
                     same(&changed["when"], &action["use"]),
                     "{}",
-                    say("not the one she used")
+                    say("not the one you used")
                 ),
                 _ => {}
             }
@@ -810,12 +810,12 @@ mod random {
             }
             match kind.as_str() {
                 "extend" | "approve" | "keep" | "date" | "use" => {
-                    // The date of the only site that gives one is not hers. It
+                    // The date of the only site that gives one is not yours. It
                     // moves along with the site, and the check says so.
                     if changed["was"].is_null() && changed["ext"].is_null() && changed["picked"] == false {
-                        hers.remove(title);
+                        yours.remove(title);
                     } else {
-                        hers.insert(title, changed["when"].clone());
+                        yours.insert(title, changed["when"].clone());
                     }
                     // With a question still open, nothing was decided about it.
                     if changed["clash"].as_array().unwrap().is_empty() {
@@ -828,7 +828,7 @@ mod random {
                     }
                 }
                 "end_extension" | "unanswer" | "restore" => {
-                    hers.remove(title);
+                    yours.remove(title);
                     if changed["was"].is_null() && changed["ext"].is_null() && changed["picked"] == false {
                         seen.remove(title);
                     }
@@ -849,7 +849,7 @@ mod random {
 
     /// What LEARN counts as handed in, marks and sentences, with ticks, answers
     /// and dismissals in between. A sentence never becomes a date by itself, an
-    /// answered one stays answered, and what she ticked stays ticked.
+    /// answered one stays answered, and what you ticked stays ticked.
     fn extras(seed: u64) {
         let folder = std::env::temp_dir().join(format!("planner extras {} {seed}", std::process::id()));
         let mut bench = Bench {
@@ -871,7 +871,7 @@ mod random {
         let mut submitted = [false; 3];
         let mut ticked: [Option<bool>; 3] = [None; 3];
         let mut said = [false; 4];
-        // What she made of each sentence: nothing, a date, or no deadline.
+        // What you made of each sentence: nothing, a date, or no deadline.
         let mut answers: [Option<Option<String>>; 4] = [const { None }; 4];
         let mut set_up = false;
 
@@ -982,11 +982,11 @@ mod random {
                     Some(Some(day)) => assert!(
                         !asks && dated.is_some_and(|e| e["when"]["day"] == *day),
                         "{}",
-                        say(&format!("her date is gone: {text}"))
+                        say(&format!("your date is gone: {text}"))
                     ),
                 }
             }
-            // Nothing has a date but what a site or she gave one.
+            // Nothing has a date but what a site or you gave one.
             let known = |e: &&Value| {
                 TITLES.iter().any(|t| e["title"] == *t) || (0..4).any(|l| e["title"] == format!("Line {l}"))
             };

@@ -287,7 +287,7 @@ test("a finger opens Money after the PIN was used once", async () => {
   await bench.call("set_pin", { old: null, new: PIN });
   await bench.call("shut_money");
   const { page, wrong } = await bench.open({ phone: true });
-  // The first one is not hers, or she would rather type.
+  // The first one is not yours, or you would rather type.
   await page.evaluate(() => {
     let asked = 0;
     (window as any).fake.finger = () => ++asked > 1;

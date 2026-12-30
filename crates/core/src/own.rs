@@ -1,10 +1,10 @@
-//! What the student sees: the saved deadlines with everything she decided on
-//! top. Her changes are kept apart from what the sites say, so checking again
+//! What the student sees: the saved deadlines with everything you decided on
+//! top. Your changes are kept apart from what the sites say, so checking again
 //! can never overwrite them, and they never hide that a site says something
 //! new. Nothing here reads a clock or the database.
 //!
-//! The rule for dates: hers stays until she says otherwise. When a site gives
-//! a date she has not seen, and it is not hers, she is asked.
+//! The rule for dates: yours stays until you say otherwise. When a site gives
+//! a date you have not seen, and it is not yours, you are asked.
 
 use std::collections::BTreeMap;
 
@@ -124,7 +124,7 @@ pub enum About {
     Item(Vec<(Source, String)>),
     /// A line of the outline that the app could not place.
     Line(String),
-    /// Something she wrote herself.
+    /// Something you wrote yourself.
     Added,
 }
 
@@ -138,14 +138,14 @@ pub struct Facts {
     pub test: bool,
 }
 
-/// A name, room or seat she changed, and what the sites said when she did.
+/// A name, room or seat you changed, and what the sites said when you did.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Edit {
     pub value: Option<String>,
     pub seen: Option<String>,
 }
 
-/// A date she gave, and what each site said when she did.
+/// A date you gave, and what each site said when you did.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Dated {
     pub at: At,
@@ -160,13 +160,13 @@ pub struct Extension {
     pub seen: Vec<SourceDate>,
 }
 
-/// Everything she decided about one thing.
+/// Everything you decided about one thing.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Mine {
     pub id: i64,
     pub course: String,
     pub about: About,
-    /// Her own words for a line or something she added. For an item, what the
+    /// Your own words for a line or something you added. For an item, what the
     /// sites said last, in case they stop saying it.
     pub facts: Facts,
     #[serde(default)]
@@ -179,15 +179,15 @@ pub struct Mine {
     pub date: Option<Dated>,
     #[serde(default)]
     pub ext: Option<Extension>,
-    /// A date she asked for. It counts for nothing until it is approved.
+    /// A date you asked for. It counts for nothing until it is approved.
     #[serde(default)]
     pub ask: Option<At>,
     #[serde(default)]
     pub gone: bool,
-    /// Whether she says it is finished. No check changes that.
+    /// Whether you say it is finished. No check changes that.
     #[serde(default)]
     pub done: Option<bool>,
-    /// She doesn't know the date yet. Holds what the outline said then.
+    /// You don't know the date yet. Holds what the outline said then.
     #[serde(default)]
     pub later: Option<String>,
 }
@@ -215,7 +215,7 @@ impl Mine {
         matches!(self.about, About::Item(_))
     }
 
-    /// Whether nothing is left of her changes to an item.
+    /// Whether nothing is left of your changes to an item.
     fn is_void(&self) -> bool {
         self.is_item() && *self == Mine::new(self.id, &self.course, self.about.clone(), self.facts.clone())
     }
@@ -252,7 +252,7 @@ pub struct Said {
     pub when: When,
 }
 
-/// A room or seat that differs from the one she wrote.
+/// A room or seat that differs from the one you wrote.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Differs {
     pub what: Fact,
@@ -268,7 +268,7 @@ pub enum Fact {
     Seat,
 }
 
-/// What the sites said, where she changed it.
+/// What the sites said, where you changed it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Was {
     pub title: String,
@@ -284,7 +284,7 @@ pub struct Need {
     pub says: Option<String>,
     /// Days the words may mean. Only ever offered.
     pub days: Vec<suggest::Suggestion>,
-    /// She said that she doesn't know yet.
+    /// You said that you don't know yet.
     pub later: bool,
     /// The app is not sure that this is a deadline at all.
     pub line: bool,
@@ -302,31 +302,31 @@ pub struct Entry {
     pub course: String,
     pub title: String,
     pub test: bool,
-    /// Hers, or what the sites say. The earliest, if they disagree.
+    /// Yours, or what the sites say. The earliest, if they disagree.
     pub when: Option<When>,
     pub room: Option<String>,
     pub seat: Option<String>,
     pub sequence: Option<String>,
     pub directions: Vec<String>,
     pub worth: Option<String>,
-    /// The site that has it. `None` for her own.
+    /// The site that has it. `None` for your own.
     pub from: Option<String>,
     /// Every different date, if the sites disagree.
     pub two: Vec<Said>,
-    /// She has not chosen between them yet.
+    /// You have not chosen between them yet.
     pub open: bool,
-    /// She has settled the date, where the sites disagree or give none.
+    /// You have settled the date, where the sites disagree or give none.
     pub picked: bool,
     pub was: Option<Was>,
     /// The date before an extension.
     pub ext: Option<When>,
     pub ask: Option<When>,
-    /// Dates published since she decided, that are not hers.
+    /// Dates published since you decided, that are not yours.
     pub clash: Vec<Said>,
     pub differs: Vec<Differs>,
     pub added: bool,
     pub gone: bool,
-    /// Finished, as she says, or as LEARN does if she hasn't said. Never a test,
+    /// Finished, as you say, or as LEARN does if you haven't said. Never a test,
     /// which is over by itself.
     pub done: bool,
     /// Handed in on LEARN.
@@ -344,7 +344,7 @@ pub struct Entry {
 }
 
 impl Entry {
-    /// Whether this is what one of her records is about.
+    /// Whether this is what one of your records is about.
     pub fn is_record(&self, id: i64) -> bool {
         self.record == Some(id)
     }
@@ -364,18 +364,18 @@ fn different(dates: &[SourceDate]) -> Vec<SourceDate> {
     found
 }
 
-/// The dates she has not seen that are not hers either. Each site is compared
+/// The dates you have not seen that are not yours either. Each site is compared
 /// with what it said itself: if the only one that said "Friday" now says
 /// "Monday", that is news, even if another said "Monday" all along.
-fn unseen(dates: &[SourceDate], seen: &[SourceDate], hers: &At) -> Vec<SourceDate> {
+fn unseen(dates: &[SourceDate], seen: &[SourceDate], yours: &At) -> Vec<SourceDate> {
     // "Friday" was not yet the whole story if it now says "Friday at 5".
     let known =
-        |s: &SourceDate, d: &SourceDate| agree(s, d) && !(s.all_day && !d.all_day && day_of(d.due_at) == hers.day());
+        |s: &SourceDate, d: &SourceDate| agree(s, d) && !(s.all_day && !d.all_day && day_of(d.due_at) == yours.day());
     let new = |d: &&SourceDate| match seen.iter().find(|s| s.source == d.source) {
         Some(before) => !known(before, d),
         None => !seen.iter().any(|s| known(s, d)),
     };
-    let new: Vec<_> = dates.iter().filter(new).filter(|d| !hers.agrees(d)).cloned().collect();
+    let new: Vec<_> = dates.iter().filter(new).filter(|d| !yours.agrees(d)).cloned().collect();
     different(&new)
 }
 
@@ -394,7 +394,7 @@ fn at_of(m: Option<&Merged>, d: &SourceDate) -> At {
 struct Dates {
     /// Every different one the sites give.
     sites: Vec<SourceDate>,
-    /// What the sites say on their own: the earliest, so that she never finds
+    /// What the sites say on their own: the earliest, so that you never find
     /// out too late.
     published: Option<At>,
     /// Without the extension.
@@ -402,7 +402,7 @@ struct Dates {
     now: Option<At>,
     clash: Vec<SourceDate>,
     ask: Option<At>,
-    /// The sites disagree and she has not decided.
+    /// The sites disagree and you have not decided.
     open: bool,
 }
 
@@ -411,14 +411,18 @@ fn dates(m: Option<&Merged>, mine: Option<&Mine>) -> Dates {
     let at = |d: &SourceDate| at_of(m, d);
     let sites = different(said);
     let published = sites.iter().min_by_key(|d| d.due_at).map(at);
-    // A day she knew no time for takes the time once a site gives one, the
+    // A day you knew no time for takes the time once a site gives one, the
     // earliest if there are several.
-    let complete = |hers: At, seen: &[SourceDate]| {
-        let new = |d: &&SourceDate| !d.all_day && hers.agrees(d) && !seen.contains(d);
-        if hers.all_day {
-            said.iter().filter(new).min_by_key(|d| d.due_at).map(at).unwrap_or(hers)
+    let complete = |yours: At, seen: &[SourceDate]| {
+        let new = |d: &&SourceDate| !d.all_day && yours.agrees(d) && !seen.contains(d);
+        if yours.all_day {
+            said.iter()
+                .filter(new)
+                .min_by_key(|d| d.due_at)
+                .map(at)
+                .unwrap_or(yours)
         } else {
-            hers
+            yours
         }
     };
 
@@ -432,7 +436,7 @@ fn dates(m: Option<&Merged>, mine: Option<&Mine>) -> Dates {
         (None, Some(d)) => unseen(said, &d.seen, &now.unwrap_or(d.at)),
         (None, None) => vec![],
     };
-    // Once it is due no earlier than she asked for, there is nothing to ask.
+    // Once it is due no earlier than you asked for, there is nothing to ask.
     let ask = mine
         .and_then(|r| r.ask)
         .filter(|a| now.is_some_and(|n| n.day() < a.day()));
@@ -464,7 +468,7 @@ fn value(published: &Option<String>, edit: Option<&Edit>) -> Option<String> {
     edit.map_or(published.clone(), |e| e.value.clone())
 }
 
-/// Whether a site has since given something else than she saw and wrote.
+/// Whether a site has since given something else than you saw and wrote.
 fn differs(published: &Option<String>, edit: Option<&Edit>) -> bool {
     edit.is_some_and(|e| published.is_some() && !same_words(published, &e.seen) && !same_words(published, &e.value))
 }
@@ -639,11 +643,11 @@ fn mark(of: &impl std::fmt::Debug) -> String {
     format!("{hash:016x}")
 }
 
-/// Which of her records goes with which item. Each goes with one at most, so
-/// that two things she changed never become one without her knowing.
+/// Which of your records goes with which item. Each goes with one at most, so
+/// that two things you changed never become one without you knowing.
 fn pair(saved: &[Merged], mine: &[Mine]) -> Vec<Option<usize>> {
     let mut pairs = vec![None; saved.len()];
-    // One she deleted never takes the place of one she changed.
+    // One you deleted never takes the place of one you changed.
     let mut order: Vec<usize> = (0..mine.len()).collect();
     order.sort_by_key(|&r| (mine[r].gone, mine[r].ext.is_none(), mine[r].id));
     for r in order {
@@ -661,14 +665,14 @@ fn pair(saved: &[Merged], mine: &[Mine]) -> Vec<Option<usize>> {
     pairs
 }
 
-/// Everything to show, also what she deleted.
+/// Everything to show, also what you deleted.
 pub fn view(saved: &[Merged], mine: &[Mine], lines: &Lines, term: Term) -> Vec<Entry> {
     let pairs = pair(saved, mine);
     let mut all: Vec<Entry> = vec![];
     for (m, r) in saved.iter().zip(&pairs) {
         let kept = r.map(|r| &mine[r]).filter(|r| !r.gone);
-        // Something is gone only if she deleted all of it. If it has joined
-        // something she kept, or never saw, it stays.
+        // Something is gone only if you deleted all of it. If it has joined
+        // something you kept, or never saw, it stays.
         let all_of_it = |r: &&Mine| matches!(&r.about, About::Item(ids) if m.sources.iter().all(|s| ids.contains(s)));
         let deleted = mine.iter().filter(|r| r.gone && r.knows(m)).find(all_of_it);
         let mut e = entry(Some(m), kept.or(deleted), term);
@@ -754,7 +758,7 @@ pub fn view(saved: &[Merged], mine: &[Mine], lines: &Lines, term: Term) -> Vec<E
     all
 }
 
-/// Something she did.
+/// Something you did.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Action {
@@ -773,25 +777,25 @@ pub enum Action {
         #[serde(default)]
         settle: bool,
     },
-    /// Her instructor agreed to this day.
+    /// Your instructor agreed to this day.
     Extend(NaiveDate),
-    /// She asked for this day.
+    /// You asked for this day.
     Ask(NaiveDate),
     Approve,
     Refuse,
     EndExtension,
-    /// Her date stays, although a site gives another.
+    /// Your date stays, although a site gives another.
     Keep,
     /// One of the dates that a site gives now.
     Use(When),
     /// The same for a room or seat.
     KeepWritten(Fact),
     UseWritten(Fact),
-    /// She doesn't know the date yet, or takes that back.
+    /// You don't know the date yet, or take that back.
     Later(bool),
     Delete,
     PutBack,
-    /// She has finished it, or not after all.
+    /// You have finished it, or not after all.
     Done(bool),
     /// Back to what the sites say. An extension stays.
     Restore,
@@ -799,7 +803,7 @@ pub enum Action {
     Unanswer,
 }
 
-/// Something she writes herself.
+/// Something you write yourself.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct New {
     pub course: String,
@@ -819,7 +823,7 @@ pub enum Refused {
     /// Not a day of the semester, or not a time that makes sense there.
     BadDate,
     NoName,
-    /// It is not as it was when she looked, so her answer may be to another
+    /// It is not as it was when you looked, so your answer may be to another
     /// question.
     Changed,
 }
@@ -863,7 +867,7 @@ pub fn change(
 ) -> Result<(i64, Option<Mine>), Refused> {
     let all = view(saved, mine, lines, term);
     let e = all.iter().find(|e| e.id == id).ok_or(Refused::Changed)?;
-    // Whatever is about a date is an answer to what she saw.
+    // Whatever is about a date is an answer to what you saw.
     let whenever = matches!(
         action,
         Action::Write { .. }
@@ -937,7 +941,7 @@ pub fn change(
             }
             let now = dates(m, Some(&r));
             if now.clash.is_empty() {
-                // Nothing is left to ask, so she has seen all that is said now.
+                // Nothing is left to ask, so you have seen all that is said now.
                 let seen = r
                     .ext
                     .as_mut()
@@ -968,7 +972,7 @@ pub fn change(
             if !d.clash.is_empty() {
                 return Err(Refused::Changed);
             }
-            // The time may have been corrected since she asked.
+            // The time may have been corrected since you asked.
             let at = now.on(ask.day()).ok_or(Refused::BadDate)?;
             extend(&mut r, at, now, said);
         }
@@ -1027,7 +1031,7 @@ pub fn change(
             if *yes && (e.test || e.when.is_none()) {
                 return Err(Refused::Changed);
             }
-            // Going back to what LEARN says leaves nothing of hers.
+            // Going back to what LEARN says leaves nothing of yours.
             r.done = (*yes != e.submitted).then_some(*yes);
         }
         Action::Restore => {
@@ -1035,7 +1039,7 @@ pub fn change(
                 return Err(Refused::Changed);
             }
             (r.title, r.room, r.seat) = (None, None, None);
-            // A question she answered stays answered.
+            // A question you answered stays answered.
             if !e.picked {
                 r.date = None;
             }
@@ -1059,14 +1063,14 @@ pub fn change(
     Ok((r_id, (!r.is_void()).then_some(r)))
 }
 
-/// What she has stays, although a site now gives another date.
+/// What you have stays, although a site now gives another date.
 fn keep(r: &mut Mine, m: Option<&Merged>, d: &Dates, said: Vec<SourceDate>) {
-    // Her own date below an extension is still to be asked about.
+    // Your own date below an extension is still to be asked about.
     if let Some(x) = &mut r.ext {
         x.at = d.now.unwrap_or(x.at);
         x.from = at_of(m, &d.clash[0]);
         x.seen = said.clone();
-        // It has moved past her extension, which is then only a date of hers.
+        // It has moved past your extension, which is then only a date of yours.
         if x.at.day() <= x.from.day() {
             r.date = Some(Dated { at: x.at, seen: said });
             r.ext = None;
@@ -1160,7 +1164,7 @@ fn with(known: &[(Source, String)], m: &Merged) -> Vec<(Source, String)> {
     known.iter().chain(new).cloned().collect()
 }
 
-/// After a check: lets her records follow their items. `before` is what was
+/// After a check: lets your records follow their items. `before` is what was
 /// saved before it.
 pub fn follow(before: &[Merged], saved: &[Merged], mine: &mut [Mine]) {
     let pairs = pair(saved, mine);
@@ -1172,7 +1176,7 @@ pub fn follow(before: &[Merged], saved: &[Merged], mine: &mut [Mine]) {
         let About::Item(known) = &r.about else {
             continue;
         };
-        // A second one that she never deleted is not deleted with the first.
+        // A second one that you never deleted is not deleted with the first.
         let shown_before = |s: &(Source, String)| {
             before
                 .iter()
@@ -1213,16 +1217,16 @@ pub fn follow(before: &[Merged], saved: &[Merged], mine: &mut [Mine]) {
             continue;
         }
         if added {
-            // What she wrote herself has been published, for the same day. On
+            // What you wrote yourself has been published, for the same day. On
             // another day it may be something else, so both stay.
             let Some(at) = r.facts.at else { continue };
             if !m.dates.iter().any(|d| day_of(d.due_at) == at.day()) {
                 continue;
             }
             let published = facts(m);
-            let edit = |hers: &Option<String>, theirs: &Option<String>| {
-                (hers.is_some() && !same_words(hers, theirs)).then(|| Edit {
-                    value: hers.clone(),
+            let edit = |yours: &Option<String>, theirs: &Option<String>| {
+                (yours.is_some() && !same_words(yours, theirs)).then(|| Edit {
+                    value: yours.clone(),
                     seen: None,
                 })
             };
@@ -1244,7 +1248,7 @@ pub fn follow(before: &[Merged], saved: &[Merged], mine: &mut [Mine]) {
     }
 }
 
-/// What a check changed, in the terms of what she sees.
+/// What a check changed, in the terms of what you see.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct News {
     pub id: String,
@@ -1263,7 +1267,7 @@ pub enum Kind {
     Needs,
     /// The sites have begun to disagree.
     Two,
-    /// A site gives another date than hers.
+    /// A site gives another date than yours.
     Clash,
     /// The same for a room or seat.
     Differs,

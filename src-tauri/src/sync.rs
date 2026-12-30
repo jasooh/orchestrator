@@ -1,4 +1,4 @@
-//! Keeps this device the same as her others, through the cloud service in
+//! Keeps this device the same as your others, through the cloud service in
 //! `cloud/`, which holds closed changes and never the key.
 
 use std::sync::{LazyLock, Mutex, MutexGuard};

@@ -321,7 +321,7 @@ fn insert(db: &Connection, table: &str, id: i64, fields: Map<String, Value>) -> 
 }
 
 /// Before a device joins others: what it collected itself goes, since theirs
-/// has the same under other numbers. What she wrote stays, and so does the PIN
+/// has the same under other numbers. What you wrote stays, and so does the PIN
 /// that guards it.
 pub fn joining(db: &Connection, now: DateTime<Utc>) -> Result<()> {
     store::atomically(db, || {

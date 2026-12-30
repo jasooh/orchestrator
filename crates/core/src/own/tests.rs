@@ -70,7 +70,7 @@ fn exam(date: &str, room: Option<&str>, seat: Option<&str>) -> Deadline {
     }
 }
 
-/// The app without its window: what the sites say, and what she did.
+/// The app without its window: what the sites say, and what you did.
 #[derive(Default, Clone)]
 struct App {
     saved: Vec<Merged>,
@@ -311,7 +311,7 @@ fn an_extension_stays_when_nothing_new_is_said() {
     assert_eq!(
         (app.a3().as_str(), app.mine.len()),
         ("02-05 23:59", 0),
-        "nothing of hers is left"
+        "nothing of yours is left"
     );
 }
 
@@ -321,7 +321,7 @@ fn a_new_date_after_an_extension_is_her_choice() {
         ("02-06 23:59", "02-08 23:59 ext from 02-06 23:59", "02-06 23:59"),
         // Only the time is another.
         ("02-05 17:00", "02-08 23:59 ext from 02-05 17:00", "02-05 17:00"),
-        // Now later than her extension.
+        // Now later than your extension.
         ("02-12 23:59", "02-08 23:59 was 02-12 23:59", "02-12 23:59"),
         ("02-08 17:00", "02-08 23:59 was 02-08 17:00", "02-08 17:00"),
     ] {
@@ -377,7 +377,7 @@ fn only_a_later_day_of_the_semester_is_an_extension() {
     assert_eq!(
         app.refuse("A3", Action::Extend(day("04-25"))),
         Refused::BadDate,
-        "earlier than she has now"
+        "earlier than you have now"
     );
 }
 
@@ -412,7 +412,7 @@ fn asking_while_the_date_moves() {
         let news = app.check(vec![learn(new)]);
         (news, app)
     };
-    // The class got one day more, she asked for three.
+    // The class got one day more, you asked for three.
     let (news, mut app) = asked("02-06 17:00");
     assert_eq!(
         (news, app.a3()),
@@ -420,7 +420,7 @@ fn asking_while_the_date_moves() {
     );
     app.act("A3", Action::Approve);
     assert_eq!(app.a3(), "02-08 17:00 ext from 02-06 17:00", "with the time it has now");
-    // The class got as much as she asked for, or more. There is nothing to ask.
+    // The class got as much as you asked for, or more. There is nothing to ask.
     for new in ["02-08 23:59", "02-10 23:59"] {
         let (_, mut app) = asked(new);
         assert_eq!(app.a3(), new);
@@ -447,7 +447,7 @@ fn an_extension_on_top_of_a_correction() {
     assert_eq!(app.a3(), "02-09 23:59 ext from 02-06 23:59 was 02-05 23:59");
     app.act("A3", Action::Restore);
     assert_eq!(app.a3(), "02-09 23:59 ext from 02-05 23:59", "the extension stays");
-    // The site moves, she keeps the extension, then ends it. The date below
+    // The site moves, you keep the extension, then end it. The date below
     // it was never asked about.
     let mut app = App::new(vec![learn("02-05 23:59")]);
     app.act("A3", to("02-06 23:59")).act("A3", Action::Extend(day("02-09")));
@@ -488,7 +488,7 @@ fn the_earliest_date_shows_until_she_chooses() {
 
 #[test]
 fn the_site_she_trusted_changing_its_mind_is_news() {
-    // She chose LEARN's date. Then LEARN says what Outline said all along.
+    // You chose LEARN's date. Then LEARN says what Outline said all along.
     let mut app = App::new(vec![learn("02-05 23:59"), outline("02-09")]);
     app.act("A3", Action::Use(when("02-05 23:59")));
     assert_eq!(app.check(vec![learn("02-09 23:59"), outline("02-09")]), ["Clash A3"]);
@@ -497,7 +497,7 @@ fn the_site_she_trusted_changing_its_mind_is_news() {
     let mut app = App::new(vec![learn("02-05 23:59"), outline("02-09")]);
     app.act("A3", Action::Use(when("02-05 23:59")));
     assert_eq!(app.check(vec![learn("02-05 23:59"), outline("02-10")]), ["Clash A3"]);
-    // Unless it comes round to hers.
+    // Unless it comes round to yours.
     assert_eq!(
         app.check(vec![learn("02-05 23:59"), outline("02-05")]),
         Vec::<String>::new()
@@ -574,7 +574,7 @@ fn her_correction_stays_and_a_new_date_asks() {
     assert_eq!(app.a3(), "02-04 17:00 was 02-05 23:59");
     assert_eq!(app.check(vec![learn("02-05 23:59")]), Vec::<String>::new());
     assert_eq!(app.check(vec![learn("02-03 23:59")]), ["Clash A3"]);
-    // Changing her own date again doesn't answer the question.
+    // Changing your own date again doesn't answer the question.
     app.act("A3", to("02-02 17:00"));
     assert!(app.a3().contains("clash[LEARN 02-03 23:59]"));
     let mut other = app.clone();
@@ -604,8 +604,8 @@ fn a_day_without_a_time_takes_the_time_once_there_is_one() {
     app.check(vec![outline("02-05 17:00"), learn("02-05 23:59")]);
     assert_eq!(app.a3(), "02-05 17:00 picked clash[LEARN 02-05 23:59]");
     app.act("A3", Action::Keep);
-    assert_eq!(app.a3(), "02-05 17:00 picked", "the time stays with her answer");
-    // But not if she took the time away herself.
+    assert_eq!(app.a3(), "02-05 17:00 picked", "the time stays with your answer");
+    // But not if you took the time away yourself.
     let mut app = App::new(vec![learn("02-05 23:59")]);
     app.act("A3", to("02-05"));
     app.check(vec![learn("02-05 23:59")]);
@@ -775,7 +775,7 @@ fn a_line_becomes_a_deadline() {
     assert_eq!(app.all(), ["Lab report 02-05"]);
     app.act("Lab report", Action::Extend(day("02-08")));
     assert_eq!(line(&app.entry("Lab report")), "02-08 ext from 02-05");
-    // The line leaves the outline, her deadline doesn't.
+    // The line leaves the outline, your deadline doesn't.
     app.lines.clear();
     assert_eq!(app.all(), ["Lab report 02-08"]);
 }
@@ -801,7 +801,7 @@ fn a_line_with_two_dates_stays_until_both_are_used() {
         (ask(&app), app.all()),
         (None, vec!["Midterm 1 02-05".into(), "Midterm 2 03-09".into()])
     );
-    // Taking back what she made of it asks about the line again.
+    // Taking back what you made of it asks about the line again.
     app.act("Midterm 2", Action::Unanswer);
     assert_eq!((app.all().len(), app.gone(), app.mine.len()), (2, vec![], 1));
     app.act("Midterm 1", Action::Delete);
@@ -841,7 +841,7 @@ fn a_line_that_is_published_too_is_listed_once() {
     );
 }
 
-// What she adds
+// What you add
 
 #[test]
 fn what_she_adds_survives_every_check() {
@@ -925,7 +925,7 @@ fn a_date_that_ends_a_question_answers_what_is_said_now() {
         ["Clash A3"]
     );
     app.act("A3", to("02-08 23:59"));
-    // Crowdmark no longer said Feb 9 when she decided, so it is news again.
+    // Crowdmark no longer said Feb 9 when you decided, so it is news again.
     assert_eq!(
         app.check(vec![outline("02-07 17:00"), mark("02-08 23:59"), learn("02-09 23:59")]),
         ["Clash A3"]
@@ -934,7 +934,7 @@ fn a_date_that_ends_a_question_answers_what_is_said_now() {
 
 // Done
 
-/// The names of what she has ticked off.
+/// The names of what you have ticked off.
 fn ticked(app: &App) -> Vec<String> {
     app.view().iter().filter(|e| e.done).map(|e| e.title.clone()).collect()
 }
@@ -1074,7 +1074,7 @@ fn putting_something_back_brings_back_its_changes() {
 
 #[test]
 fn deleting_a_copy_never_deletes_the_other() {
-    // Under two names these are two entries. She deletes one of them.
+    // Under two names these are two entries. You delete one of them.
     let other = |title: &str| Deadline {
         source_id: "o1".into(),
         ..from(Source::Outline, title, Some("02-05"))
@@ -1171,7 +1171,7 @@ impl Dice {
 }
 
 /// Plays terms with random checks and changes. After every step, a date that a
-/// site gives is either hers or shown, asked about, or one she has decided on
+/// site gives is either yours or shown, asked about, or one you have decided on
 /// after seeing it.
 #[test]
 fn no_date_is_ever_lost_silently() {
@@ -1184,7 +1184,7 @@ fn no_date_is_ever_lost_silently() {
         let sources = [Source::LearnDropbox, Source::Crowdmark, Source::Outline];
         let mut items: Vec<Option<Deadline>> = vec![Some(learn("02-05 23:59")), None, None];
         let mut app = App::new(items.iter().flatten().cloned().collect());
-        // What each site said when she last decided about the date, and about
+        // What each site said when you last decided about the date, and about
         // the extension on top of it.
         let mut decided: [Option<Vec<SourceDate>>; 2] = [None, None];
         let (mut gone, mut done) = (false, false);

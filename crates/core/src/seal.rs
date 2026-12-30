@@ -1,4 +1,4 @@
-//! Closes what leaves the device, so that only her own devices can read it.
+//! Closes what leaves the device, so that only your own devices can read it.
 
 use chacha20poly1305::aead::{Aead, KeyInit, Payload};
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
@@ -27,7 +27,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// What all her devices share and the cloud never gets. Has no `Debug`, so that
+/// What all your devices share and the cloud never gets. Has no `Debug`, so that
 /// it is never printed.
 pub struct Secret(pub [u8; 32]);
 

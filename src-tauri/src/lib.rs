@@ -76,7 +76,7 @@ pub enum Failure {
     /// Not a day of the semester, or not a time that makes sense there.
     BadDate,
     NoName,
-    /// What she answered has changed since. Nothing was saved.
+    /// What you answered has changed since. Nothing was saved.
     Changed,
     /// The Money screen is locked.
     Locked,
@@ -381,7 +381,7 @@ fn read_saved(db: &Connection) -> Result<Saved, Failure> {
     saved.entries.retain(|e| shown(&e.course));
     let mut meetings: BTreeMap<String, Vec<Meeting>> = json_setting(db, &of(term, MEETINGS))?;
     meetings.retain(|course, _| shown(course));
-    (saved.lessons, saved.sections) = lessons::hers(&meetings, &json_setting(db, &of(term, SECTIONS))?);
+    (saved.lessons, saved.sections) = lessons::yours(&meetings, &json_setting(db, &of(term, SECTIONS))?);
     saved.reports = json_setting(db, &of(term, REPORTS))?;
     saved.reports.retain(|r| shown(&r.course));
     saved.problems = json_setting(db, &of(term, PROBLEMS))?;
@@ -425,7 +425,7 @@ fn read_saved(db: &Connection) -> Result<Saved, Failure> {
     Ok(saved)
 }
 
-/// The courses of a semester that she ticked.
+/// The courses of a semester that you ticked.
 fn ticked(db: &Connection, term: Term) -> Result<Vec<Course>, Failure> {
     let (list, choices): (Option<CourseList>, Choices) = (json_setting(db, COURSES)?, json_setting(db, CHOICES)?);
     let courses = list.map(|l| l.courses).unwrap_or_default();
@@ -464,7 +464,7 @@ fn save_list(db: &Connection, list: &CourseList) -> Result<(), Failure> {
     set_json(db, COURSES, list)
 }
 
-/// Changes what she decided about one entry in the chosen semester.
+/// Changes what you decided about one entry in the chosen semester.
 fn change_one(db: &Connection, id: &str, mark: &str, action: &Action) -> Result<Done, Failure> {
     change_all(db, id, mark, std::slice::from_ref(action))
 }
@@ -637,7 +637,7 @@ fn saved(app: AppHandle) -> Result<Saved, Failure> {
     read_saved(&database(&app)?)
 }
 
-/// Does one thing to one entry. `mark` is the entry's, as she saw it.
+/// Does one thing to one entry. `mark` is the entry's, as you saw it.
 #[tauri::command]
 fn change(app: AppHandle, id: String, mark: String, action: Action) -> Result<Done, Failure> {
     change_one(&database(&app)?, &id, &mark, &action)
@@ -658,7 +658,7 @@ fn undo(app: AppHandle, what: Undo) -> Result<Saved, Failure> {
     undo_one(&database(&app)?, what)
 }
 
-/// Adds, renames or deletes one of her categories.
+/// Adds, renames or deletes one of your categories.
 #[tauri::command]
 fn choose_section(app: AppHandle, course: String, kind: String, section: Option<String>) -> Result<Saved, Failure> {
     let db = database(&app)?;
@@ -677,7 +677,7 @@ fn set_section(db: &Connection, course: &str, kind: &str, section: Option<String
     set_json(db, &key, &all)
 }
 
-/// Opens one of the sites in her browser, and nothing else.
+/// Opens one of the sites in your browser, and nothing else.
 #[tauri::command]
 fn open_site(site: String) -> Result<(), Failure> {
     let address = site_address(&site).ok_or_else(|| Failure::Internal(format!("{site} is not a site of this app")))?;
@@ -1649,7 +1649,7 @@ mod tests {
         assert_eq!(day(&open()), "Feb 8");
         let news = check_all(&open(), FEB5_LATE).news;
         assert_eq!(news.iter().map(|n| n.kind).collect::<Vec<_>>(), [own::Kind::Clash]);
-        assert_eq!(day(&open()), "Feb 8", "hers until she says otherwise");
+        assert_eq!(day(&open()), "Feb 8", "yours until you say otherwise");
 
         choose(&open(), term("1269"), Choices::new()).unwrap();
         assert_eq!(read_saved(&open()).unwrap().entries, []);

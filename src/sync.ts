@@ -27,7 +27,7 @@ export const sync = {
   /** Text for a QR code. */
   invite: () => invoke<string>("sync_invite"),
   join: (text: string) => invoke("sync_join", { text }),
-  /** What the camera reads from the laptop's screen. `null` if she left it. */
+  /** What the camera reads from the laptop's screen. `null` if you left it. */
   scan: async () => {
     const { camera } = await invoke<{ camera: string }>("plugin:barcode-scanner|request_permissions");
     if (camera !== "granted") throw { reason: "Camera" };
