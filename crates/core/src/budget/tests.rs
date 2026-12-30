@@ -677,7 +677,9 @@ fn worker() -> Connection {
 }
 /// Ticks off what the list has under that name.
 fn tick(db: &Connection, day: &str, name: &str) -> View {
-    let c = on(db, day).coming.into_iter().find(|c| c.name == name).unwrap();
+    let v = on(db, day);
+    let c = v.coming.iter().find(|c| c.name == name).cloned();
+    let c = c.unwrap_or_else(|| panic!("{day}, no {name}: {:?}", listed(&v)));
     let pay = Act::Pay {
         what: c.what.unwrap(),
         due: c.day,
@@ -931,13 +933,52 @@ fn paying_all_that_is_left_ends_where_it_said() {
     ends_where_it_said(Act::Payments { work, study });
 }
 
+/// What is done on the day that pay came is still done on its payday.
+#[test]
+fn pay_that_comes_early_is_the_pay_of_its_payday() {
+    let db = worker();
+    for name in ["Pay", "To savings"] {
+        tick(&db, "02-12", name);
+    }
+    let early = Act::Receive {
+        name: "Payroll".into(),
+        cents: 170_000,
+        day: d("02-22"),
+        account: None,
+    };
+    act(&db, early, d("02-22"), noon(d("02-22"))).unwrap();
+    let v = tick(&db, "02-22", "To savings");
+    assert_eq!(v.until, d("03-12"));
+    for later in ["02-25", "02-26", "03-01"] {
+        let v2 = on(&db, later);
+        assert_eq!((v2.left, &v2.set, v2.until), (v.left, &v.set, v.until), "{later}");
+    }
+}
+
+/// Late pay isn't also the next one.
+#[test]
+fn pay_that_is_ticked_late_is_not_the_next_pay_too() {
+    let db = worker();
+    let v = tick(&db, "02-22", "Pay");
+    assert_eq!((v.until, v.coming.last().unwrap().day), (d("02-26"), d("02-26")));
+}
+
 /// Any planner, on any day: doing what the list says changes where money is,
 /// never what is left to spend, and it isn't listed again.
 #[test]
 fn what_is_done_never_changes_what_is_left() {
-    let rounds: u64 = std::env::var("ROUNDS").map_or(40, |r| r.parse().unwrap());
+    // More of them, or others: ROUNDS=2500 FROM=40
+    let number = |name: &str, or| std::env::var(name).map_or(or, |n| n.parse().unwrap());
+    let (from, rounds) = (number("FROM", 0), number("ROUNDS", 40u64));
     let wrong: Vec<String> = std::thread::scope(|s| {
-        let some = |n| s.spawn(move || (0..rounds).filter(|r| r % 4 == n).flat_map(a_round).collect::<Vec<_>>());
+        let some = |n| {
+            s.spawn(move || {
+                (from..from + rounds)
+                    .filter(|r| r % 4 == n)
+                    .flat_map(a_round)
+                    .collect::<Vec<_>>()
+            })
+        };
         let all: Vec<_> = (0..4).map(some).collect();
         all.into_iter().flat_map(|t| t.join().unwrap()).collect()
     });
