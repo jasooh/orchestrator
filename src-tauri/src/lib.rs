@@ -31,7 +31,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
+use chrono_tz::America::Toronto;
 use planner_core::alerts::Prefs;
 use planner_core::budget::{Books, View};
 use planner_core::day::{self, Item};
@@ -266,6 +267,8 @@ const GRADES: &str = "grades";
 const TARGETS: &str = "targets";
 const POSTS: &str = "announcements";
 const FILES: &str = "files";
+/// What each sentence was right about once, by course.
+const AGREED: &str = "agreed";
 const UNLISTED: &str = "unlisted";
 /// Where every course aims until told otherwise, in percent.
 const TARGET: f64 = 80.0;
@@ -311,6 +314,9 @@ struct Shelf {
     unlisted: Vec<String>,
 }
 
+/// The IDs of what each sentence agreed with, by course.
+type AgreedWith = BTreeMap<String, BTreeMap<String, Vec<String>>>;
+
 impl Shelf {
     fn read(db: &Connection, term: Term) -> Result<Shelf, Failure> {
         let code = term.code();
@@ -325,6 +331,13 @@ impl Shelf {
                 .iter()
                 .flat_map(|f| f.lines.iter().map(|l| Line::new(l, &f.title)));
             lines.entry(course).or_default().extend(more);
+        }
+        let mut agreed: AgreedWith = json_setting(db, &of(term, AGREED))?;
+        for (course, lines) in &mut lines {
+            let before = agreed.remove(course).unwrap_or_default();
+            for line in lines.iter_mut().filter(|_| !before.is_empty()) {
+                line.known = before.get(&line.key(term)).cloned().unwrap_or_default();
+            }
         }
         Ok(Shelf {
             term,
@@ -544,6 +557,34 @@ fn save_lines(db: &Connection, term: Term, courses: &[CourseReport]) -> Result<(
     }
     let text = serde_json::to_string(&lines).map_err(anyhow::Error::from)?;
     Ok(store::set_setting(db, &of(term, LINES), &text)?)
+}
+
+/// Notes which sentences say the same as the sites now. If a site moves
+/// something later, they are old.
+fn save_agreed(db: &Connection, term: Term) -> Result<(), Failure> {
+    let shelf = Shelf::read(db, term)?;
+    let updates = updates::list(db, &term.code())?;
+    let moved = |e: &Entry, since: NaiveDate| {
+        let here = updates.iter().filter(|u| u.what.entry.as_ref() == Some(&e.id));
+        let mut moves = here.filter(|u| u.what.kind == own::Kind::Moved);
+        // The site is often changed a little before it is announced.
+        moves.any(|u| u.at.with_timezone(&Toronto).date_naive() + TimeDelta::days(2) >= since)
+    };
+    let mut all = AgreedWith::new();
+    for (course, lines) in &shelf.lines {
+        let here = all.entry(course.clone()).or_default();
+        for line in lines.iter().filter(|l| !l.known.is_empty()) {
+            here.insert(line.key(term), line.known.clone());
+        }
+    }
+    for a in own::agreed(&shelf.entries(), moved) {
+        let ids = all.entry(a.course).or_default().entry(a.key).or_default();
+        if !ids.contains(&a.id) {
+            ids.push(a.id);
+        }
+    }
+    all.retain(|_, lines| !lines.is_empty());
+    set_json(db, &of(term, AGREED), &all)
 }
 
 /// What earlier checks found, so that less has to be asked for.
@@ -965,12 +1006,13 @@ fn keep(
             store::set_setting(db, &of(term, LAST_CHECKED), &now.to_rfc3339())?;
         }
 
-        let mut saved = read_saved(db)?;
+        let saved = read_saved(db)?;
         let mut news = own::news(&before.entries(), &Shelf::read(db, term)?.entries());
         news.retain(|n| saved.entries.iter().any(|e| e.id == n.id));
         let told = found::happened(&news, &saved.entries, &marks_before, &saved.grades, had);
         updates::add(db, &code, now, &told)?;
-        saved.updates = updates::list(db, &code)?;
+        save_agreed(db, term)?;
+        let saved = read_saved(db)?;
         Ok(Checked {
             name: user.name.clone(),
             news,
@@ -1502,6 +1544,7 @@ mod tests {
             TARGETS,
             POSTS,
             FILES,
+            AGREED,
             UNLISTED,
             READ,
             notify::PREFS,
@@ -2148,6 +2191,7 @@ mod tests {
             changed: None,
             lines: lines.iter().map(|l| l.to_string()).collect(),
             unreadable,
+            reader: check::READER,
         };
         let found = || Check {
             posts: BTreeMap::from([(
@@ -2169,6 +2213,69 @@ mod tests {
         assert_eq!(check_at(&db, "02", result(vec![])).saved.entries.len(), 2);
         let known = known(&db, term("1271"), vec![]).unwrap();
         assert_eq!(known.files["CS 136"].len(), 2);
+    }
+
+    /// A check in which this was announced on February 1.
+    fn announced(due: &str, says: &str) -> Check {
+        let line = Line {
+            posted: Some("2027-02-01".parse().unwrap()),
+            ..Line::new(says, "Announcement, Feb 1")
+        };
+        Check {
+            posts: BTreeMap::from([("CS 136".into(), vec![line])]),
+            ..result(vec![learn("1", "A3", due)])
+        }
+    }
+
+    #[test]
+    fn what_was_announced_is_told_and_answered() {
+        let db = winter();
+        check_all(&db, FEB3_LATE);
+        let says = "A3 is extended to February 5.";
+        let saved = check_at(&db, "02", announced(FEB3_LATE, says)).saved;
+        let asked = |saved: &Saved| {
+            let mut needs = saved.entries.iter().filter_map(|e| e.need.as_ref());
+            needs.any(|n| n.noted.is_empty())
+        };
+        assert_eq!((saved.entries[0].told[0].says.as_str(), asked(&saved)), (says, false));
+        let u = &saved.updates[0].what;
+        let day = |w: &Option<own::When>| w.as_ref().unwrap().day.format("%b %-d").to_string();
+        assert_eq!(
+            (u.kind, day(&u.was), day(&u.now)),
+            (own::Kind::Two, "Feb 3".into(), "Feb 5".into())
+        );
+        // It is told once, and the site may give the new day later.
+        assert_eq!(check_at(&db, "03", announced(FEB3_LATE, says)).updates_now, []);
+        let saved = check_at(&db, "03", announced(FEB5_LATE, says)).saved;
+        assert_eq!(saved.entries[0].told, []);
+        // If it moves again, the announcement is old.
+        let saved = check_at(&db, "04", announced("2027-02-09T04:59:00Z", says)).saved;
+        assert_eq!((&saved.entries[0].told, asked(&saved)), (&vec![], false));
+    }
+
+    #[test]
+    fn a_change_that_the_site_has_made_is_not_asked_about() {
+        let db = winter();
+        check_all(&db, FEB3_LATE);
+        let says = "The deadline of A3 has changed. See LEARN.";
+        let c = check_at(&db, "02", announced(FEB5_LATE, says));
+        assert_eq!(
+            c.updates_now.iter().map(|u| u.kind).collect::<Vec<_>>(),
+            [own::Kind::Moved]
+        );
+        assert_eq!(c.saved.entries[0].told, []);
+        let db = winter();
+        check_all(&db, FEB3_LATE);
+        let c = check_at(&db, "02", announced(FEB3_LATE, says));
+        let told = (c.updates_now[0].kind, c.updates_now[0].detail.as_deref());
+        assert_eq!(
+            (told, c.saved.entries[0].told.len()),
+            ((own::Kind::Place, Some("Changed")), 1)
+        );
+        assert_eq!(
+            check_at(&db, "04", announced(FEB5_LATE, says)).saved.entries[0].told,
+            []
+        );
     }
 
     #[test]

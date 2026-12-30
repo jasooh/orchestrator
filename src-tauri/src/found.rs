@@ -112,7 +112,10 @@ pub fn happened(
 ) -> Vec<Happened> {
     let changes = news.iter().filter_map(|n| {
         let e = entries.iter().find(|e| e.id == n.id).filter(|e| known(&e.course))?;
+        // What an announcement says of it that isn't answered.
+        let told = e.told.iter().flat_map(|t| t.days.first()).next();
         let (was, now) = match n.kind {
+            Kind::Two if !e.open => (e.when.clone(), told.cloned()),
             Kind::Two => (
                 e.two.first().map(|s| s.when.clone()),
                 e.two.last().map(|s| s.when.clone()),
@@ -129,7 +132,10 @@ pub fn happened(
             kind: n.kind,
             was,
             now,
-            detail: (matches!(n.kind, Kind::Place | Kind::Differs) && !place.is_empty()).then_some(place),
+            detail: match n.detail {
+                Some(changed) => Some(changed.into()),
+                None => (matches!(n.kind, Kind::Place | Kind::Differs) && !place.is_empty()).then_some(place),
+            },
         })
     });
     let new_mark = |g: &&Grade| {

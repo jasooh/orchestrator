@@ -4,7 +4,7 @@
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use chrono::{Datelike, NaiveDate, Weekday};
+use chrono::{Datelike, Days, NaiveDate, Weekday};
 use regex::Regex;
 use serde::Serialize;
 
@@ -17,6 +17,8 @@ pub struct Suggestion {
     pub day: NaiveDate,
     /// Such as "23:59".
     pub time: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub until: Option<String>,
 }
 
 /// The dates in a line. Each inner list is one date, or the days of one range.
@@ -26,7 +28,7 @@ pub fn dates(text: &str, term: Term) -> Vec<Vec<Suggestion>> {
         .replace("a.m.", "am")
         .replace("p.m.", "pm")
         .replace(['–', '—'], "-");
-    let mut found = named(&text, term);
+    let mut found = named(&text, term, true);
     if found.is_empty() {
         found = slashed(&text, term);
     }
@@ -42,6 +44,7 @@ pub fn dates(text: &str, term: Term) -> Vec<Vec<Suggestion>> {
     let offer = |day| Suggestion {
         day,
         time: time.clone(),
+        until: None,
     };
     found
         .into_iter()
@@ -51,18 +54,48 @@ pub fn dates(text: &str, term: Term) -> Vec<Vec<Suggestion>> {
 
 type Found = Vec<(Range<usize>, Vec<NaiveDate>)>;
 
-/// Dates with the name of a month, or like "2026-10-05".
-fn named(text: &str, term: Term) -> Found {
+/// Dates with the name of a month, or like "2026-10-05". "Feb 3 to Feb 5" is
+/// one range, unless something moves "from Feb 3 to Feb 5".
+pub(crate) fn named(text: &str, term: Term, ranges: bool) -> Found {
     static JOINED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(?:-|to|until|through)\s*$").unwrap());
     static LAST: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^\s*(?:-|to)\s*(\d{1,2})(?:st|nd|rd|th)?\b(\s*(?:[:%]|am\b|pm\b))?").unwrap());
     static FIRST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(\d{1,2})(?:st|nd|rd|th)?(?:-| to )$").unwrap());
 
+    static ALSO: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"^(?:st|nd|rd|th)?\s*(?:,|,? ?and|,? ?or|&|/)\s*(\d{1,2})(?:st|nd|rd|th)?",
+            r"(?:$|[.;)]|,? (?:at|in|from|during|for|on|will|are|is|and|or)\b|, ?\d{1,2}\b)",
+        ))
+        .unwrap()
+    });
+    static BEFORE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\b(\d{1,2})(?:st|nd|rd|th)?(?:,|,? and|,? or| &|/) ?$").unwrap());
+    static WEEK: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\bweek (?:of|starting|beginning)(?: on)?(?: (?:the|monday),?)? $").unwrap());
+    // "Quiz 3 Mar 2" is March 2, but "3 Mar 10 am" is March 3.
+    static NUMBER: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\.?\s*\d{1,2}(?:st|nd|rd|th)?\b(?P<not>\s*(?:[:%/]|am\b|pm\b))?").unwrap());
+
     let in_term = |day: &NaiveDate| day.year() == term.year() && term.months().contains(&day.month());
     let mut found: Found = vec![];
     // Where a range that could still go on ends, and its first day.
     let mut open: Option<(usize, NaiveDate)> = None;
-    for date in ANY_DATE.find_iter(text) {
+    let mut at = 0;
+    while let Some(date) = ANY_DATE.find_at(text, at) {
+        at = date.end();
+        if date.as_str().starts_with(|c: char| c.is_ascii_digit())
+            && NUMBER.captures(&text[at..]).is_some_and(|c| c.name("not").is_none())
+        {
+            if let Some(month) = date.as_str().find(|c: char| c.is_ascii_alphabetic()) {
+                // After "3rd" stands the month, too.
+                let month = date.as_str()[month..]
+                    .rfind(' ')
+                    .map_or(month, |space| month + space + 1);
+                at = date.start() + month;
+                continue;
+            }
+        }
         let captures = DATES.iter().find_map(|r| r.captures(date.as_str()));
         let day = captures
             .and_then(|c| named_day(&c, term.year(), &term.months()))
@@ -71,8 +104,11 @@ fn named(text: &str, term: Term) -> Found {
             open = None;
             continue;
         };
-        if let Some((_, start)) = open.filter(|(end, start)| JOINED.is_match(&text[*end..date.start()]) && *start < day)
-        {
+        let joined = |end: usize| {
+            let between = &text[end..date.start()];
+            JOINED.is_match(between) && (ranges || between.trim() == "-")
+        };
+        if let Some((_, start)) = open.filter(|(end, start)| joined(*end) && *start < day) {
             let (range, days) = found.last_mut().expect("a range starts with a date");
             *range = range.start..date.end();
             *days = span(start, day);
@@ -80,7 +116,8 @@ fn named(text: &str, term: Term) -> Found {
             continue;
         }
 
-        let number = |c: regex::Captures| c[1].parse().ok().and_then(|d| day.with_day(d));
+        let number_of = |c: &regex::Captures| c[1].parse().ok().and_then(|d| day.with_day(d));
+        let number = |c: regex::Captures| number_of(&c);
         let day_first = date.as_str().starts_with(|c: char| c.is_ascii_digit());
         let before = FIRST
             .captures(&text[..date.start()])
@@ -90,7 +127,12 @@ fn named(text: &str, term: Term) -> Found {
             .filter(|c| !day_first && c.get(2).is_none());
         let before = before.map(|c| (c[0].len(), number(c)));
         let after = after.map(|c| (c[0].len(), number(c)));
+        let week = WEEK.is_match(&text[..date.start()]) && before.is_none() && after.is_none();
         let entry = match (before, after) {
+            _ if week => (
+                date.range(),
+                span(day, day + Days::new(4)).into_iter().filter(in_term).collect(),
+            ),
             (Some((len, Some(first))), _) if first < day => (date.start() - len..date.end(), span(first, day)),
             (_, Some((len, Some(last)))) if last > day => (date.start()..date.end() + len, span(day, last)),
             _ => {
@@ -101,7 +143,31 @@ fn named(text: &str, term: Term) -> Found {
         if entry.1.len() > 1 {
             open = None;
         }
+        // "March 10, 11 and 12" are three days.
+        let mut others: Vec<Found> = vec![];
+        if day_first {
+            let mut start = entry.0.start;
+            while let Some(c) = BEFORE.captures(&text[..start]).filter(|_| entry.1.len() == 1) {
+                let Some(other) = number_of(&c).filter(|d| *d < day) else {
+                    break;
+                };
+                start -= c[0].len();
+                others.push(vec![(start..start + c[1].len(), vec![other])]);
+            }
+            others.reverse();
+        }
+        let mut end = entry.0.end;
+        found.extend(others.concat());
         found.push(entry);
+        while let Some(c) = ALSO.captures(&text[end..]).filter(|_| !day_first) {
+            let Some(other) = number_of(&c).filter(|d| *d > day) else {
+                break;
+            };
+            let at = c.get(1).expect("a match").range();
+            found.push((end + at.start..end + at.end, vec![other]));
+            end += at.end;
+            open = None;
+        }
     }
     let mut seen: Vec<Vec<NaiveDate>> = vec![];
     found.retain(|(_, days)| {
@@ -113,7 +179,7 @@ fn named(text: &str, term: Term) -> Found {
 }
 
 /// Dates like "10/5", which may be the 10th of May or October 5.
-fn slashed(text: &str, term: Term) -> Found {
+pub(crate) fn slashed(text: &str, term: Term) -> Found {
     static SLASHED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(\d{1,2})/(\d{1,2})\b").unwrap());
     let days = SLASHED.captures_iter(text).filter_map(|c| {
         let (a, b): (u32, u32) = (c[1].parse().ok()?, c[2].parse().ok()?);
@@ -225,6 +291,19 @@ mod tests {
             ("Essay due October 5, 2025", ""),
             ("Labs are due every Friday", ""),
             ("Feb 30 and Nov 31", ""),
+            // A table that lost its lines, as in a PDF.
+            ("Quiz 3 Nov 2 10%", "Nov 2"),
+            ("Week 5 Oct 5-9 Trees Quiz 2", "Oct 5 | Oct 6 | Oct 7 | Oct 8 | Oct 9"),
+            ("Quiz 3 on 2 Nov 10 am", "Nov 2 10:00"),
+            ("Quiz 3rd Nov 7:00 pm", "Nov 3 19:00"),
+            // Several days of one month.
+            ("Tests on Oct 5 and 7", "Oct 5 / Oct 7"),
+            ("Demos on October 5th, 6th and 7th in class", "Oct 5 / Oct 6 / Oct 7"),
+            ("Demos on 5, 6 and 7 October", "Oct 5 / Oct 6 / Oct 7"),
+            ("Quiz on Oct 5 or 7 at 7 pm", "Oct 5 / Oct 7"),
+            ("Quiz on Oct 5 and 3 labs", "Oct 5"),
+            ("Quiz on Oct 5, 10 questions", "Oct 5"),
+            ("Labs 2 and 3 Oct 5", "Oct 5"),
         ] {
             assert_eq!(offered(line), expected, "{line}");
         }
@@ -238,6 +317,8 @@ mod tests {
             "Week 5, Oct 5 – Oct 9, Quiz 2",
             "Quiz 2 in the week of October 5 to 9",
             "5-9 October, Quiz 2",
+            "Quiz 2, the week of October 5",
+            "Quiz 2 in the week of Monday, Oct 5, in class",
             "Oct 5 - 11, Quiz 2",
         ] {
             let expected = if line.contains("11") {

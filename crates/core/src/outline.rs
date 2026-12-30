@@ -702,6 +702,12 @@ pub const TASK: &str = "(?:assignment|asn|project|quiz|lab|test|mid-?term|final|
     |deliverable|essay|report|presentation|homework|problem set|paper|reflection)s?\
     (?: (?:exam|test|report|presentation|project|essay|paper))?";
 
+/// Every name of such work, also where it doesn't stand first.
+pub const WORK: &str = "(?:assignments?|asn|asst|homeworks?|problem sets?|projects?|quiz(?:zes)?|labs?|tests?\
+    |mid-? ?terms?|finals?|exam(?:ination)?s?|milestones?|deliverables?|essays?|reports?|papers?|presentations?\
+    |reflections?|webworks?|worksheets?|surveys?|evaluations?|case stud(?:y|ies)|proposals?|drafts?\
+    |discussion posts?|peer reviews?|posters?|portfolios?|journals?|logs?|demos?|contracts?|exercises?)";
+
 fn is_task(name: &str) -> bool {
     static START: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"(?i)^{TASK}\b")).unwrap());
     START.is_match(name)
@@ -1168,9 +1174,24 @@ impl Reader<'_> {
     }
 }
 
+/// A time or a range of times in a line.
+pub struct Clock {
+    pub at: std::ops::Range<usize>,
+    /// `None` if it could mean two different times.
+    pub start: Option<NaiveTime>,
+    pub end: Option<NaiveTime>,
+}
+
 /// Removes the first time or range of times from `line`. Gives the start, or
 /// `Some(None)` if it could mean two different times.
 pub fn take_time(line: &mut String) -> Option<Option<NaiveTime>> {
+    let found = clock(line)?;
+    line.replace_range(found.at, " ");
+    Some(found.start)
+}
+
+/// The first time or range of times in a line in lower case.
+pub fn clock(line: &str) -> Option<Clock> {
     static TIME: LazyLock<Regex> = LazyLock::new(|| {
         let one = |n| format!(r"(?P<h{n}>\d{{1,2}})(?::(?P<m{n}>\d{{2}}))?\s*(?P<p{n}>am|pm)?");
         Regex::new(&format!(
@@ -1200,9 +1221,17 @@ pub fn take_time(line: &mut String) -> Option<Option<NaiveTime>> {
             (start < end).then_some(start)
         }),
     };
-    let range = found.get(0)?.range();
-    line.replace_range(range, " ");
-    Some(start)
+    let end = number("h2").and_then(|h| {
+        let minutes = number("m2").unwrap_or(0);
+        let end = match part("p2") {
+            Some(half) => twelve_hour(h, minutes, half),
+            None if h > 12 => NaiveTime::from_hms_opt(h, minutes, 0),
+            None => None,
+        };
+        end.filter(|e| start.is_some_and(|s| s < *e))
+    });
+    let at = found.get(0)?.range();
+    Some(Clock { at, start, end })
 }
 
 fn twelve_hour(hour: u32, minutes: u32, half: &str) -> Option<NaiveTime> {

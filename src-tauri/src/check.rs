@@ -118,7 +118,13 @@ pub struct PdfRead {
     pub changed: Option<DateTime<Utc>>,
     pub lines: Vec<String>,
     pub unreadable: bool,
+    /// Which reader found the lines.
+    #[serde(default)]
+    pub reader: u32,
 }
+
+/// Goes up when more is found in a PDF, so that each is read once more.
+pub const READER: u32 = 1;
 
 /// What earlier checks found, to ask for less.
 #[derive(Debug, Default)]
@@ -467,10 +473,13 @@ async fn extras(
                 let start = term.first() - Days::new(30);
                 let day = |a: &Announcement| a.at.with_timezone(&Toronto).date_naive();
                 let lines = found.iter().filter(|a| day(a) >= start).flat_map(|a| {
-                    let from = format!("Announcement, {}", day(a).format("%b %-d"));
-                    let text = format!("{}\n{}", a.title, a.text);
-                    let lines = dated::lines(&text, term).into_iter();
-                    lines.map(move |l| Line::new(l, &from)).collect::<Vec<_>>()
+                    let posted = day(a);
+                    let from = format!("Announcement, {}", posted.format("%b %-d"));
+                    let line = move |text| Line {
+                        posted: Some(posted),
+                        ..Line::new(text, &from)
+                    };
+                    dated::post(&a.title, &a.text, posted, term).into_iter().map(line)
                 });
                 all.posts.get_or_insert_default().extend(lines);
             }
@@ -541,22 +550,30 @@ async fn open_pdfs(
     stopped: &OnceLock<Problem>,
 ) -> BTreeMap<String, Vec<PdfRead>> {
     let mut files: BTreeMap<String, Vec<PdfRead>> = BTreeMap::new();
-    let mut new = vec![];
+    let (mut new, mut again) = (vec![], vec![]);
     for (course, pdfs) in listed {
         let before = known.files.get(&course);
         let have = files.entry(course.clone()).or_default();
         for (unit, pdf) in pdfs {
             let same = |f: &&PdfRead| f.id == pdf.id && f.changed == pdf.changed;
             match before.and_then(|b| b.iter().find(same)) {
-                Some(read) => have.push(PdfRead {
-                    title: pdf.title,
-                    ..read.clone()
-                }),
+                Some(read) => {
+                    have.push(PdfRead {
+                        title: pdf.title.clone(),
+                        ..read.clone()
+                    });
+                    if read.reader < READER && !read.unreadable {
+                        again.push((course.clone(), unit, pdf));
+                    }
+                }
                 None => new.push((course.clone(), unit, pdf)),
             }
         }
     }
-    new.sort_by_key(|(_, _, pdf)| std::cmp::Reverse(pdf.changed));
+    for all in [&mut new, &mut again] {
+        all.sort_by_key(|(_, _, pdf)| std::cmp::Reverse(pdf.changed));
+    }
+    new.extend(again);
     new.truncate(PDFS);
     let requests: Vec<_> = new
         .into_iter()
@@ -570,12 +587,14 @@ async fn open_pdfs(
                     // Tried again at the next check.
                     Err(_) => return None,
                 };
+                let lines = text.as_ref().map(|t| dated::lines(&pdf.title, t, term));
                 let read = PdfRead {
                     id: pdf.id,
                     title: pdf.title,
                     changed: pdf.changed,
                     unreadable: text.is_none(),
-                    lines: text.map(|t| dated::lines(&t, term)).unwrap_or_default(),
+                    lines: lines.unwrap_or_default(),
+                    reader: READER,
                 };
                 Some((course, read))
             }
@@ -584,7 +603,13 @@ async fn open_pdfs(
         .collect();
     let read: Vec<_> = stream::iter(requests).buffered(AT_ONCE).collect().await;
     for (course, read) in read.into_iter().flatten() {
-        files.entry(course).or_default().push(read);
+        let have = files.entry(course).or_default();
+        match have.iter_mut().find(|f| f.id == read.id) {
+            // What it said once still counts if it can't be opened any more.
+            Some(before) if read.unreadable => before.reader = READER,
+            Some(before) => *before = read,
+            None => have.push(read),
+        }
     }
     for all in files.values_mut() {
         all.sort_by_key(|f| std::cmp::Reverse((f.changed, f.id)));
@@ -1313,17 +1338,23 @@ mod tests {
                     {"Id":1,"Title":"Quiz 2 is on February 9","CreatedDate":"2027-02-01T15:00:00Z","StartDate":null,
                      "Body":{"Text":"","Html":"<p>Bring a pencil.</p><p>A3 is now due February 5 at 5pm.</p>"}},
                     {"Id":2,"Title":"Old","CreatedDate":"2025-02-01T15:00:00Z","StartDate":null,
-                     "Body":{"Text":"Quiz 1 is on February 3.","Html":""}}]"#,
+                     "Body":{"Text":"Quiz 1 is on February 3.","Html":""}},
+                    {"Id":3,"Title":"Assignment 3 extended","CreatedDate":"2027-02-03T03:30:00Z","StartDate":null,
+                     "Body":{"Text":"The new date is Friday.","Html":""}}]"#,
                 )
             })
         });
         let c = run_knowing(&server, &Known::default()).await;
-        let from = "Announcement, Feb 1";
+        let line = |text: &str, day: &str| Line {
+            posted: Some(format!("2027-02-0{day}").parse().unwrap()),
+            ..Line::new(text, format!("Announcement, Feb {day}"))
+        };
         assert_eq!(
             c.posts["CS 136"],
             [
-                Line::new("Quiz 2 is on February 9", from),
-                Line::new("A3 is now due February 5 at 5pm.", from)
+                line("Quiz 2 is on February 9", "1"),
+                line("A3 is now due February 5 at 5pm.", "1"),
+                line("Assignment 3 extended: The new date is Friday.", "2"),
             ]
         );
     }
@@ -1392,6 +1423,18 @@ mod tests {
         files.get_mut("CS 136").unwrap()[3].changed = None;
         let c = run_knowing(&server, &known(files)).await;
         assert_eq!((asked.try_iter().count(), c.files["CS 136"].len()), (1, 20));
+        // So are those that an earlier version read, after the new ones.
+        let mut files = c.files;
+        let all = files.get_mut("CS 136").unwrap();
+        all.iter_mut().for_each(|f| f.reader = 0);
+        all.retain(|f| f.id != 1);
+        let c = run_knowing(&server, &known(files)).await;
+        let mut ids: Vec<u64> = asked.try_iter().collect();
+        ids.sort();
+        let newest: Vec<u64> = std::iter::once(1).chain(7..=20).collect();
+        assert_eq!((ids, c.files["CS 136"].len()), (newest, 20));
+        let c = run_knowing(&server, &known(c.files)).await;
+        assert_eq!((asked.try_iter().count(), c.files["CS 136"].len()), (5, 20));
     }
 
     #[tokio::test]

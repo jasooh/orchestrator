@@ -3,35 +3,107 @@
 
 use std::sync::LazyLock;
 
+use chrono::NaiveDate;
 use regex::Regex;
 
-use crate::suggest;
+use crate::exam::alike;
+use crate::merge::normal_title;
 use crate::term::Term;
+use crate::told::{self, Part};
 
-/// Sentences that name a piece of work and a day of this term.
-pub fn lines(text: &str, term: Term) -> Vec<String> {
-    static WORK: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-            r"(?i)\b(?:due|deadlines?|submit|submissions?|quiz(?:zes)?|tests?|mid-?terms?|exams?|finals?|moved|extended|extension|postponed|rescheduled|cancell?ed)\b",
-        )
-        .unwrap()
-    });
-    static YEAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b20\d\d\b").unwrap());
-    let this = term.year().to_string();
+/// What an announcement says about work and its days, sentence by sentence. A
+/// sentence that leaves out which work it is about is kept together with the
+/// one before it, or with the title.
+pub fn post(title: &str, text: &str, posted: NaiveDate, term: Term) -> Vec<String> {
+    let read = |text: &str| told::read(text, Some(posted), term);
+    let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    let named = told::names_work(&title, term);
+    let mut found: Vec<(String, Vec<Part>)> = vec![];
+    let mut keep = |text: String, instead_of: Option<&str>| {
+        let told = read(&text);
+        found.retain(|(t, _)| Some(t.as_str()) != instead_of && *t != text);
+        found.push((text, told));
+    };
+    if is_sentence(&title, term) && !read(&title).is_empty() {
+        keep(title.clone(), None);
+    }
+    // The last sentence that names work, and its line.
+    let mut last: Option<(usize, String)> = None;
+    for (n, line) in text.lines().enumerate() {
+        for s in sentences(line).into_iter().filter(|s| is_sentence(s, term)) {
+            if told::names_work(&s, term) {
+                if !read(&s).is_empty() {
+                    keep(s.clone(), None);
+                }
+                last = Some((n, s));
+                continue;
+            }
+            let before = last
+                .as_ref()
+                .filter(|(at, _)| *at == n || !named)
+                .map(|(_, s)| s.clone());
+            let whole = match &before {
+                Some(before) => format!("{before} {s}"),
+                None if named => format!("{title}: {s}"),
+                None => s.clone(),
+            };
+            let new = whole != s && told::goes_on(&s, Some(posted), term) && {
+                let told = read(&whole);
+                !told.is_empty() && told != read(before.as_deref().unwrap_or(&title))
+            };
+            if new {
+                keep(whole, before.as_deref());
+            } else if !read(&s).is_empty() {
+                keep(s, None);
+            }
+        }
+    }
+    // The title often says the same, but not all of it.
+    let more = |i: usize| (0..found.len()).any(|j| i != j && says_less(&found[i].1, &found[j].1, i < j));
+    let kept: Vec<bool> = (0..found.len()).map(|i| !more(i)).collect();
+    let kept = found.into_iter().zip(kept).filter(|(_, k)| *k);
+    kept.map(|((text, _), _)| text).collect()
+}
+
+/// Whether all that the first says is in the second too. If both say the same,
+/// it is the later one that stays.
+fn says_less(a: &[Part], b: &[Part], earlier: bool) -> bool {
+    let keys = |t: &Part| t.names.iter().map(|n| normal_title(n)).collect::<Vec<_>>();
+    // "Class test on Monday" is the "in-class test on Monday, February 8".
+    let same = |x: &Part, y: &Part| {
+        let tests = matches!((&x.names[..], &y.names[..]), ([a], [b]) if alike(a, b));
+        keys(x) == keys(y) || (tests && !x.days.is_empty())
+    };
+    let covers = |x: &Part, y: &Part| {
+        same(x, y)
+            && x.days.iter().all(|d| y.days.iter().any(|o| o.days == d.days))
+            && (x.room.is_none() || x.room == y.room)
+            && (x.change.is_none() || !y.days.is_empty() || x.change <= y.change)
+            && (x.time.is_none() || !y.days.is_empty() || x.time == y.time)
+    };
+    let within = |a: &[Part], b: &[Part]| !a.is_empty() && a.iter().all(|x| b.iter().any(|y| covers(x, y)));
+    within(a, b) && (earlier || !within(b, a))
+}
+
+/// The sentences of a PDF that say something about work and its days.
+pub fn lines(title: &str, text: &str, term: Term) -> Vec<String> {
     let mut found: Vec<String> = vec![];
-    for line in text.lines().flat_map(sentences) {
-        let years: Vec<&str> = YEAR.find_iter(&line).map(|m| m.as_str()).collect();
-        let of_this_year = years.is_empty() || years.contains(&this.as_str());
-        if line.len() <= LONGEST
-            && of_this_year
-            && WORK.is_match(&line)
-            && !suggest::dates(&line, term).is_empty()
-            && !found.contains(&line)
-        {
-            found.push(line);
+    for s in text.lines().flat_map(sentences).filter(|s| is_sentence(s, term)) {
+        // "Due February 5" in the PDF of an assignment.
+        let due = || told::is_due(&s, term) && !told::read(&format!("{title}: {s}"), None, term).is_empty();
+        if (!told::read(&s, None, term).is_empty() || due()) && !found.contains(&s) {
+            found.push(s);
         }
     }
     found
+}
+
+/// Whether it is short enough, and not about another year.
+fn is_sentence(text: &str, term: Term) -> bool {
+    static YEAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b20\d\d\b").unwrap());
+    let this = term.year().to_string();
+    let years: Vec<&str> = YEAR.find_iter(text).map(|m| m.as_str()).collect();
+    text.len() <= LONGEST && (years.is_empty() || years.contains(&this.as_str()))
 }
 
 /// Longer than this is not a sentence but a page that lost its line breaks.
@@ -63,7 +135,7 @@ mod tests {
     use super::*;
 
     fn read(text: &str) -> Vec<String> {
-        lines(text, Term::from_code("1271").unwrap())
+        lines("Week 5", text, Term::from_code("1271").unwrap())
     }
 
     #[test]

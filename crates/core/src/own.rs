@@ -13,10 +13,12 @@ use chrono_tz::America::Toronto;
 use serde::{Deserialize, Serialize};
 
 use crate::exam::alike;
+use crate::heard;
 use crate::merge::{self, agree, Merged, SourceDate};
 use crate::noted;
-use crate::suggest;
+use crate::suggest::{self, Suggestion};
 use crate::term::Term;
+use crate::told::{self, Part};
 use crate::types::{Deadline, Source};
 
 /// A date in Waterloo time, for the main window. Times are like "23:59".
@@ -190,6 +192,9 @@ pub struct Mine {
     /// You don't know the date yet. Holds what the outline said then.
     #[serde(default)]
     pub later: Option<String>,
+    /// What announcements and PDFs said about it that you have answered.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub heard: Vec<String>,
 }
 
 impl Mine {
@@ -208,6 +213,7 @@ impl Mine {
             gone: false,
             done: None,
             later: None,
+            heard: vec![],
         }
     }
 
@@ -231,14 +237,45 @@ pub struct Line {
     pub text: String,
     /// Such as "Outline", "Announcement, Feb 2" or the name of a PDF.
     pub from: String,
+    /// The day an announcement was posted, which "tomorrow" is counted from.
+    #[serde(default)]
+    pub posted: Option<NaiveDate>,
+    /// What has had the same date on its site before. If the site moves it
+    /// then, it is the sentence that is old.
+    #[serde(skip)]
+    pub known: Vec<String>,
 }
+
+/// Where the lines are from that the app could not place in an outline.
+const OUTLINE: &str = "Outline";
 
 impl Line {
     pub fn new(text: impl Into<String>, from: impl Into<String>) -> Line {
         Line {
             text: text.into(),
             from: from.into(),
+            posted: None,
+            known: vec![],
         }
+    }
+
+    /// What your answer is kept under. "The quiz is tomorrow" is another quiz
+    /// in the next announcement.
+    pub fn key(&self, term: Term) -> String {
+        match self.posted {
+            Some(day) if told::is_relative(&self.text, term) => format!("{}\n{day}", self.text),
+            _ => self.text.clone(),
+        }
+    }
+
+    /// What it says, for each piece of work.
+    fn parts(&self, term: Term) -> Vec<Part> {
+        let parts = told::read(&self.text, self.posted, term);
+        // "Due February 5" in the PDF of an assignment.
+        if self.posted.is_none() && parts.iter().all(|p| p.names.is_empty()) {
+            return told::read(&format!("{}: {}", self.from, self.text), None, term);
+        }
+        parts
     }
 }
 
@@ -292,6 +329,31 @@ pub struct Need {
     pub noted: Vec<String>,
 }
 
+/// Something that an announcement or a PDF says about it and the calendar
+/// doesn't. It stands until you have answered it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Told {
+    pub from: String,
+    pub says: String,
+    /// The days it may mean. Empty if it only says that something changes.
+    pub days: Vec<When>,
+    pub room: Option<String>,
+    pub cancelled: bool,
+    #[serde(skip)]
+    keys: Vec<String>,
+}
+
+/// A sentence that is about something, whether it is news or not.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Words {
+    pub from: String,
+    pub text: String,
+    #[serde(skip)]
+    key: String,
+    #[serde(skip)]
+    posted: Option<NaiveDate>,
+}
+
 /// One thing in the main window.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Entry {
@@ -335,12 +397,18 @@ pub struct Entry {
     pub unlisted: bool,
     pub closes: Option<When>,
     pub need: Option<Need>,
+    pub told: Vec<Told>,
+    /// Every sentence about it, so that you can see where a date is from.
+    pub words: Vec<Words>,
     #[serde(skip)]
     sources: Vec<(Source, String)>,
     #[serde(skip)]
     record: Option<i64>,
     #[serde(skip)]
     line: Option<String>,
+    /// The sentence that you took it from.
+    #[serde(skip)]
+    made_from: Option<String>,
 }
 
 impl Entry {
@@ -348,6 +416,41 @@ impl Entry {
     pub fn is_record(&self, id: i64) -> bool {
         self.record == Some(id)
     }
+
+    fn ids(&self) -> impl Iterator<Item = String> + '_ {
+        self.sources.iter().map(|(s, id)| format!("{s:?}/{id}"))
+    }
+}
+
+/// A sentence with nothing to ask about something, as its site says the same.
+pub struct Agreed {
+    pub course: String,
+    pub key: String,
+    pub id: String,
+}
+
+/// What a check finds of these. `moved` says whether a site has moved something
+/// since a day. That answers what only said that it would change.
+pub fn agreed(all: &[Entry], moved: impl Fn(&Entry, NaiveDate) -> bool) -> Vec<Agreed> {
+    let mut found = vec![];
+    for e in all.iter().filter(|e| !e.gone && e.when.is_some()) {
+        for w in &e.words {
+            let mut open = e.told.iter().filter(|t| {
+                t.keys
+                    .iter()
+                    .any(|k| *k == w.key || k.starts_with(&format!("{}\n", w.key)))
+            });
+            let changed = |t: &Told| t.days.is_empty() && !t.cancelled && w.posted.is_some_and(|day| moved(e, day));
+            if open.all(changed) {
+                found.extend(e.ids().map(|id| Agreed {
+                    course: e.course.clone(),
+                    key: w.key.clone(),
+                    id,
+                }));
+            }
+        }
+    }
+    found
 }
 
 /// Every different date that the sites give, the most trusted first. A day
@@ -473,20 +576,29 @@ fn differs(published: &Option<String>, edit: Option<&Edit>) -> bool {
     edit.is_some_and(|e| published.is_some() && !same_words(published, &e.seen) && !same_words(published, &e.value))
 }
 
-/// Written in a room, as far as the outline tells. Odyssey knows for certain.
-fn is_test(m: &Merged) -> bool {
+/// Whether something of this name is written in a room.
+fn is_test_name(title: &str) -> bool {
     use std::sync::LazyLock;
     static TEST: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"(?i)\b(?:mid-?terms?|exams?|tests?)\b|^\s*finals?\s*$").unwrap());
     static NOT: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"(?i)take[- ]?home|\bonline\b|\breview\b|\bpractice\b|\bbooking\b").unwrap()
+        regex::Regex::new(concat!(
+            r"(?i)take[- ]?home|\bonline\b|\b(?:review|practice|booking|conflicts?|forms?|surveys?|topics?|proposals?",
+            r"|regist\w+|sign-?ups?|remarks?|regrades?|requests?|reflections?|corrections?|wrappers?)\b",
+        ))
+        .unwrap()
     });
+    TEST.is_match(title) && !NOT.is_match(title)
+}
+
+/// Written in a room, as far as the outline tells. Odyssey knows for certain.
+fn is_test(m: &Merged) -> bool {
     let d = &m.deadline;
     let handed_in = m
         .sources
         .iter()
         .any(|(s, _)| matches!(s, Source::LearnDropbox | Source::LearnQuiz | Source::Crowdmark));
-    d.sitting.is_some() || (!handed_in && TEST.is_match(&d.title) && !NOT.is_match(&d.title))
+    d.sitting.is_some() || (!handed_in && is_test_name(&d.title))
 }
 
 fn facts(m: &Merged) -> Facts {
@@ -500,8 +612,7 @@ fn facts(m: &Merged) -> Facts {
     }
 }
 
-fn need(text: Option<&str>, used: &[NaiveDate], term: Term, later: bool, line: bool) -> Need {
-    let mut days: Vec<_> = text.map(|t| suggest::dates(t, term)).unwrap_or_default().concat();
+fn need(text: Option<&str>, mut days: Vec<Suggestion>, used: &[NaiveDate], later: bool, line: bool) -> Need {
     days.sort_by_key(|s| s.day);
     days.dedup_by_key(|s| s.day);
     days.retain(|s| !used.contains(&s.day));
@@ -578,7 +689,8 @@ fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
         let later = mine
             .and_then(|r| r.later.as_deref())
             .is_some_and(|t| t == text.unwrap_or_default());
-        need(text, &[], term, later, false)
+        let days = text.map(|t| suggest::dates(t, term)).unwrap_or_default().concat();
+        need(text, days, &[], later, false)
     });
     let id = match (deadline, mine) {
         (Some(d), _) => id_of(d),
@@ -624,9 +736,15 @@ fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
             .show()
         }),
         need,
+        told: vec![],
+        words: vec![],
         sources: m.map(|m| m.sources.clone()).unwrap_or_default(),
         record: mine.map(|r| r.id),
         line: None,
+        made_from: mine.and_then(|r| match &r.about {
+            About::Line(line) => Some(line.clone()),
+            _ => None,
+        }),
     }
 }
 
@@ -680,12 +798,6 @@ pub fn view(saved: &[Merged], mine: &[Mine], lines: &Lines, term: Term) -> Vec<E
         all.push(e);
     }
 
-    let used = |course: &str, line: &str| {
-        let on_line = mine
-            .iter()
-            .filter(|r| r.course == course && r.about == About::Line(line.into()) && !r.gone);
-        on_line.filter_map(|r| r.facts.at).map(|a| a.day()).collect::<Vec<_>>()
-    };
     for (n, r) in mine.iter().enumerate() {
         // It may have been published under the same name since. A line stays
         // answered then.
@@ -714,48 +826,273 @@ pub fn view(saved: &[Merged], mine: &[Mine], lines: &Lines, term: Term) -> Vec<E
             });
         }
     }
+    noted::mark(&mut all);
     for (course, lines) in lines {
-        for Line { text: line, from } in lines {
-            let state = mine
-                .iter()
-                .find(|r| r.course == *course && r.about == About::Line(line.clone()) && r.facts.at.is_none());
-            let days = used(course, line);
-            let several = suggest::dates(line, term).len() > 1;
-            let need = need(Some(line), &days, term, state.is_some_and(|r| r.later.is_some()), true);
-            // One date was enough, unless the line gives more.
-            if !days.is_empty() && !(several && !need.days.is_empty()) {
-                continue;
+        let heard = hear(course, lines, &all, mine, term);
+        let asked: Vec<Entry> = lines
+            .iter()
+            .zip(&heard)
+            .filter_map(|(line, h)| ask(course, line, h, mine, term))
+            .collect();
+        for (line, h) in lines.iter().zip(heard) {
+            for (id, told) in h.about {
+                if let Some(e) = all.iter_mut().find(|e| e.id == id) {
+                    tell(e, line, &h.key, told);
+                }
             }
-            let id = format!("line/{course}/{line}");
+        }
+        for e in asked {
             // An announcement may quote the outline.
-            if all.iter().any(|e| e.id == id) {
-                continue;
+            if !all.iter().any(|a| a.id == e.id) {
+                all.push(e);
             }
-            let title = suggest::title(line).unwrap_or_default();
-            let blank = Mine::new(
-                0,
-                course,
-                About::Line(line.clone()),
-                Facts {
-                    title,
-                    ..Facts::default()
-                },
-            );
-            all.push(Entry {
-                mark: mark(&(&id, &days)),
-                id,
-                gone: state.is_some_and(|r| r.gone),
-                need: Some(need),
-                from: Some(from.clone()),
-                added: false,
-                record: state.map(|r| r.id),
-                line: Some(line.clone()),
-                ..entry(None, Some(&blank), term)
-            });
         }
     }
-    noted::mark(&mut all, term);
+    for e in all.iter_mut().filter(|e| !e.told.is_empty()) {
+        e.mark = mark(&(&e.mark, &e.told));
+    }
     all
+}
+
+/// What a sentence comes to.
+struct Heard {
+    key: String,
+    /// The IDs of what it is about, each with what is new about it.
+    about: Vec<(String, Option<Told>)>,
+    /// It has to be asked about by itself, with these days.
+    asked: Option<Vec<Vec<Suggestion>>>,
+    parts: Vec<Part>,
+}
+
+/// Finds what the sentences of a course are about.
+fn hear(course: &str, lines: &[Line], all: &[Entry], mine: &[Mine], term: Term) -> Vec<Heard> {
+    let here = |gone: bool| {
+        // What is on the calendar under another name is not a second thing.
+        let own = |e: &&Entry| e.need.as_ref().is_none_or(|n| n.noted.is_empty());
+        let found = all.iter().filter(|e| e.course == course && e.gone == gone);
+        found.filter(own).collect::<Vec<_>>()
+    };
+    let (kept, gone) = (here(false), here(true));
+    let dated: Vec<&Entry> = kept.iter().filter(|e| e.when.is_some()).copied().collect();
+    let answered = |key: &str| {
+        let yours = mine.iter().filter(|r| r.course == course);
+        yours.clone().any(|r| r.heard.iter().any(|h| h == key))
+    };
+    let has_record = |key: &str| {
+        let about = About::Line(key.into());
+        mine.iter().any(|r| r.course == course && r.about == about)
+    };
+
+    // The newest announcement that says of something what the calendar does.
+    let mut agreed: BTreeMap<String, (NaiveDate, bool)> = BTreeMap::new();
+    let mut found: Vec<Heard> = vec![];
+    for line in lines {
+        let key = line.key(term);
+        let ids = |found: Vec<&Entry>| found.into_iter().map(|e| (e.id.clone(), None)).collect::<Vec<_>>();
+        let agreed_before = |e: &Entry| e.ids().any(|id| line.known.contains(&id));
+        if line.from == OUTLINE {
+            let mut about = ids(noted::line(&line.text, &dated, term));
+            if about.is_empty() {
+                about = ids(dated.iter().filter(|e| agreed_before(e)).copied().collect());
+            }
+            let asked = about.is_empty().then(|| suggest::dates(&line.text, term));
+            let parts = vec![];
+            found.push(Heard {
+                key,
+                about,
+                asked,
+                parts,
+            });
+            continue;
+        }
+        let parts = line.parts(term);
+        let changed = parts.iter().any(|p| p.change.is_some());
+        let (mut about, mut rest): (Vec<(String, Option<Told>)>, Vec<&Part>) = (vec![], vec![]);
+        for part in &parts {
+            let told = |e: &Entry, offer: heard::Offer| {
+                let part_key = match parts.len() {
+                    1 => key.clone(),
+                    _ => format!("{key}\n{}", part.names.join(", ")),
+                };
+                let old = agreed_before(e) || answered(&part_key) || e.gone;
+                (!old).then(|| Told {
+                    from: line.from.clone(),
+                    says: line.text.clone(),
+                    days: offer.days,
+                    room: offer.room,
+                    cancelled: offer.cancelled,
+                    keys: vec![part_key],
+                })
+            };
+            let one = |part: &Part| {
+                let said = |e: &&Entry| heard::offer(part, e, term).is_none_or(|o| o.cancelled);
+                let deleted = || heard::thing(part, &gone, line.posted).filter(said);
+                heard::thing(part, &kept, line.posted).or_else(deleted)
+            };
+            if part.weekly && part.change.is_none() {
+                let same = ids(noted::rows(&part.names, &kept));
+                if same.is_empty() {
+                    rest.push(part);
+                }
+                about.extend(same);
+                continue;
+            }
+            if part.names.len() > 1 {
+                // "Assignments 3 and 4 are due on Friday", which both are.
+                let single = |name: &String| Part {
+                    names: vec![name.clone()],
+                    ..part.clone()
+                };
+                let each = part
+                    .names
+                    .iter()
+                    .map(|n| one(&single(n)).filter(|e| heard::offer(&single(n), e, term).is_none()));
+                match each.collect::<Option<Vec<_>>>() {
+                    Some(all) => about.extend(ids(all)),
+                    None => rest.push(part),
+                }
+                continue;
+            }
+            let Some(e) = one(part) else {
+                rest.push(part);
+                continue;
+            };
+            let offer = heard::offer(part, e, term);
+            if let (None, false, Some(day)) = (&offer, part.days.is_empty(), line.posted) {
+                let newest = agreed.entry(e.id.clone()).or_insert((day, changed));
+                *newest = (newest.0.max(day), newest.1 || changed);
+            }
+            about.push((e.id.clone(), offer.and_then(|o| told(e, o))));
+        }
+        let mut asked = None;
+        if has_record(&key) || parts.is_empty() || !rest.is_empty() {
+            let mut same = vec![];
+            if !changed && !has_record(&key) {
+                same = ids(noted::line(&line.text, &dated, term));
+            }
+            if same.is_empty() {
+                let days = |p: &&Part| p.days.iter().map(|g| g.days.clone()).collect::<Vec<_>>();
+                asked = Some(match has_record(&key) {
+                    _ if parts.is_empty() => suggest::dates(&line.text, term),
+                    true => parts.iter().flat_map(|p| days(&p)).collect(),
+                    false => rest.iter().flat_map(days).collect(),
+                });
+            }
+            about.extend(same);
+        }
+        if has_record(&key) {
+            // You have answered it, but its words stay where they belong.
+            about.iter_mut().for_each(|(_, told)| *told = None);
+            let made = all
+                .iter()
+                .filter(|e| e.course == course && e.made_from.as_ref() == Some(&key));
+            about.extend(ids(made.collect()));
+        }
+        found.push(Heard {
+            key,
+            about,
+            asked,
+            parts,
+        });
+    }
+    // What an older one says has been overtaken.
+    for (line, h) in lines.iter().zip(&mut found) {
+        for (id, told) in &mut h.about {
+            let overtaken = agreed.get(id).is_some_and(|(day, changed)| match line.posted {
+                Some(posted) => posted < *day,
+                None => *changed,
+            });
+            if overtaken {
+                *told = None;
+            }
+        }
+    }
+    found
+}
+
+/// Puts a sentence with what it is about.
+fn tell(e: &mut Entry, line: &Line, key: &str, told: Option<Told>) {
+    if !e.words.iter().any(|w| w.key == key) {
+        e.words.push(Words {
+            from: line.from.clone(),
+            text: line.text.clone(),
+            key: key.into(),
+            posted: line.posted,
+        });
+    }
+    let Some(told) = told.filter(|_| !e.gone) else {
+        return;
+    };
+    if let Some(need) = &mut e.need {
+        let offered = told.days.iter().map(|w| Suggestion {
+            day: w.day,
+            time: w.time.clone(),
+            until: w.until.clone(),
+        });
+        need.days.extend(offered.collect::<Vec<_>>());
+        need.days.sort_by(|a, b| (a.day, &a.time).cmp(&(b.day, &b.time)));
+        need.days.dedup_by_key(|s| s.day);
+        need.later = false;
+    }
+    let same = |t: &&mut Told| (&t.days, &t.room, t.cancelled) == (&told.days, &told.room, told.cancelled);
+    match e.told.iter_mut().find(same) {
+        Some(t) if !told.days.is_empty() || told.cancelled => t.keys.extend(told.keys),
+        _ => e.told.push(told),
+    }
+}
+
+/// The question that a sentence is if it goes with nothing, or `None` if you
+/// have used all of it.
+fn ask(course: &str, line: &Line, h: &Heard, mine: &[Mine], term: Term) -> Option<Entry> {
+    let about = About::Line(h.key.clone());
+    let records = || mine.iter().filter(|r| r.course == course && r.about == about);
+    let used = records().filter(|r| !r.gone).filter_map(|r| r.facts.at);
+    let used: Vec<NaiveDate> = used.map(|a| a.day()).collect();
+    let state = records().find(|r| r.facts.at.is_none());
+    let days = h.asked.clone().unwrap_or_default();
+    let several = days.len() > 1;
+    let later = state.is_some_and(|r| r.later.is_some());
+    let mut need = need(Some(&line.text), days.concat(), &used, later, true);
+    need.noted = match &h.asked {
+        Some(_) => vec![],
+        None => h.about.iter().map(|(id, _)| id.clone()).collect(),
+    };
+    // One date was enough, unless the line gives more.
+    if !used.is_empty() && !(several && !need.days.is_empty()) {
+        return None;
+    }
+    let id = format!("line/{course}/{}", h.key);
+    let blank = Mine::new(
+        0,
+        course,
+        about.clone(),
+        Facts {
+            title: name_of(line, h).unwrap_or_default(),
+            ..Facts::default()
+        },
+    );
+    Some(Entry {
+        mark: mark(&(&id, &used)),
+        id,
+        gone: state.is_some_and(|r| r.gone),
+        need: Some(need),
+        from: Some(line.from.clone()),
+        added: false,
+        record: state.map(|r| r.id),
+        line: Some(h.key.clone()),
+        ..entry(None, Some(&blank), term)
+    })
+}
+
+/// A name to offer for what a sentence is about.
+fn name_of(line: &Line, h: &Heard) -> Option<String> {
+    let name = h.parts.iter().flat_map(|p| &p.names).next();
+    let Some(name) = name.filter(|_| h.parts.len() == 1) else {
+        return suggest::title(&line.text);
+    };
+    let mut letters = name.chars();
+    let first = letters.next()?;
+    Some(first.to_uppercase().chain(letters).collect())
 }
 
 /// Something you did.
@@ -893,8 +1230,11 @@ pub fn change(
         Mine::new(next_id, &e.course, about, m.map(facts).unwrap_or_default())
     });
     let item = r.is_item();
-    if let Some(line) = &e.line {
-        return change_line(r, next_id, line, term, action);
+    if let Some(key) = &e.line {
+        let line = lines
+            .get(&e.course)
+            .and_then(|l| l.iter().find(|l| l.key(term) == *key));
+        return change_line(r, next_id, key, line, term, action);
     }
 
     let d = dates(m, known);
@@ -951,6 +1291,11 @@ pub fn change(
             } else if *settle {
                 keep(&mut r, m, &now, said);
             }
+            let picked = |t: &Told| t.days.iter().any(|d| d.day == when.day && d.time == when.time);
+            if let Some(room) = e.told.iter().find(|t| picked(t)).and_then(|t| t.room.as_ref()) {
+                write(&mut r, m, Fact::Room, room)?;
+            }
+            hear_out(&mut r, e, |t| *settle || t.days.is_empty() || picked(t));
         }
         Action::Extend(day) | Action::Ask(day) => {
             let now = d.now.ok_or(Refused::Changed)?;
@@ -965,6 +1310,7 @@ pub fn change(
                 r.ask = Some(at);
             } else {
                 extend(&mut r, at, now, said);
+                hear_out(&mut r, e, |t| t.days.is_empty());
             }
         }
         Action::Approve => {
@@ -975,6 +1321,7 @@ pub fn change(
             // The time may have been corrected since you asked.
             let at = now.on(ask.day()).ok_or(Refused::BadDate)?;
             extend(&mut r, at, now, said);
+            hear_out(&mut r, e, |t| t.days.is_empty());
         }
         Action::Refuse => r.ask = None,
         Action::EndExtension => {
@@ -982,10 +1329,13 @@ pub fn change(
             r.ask = None;
         }
         Action::Keep => {
-            if d.clash.is_empty() {
+            if d.clash.is_empty() && e.told.is_empty() {
                 return Err(Refused::Changed);
             }
-            keep(&mut r, m, &d, said);
+            if !d.clash.is_empty() {
+                keep(&mut r, m, &d, said);
+            }
+            hear_out(&mut r, e, |_| true);
         }
         Action::Use(when) => {
             let picked = d.clash.iter().chain(&d.sites).find(|s| {
@@ -1005,6 +1355,7 @@ pub fn change(
             r.ext = None;
             r.ask = None;
             r.date = (d.sites.len() > 1).then_some(Dated { at, seen: said });
+            hear_out(&mut r, e, |_| true);
         }
         Action::KeepWritten(what) => {
             let published = m.map(|m| fact(&facts(m), *what)).ok_or(Refused::Changed)?;
@@ -1017,12 +1368,20 @@ pub fn change(
             }
             let text = m.and_then(|m| m.deadline.date_text.clone()).unwrap_or_default();
             r.later = yes.then_some(text);
+            hear_out(&mut r, e, |_| *yes);
         }
         Action::Delete => {
             r.gone = true;
             // All of it, as it is now.
             if let (About::Item(known), Some(m)) = (&mut r.about, m) {
                 *known = with(known, m);
+            }
+            hear_out(&mut r, e, |_| true);
+            let words = e.words.iter().filter(|w| w.from != OUTLINE).map(|w| w.key.clone());
+            for key in words {
+                if !r.heard.contains(&key) {
+                    r.heard.push(key);
+                }
             }
         }
         Action::PutBack => r.gone = false,
@@ -1057,10 +1416,21 @@ pub fn change(
                 return Err(Refused::Changed);
             }
             (r.date, r.ext, r.ask) = (None, None, None);
+            r.heard.clear();
         }
     }
     let r_id = r.id;
     Ok((r_id, (!r.is_void()).then_some(r)))
+}
+
+/// Notes what you have answered of what was announced.
+fn hear_out(r: &mut Mine, e: &Entry, answered: impl Fn(&Told) -> bool) {
+    let keys = e.told.iter().filter(|t| answered(t)).flat_map(|t| &t.keys);
+    for key in keys {
+        if !r.heard.contains(key) {
+            r.heard.push(key.clone());
+        }
+    }
 }
 
 /// What you have stays, although a site now gives another date.
@@ -1092,7 +1462,8 @@ fn extend(r: &mut Mine, at: At, now: At, seen: Vec<SourceDate>) {
 fn change_line(
     mut r: Mine,
     next_id: i64,
-    line: &str,
+    key: &str,
+    line: Option<&Line>,
     term: Term,
     action: &Action,
 ) -> Result<(i64, Option<Mine>), Refused> {
@@ -1100,18 +1471,22 @@ fn change_line(
         Action::Date { when, title, .. } => {
             // A line may give several dates, and each is a thing of its own.
             let title = title.as_deref().and_then(written).ok_or(Refused::NoName)?;
-            let at = At::read(when, term).ok_or(Refused::BadDate)?;
+            let test = is_test_name(&title);
+            let on_it = |p: &&Part| p.days.iter().flat_map(|g| &g.days).any(|s| s.day == when.day);
+            let parts = line.filter(|l| test && l.from != OUTLINE).map(|l| l.parts(term));
             let facts = Facts {
+                at: Some(At::read(when, term).ok_or(Refused::BadDate)?),
+                room: parts.and_then(|p| p.iter().find(on_it)?.room.clone()),
+                seat: None,
+                test,
                 title,
-                at: Some(at),
-                ..Facts::default()
             };
             return Ok((
                 next_id,
-                Some(Mine::new(next_id, &r.course, About::Line(line.into()), facts)),
+                Some(Mine::new(next_id, &r.course, About::Line(key.into()), facts)),
             ));
         }
-        Action::Later(yes) => r.later = yes.then(|| line.into()),
+        Action::Later(yes) => r.later = yes.then(|| key.into()),
         Action::Delete => r.gone = true,
         Action::PutBack => r.gone = false,
         _ => return Err(Refused::Changed),
@@ -1255,6 +1630,8 @@ pub struct News {
     pub kind: Kind,
     /// The date it had, if it moved.
     pub was: Option<When>,
+    /// What has changed, if it is no date, room or seat.
+    pub detail: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1285,6 +1662,26 @@ pub fn news(before: &[Entry], after: &[Entry]) -> Vec<News> {
                     || (e.record.is_some() && b.record == e.record)
                     || b.sources.iter().any(|s| e.sources.contains(s)))
         };
+        // What was announced since, unless it is told as something else.
+        let announced = |was: &[Told]| {
+            let new = |t: &&Told| {
+                !was.iter()
+                    .any(|w| w.days == t.days && w.room == t.room && w.cancelled == t.cancelled)
+            };
+            let t = e.told.iter().filter(|_| !e.done).find(new)?;
+            let (kind, detail) = match () {
+                _ if t.cancelled => (Kind::Place, Some("Cancelled?")),
+                _ if t.days.is_empty() => (Kind::Place, Some("Changed")),
+                _ if e.when.is_none() => (Kind::Needs, None),
+                _ => (Kind::Two, None),
+            };
+            Some(News {
+                id: e.id.clone(),
+                kind,
+                was: None,
+                detail,
+            })
+        };
         // Its main site may have changed, or it was two things before.
         let was = before
             .iter()
@@ -1296,6 +1693,7 @@ pub fn news(before: &[Entry], after: &[Entry]) -> Vec<News> {
                 id: e.id.clone(),
                 kind,
                 was: None,
+                detail: None,
             })
         };
         let waiting = |e: &Entry| !e.done && e.need.as_ref().is_some_and(|n| !n.later && n.noted.is_empty());
@@ -1312,6 +1710,7 @@ pub fn news(before: &[Entry], after: &[Entry]) -> Vec<News> {
                 Kind::New
             });
         };
+        let announced = announced(&was.told);
         if !e.clash.is_empty() && e.clash != was.clash {
             return news(Kind::Clash);
         }
@@ -1326,7 +1725,11 @@ pub fn news(before: &[Entry], after: &[Entry]) -> Vec<News> {
                 id: e.id.clone(),
                 kind: Kind::Moved,
                 was: was.when.clone(),
+                detail: None,
             });
+        }
+        if announced.is_some() {
+            return announced;
         }
         if !e.differs.is_empty() && e.differs != was.differs {
             return news(Kind::Differs);
@@ -1336,6 +1739,7 @@ pub fn news(before: &[Entry], after: &[Entry]) -> Vec<News> {
             id: e.id.clone(),
             kind: Kind::Place,
             was: None,
+            detail: None,
         })
     });
     found.collect()
