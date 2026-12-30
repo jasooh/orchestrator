@@ -7,6 +7,7 @@ import { Switch } from "../components/ui/switch.tsx";
 import { clock, inWaterloo, since } from "../dates.ts";
 import { money } from "../money.ts";
 import { Select } from "../parts/fields.tsx";
+import { times } from "../parts/Sections.tsx";
 import { phone } from "../phone.ts";
 import { Figure, Screen } from "../parts/Shell.tsx";
 import { usePlanner } from "../state.tsx";
@@ -277,7 +278,6 @@ const Toggle = ({ name, on, turn }: { name: string; on: boolean; turn: (on: bool
 export const Sections = ({ heading = "Sections" }: { heading?: string }) => {
   const { saved, attempt } = usePlanner();
   if (!saved.sections.length) return null;
-  const days = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   return (
     <section aria-label="Sections" className="mt-10 shrink-0 pb-4">
       <h2 className="head mb-2">{heading}</h2>
@@ -297,7 +297,7 @@ export const Sections = ({ heading = "Sections" }: { heading?: string }) => {
             <option value="">Choose</option>
             {s.sections.map(([name, meetings]) => (
               <option key={name} value={name}>
-                {name}: {meetings.map((m) => `${m.days.map((d) => days[d]).join(" ")} ${clock(m.from)}`).join(", ")}
+                {name}: {times(meetings)}
               </option>
             ))}
           </Select>

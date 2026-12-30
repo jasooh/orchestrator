@@ -178,6 +178,89 @@ test("what isn't confirmed is seen on the phone, and on its day", async () => {
   }
 });
 
+test("a section that isn't chosen is asked for", async () => {
+  const sites = semester();
+  const lecture = sites.meetings!["CS 241"][0];
+  sites.meetings!["CS 241"] = [lecture, { ...lecture, section: "002", days: [1, 3], from: "16:00", until: "17:20" }];
+  await bench.seed(sites);
+  for (const phone of [false, true]) {
+    const { page, wrong } = await bench.open({ phone });
+    const rest = page.locator("section").first(),
+      row = page.getByRole("region", { name: "To do" }).locator("div.bg-row", { hasText: "CS 241 section" });
+    await row.getByText("LEC", { exact: true }).waitFor();
+    // Nobody knows whether there is a lecture today.
+    await rest.getByText("No class times: CS 241 LEC").waitFor();
+    assert.equal(await rest.getByText("Free").count(), 0);
+    await row.getByRole("button", { name: "Choose" }).click();
+    const choice = page.getByRole("dialog", { name: "CS 241 section" });
+    await choice.getByRole("button", { name: "002 Mon Wed 4:00 pm" }).waitFor();
+    await choice.getByRole("button", { name: "001 Tue Thu 2:30 pm" }).click();
+    await choice.waitFor({ state: "detached" });
+    await row.waitFor({ state: "detached" });
+    await rest.getByText("CS 241 lecture").waitFor();
+    assert.equal(await rest.getByText("No class times").count(), 0);
+    await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+    await row.waitFor();
+    assert.deepEqual(wrong, []);
+    await page.context().close();
+  }
+});
+
+test("a course without class times is named", async () => {
+  const sites = semester();
+  delete sites.meetings!["CS 241"];
+  delete sites.meetings!["MATH 239"];
+  await bench.seed(sites);
+  const { page } = await bench.open({ now: "2027-02-06T09:00:00-05:00" });
+  const rest = page.locator("section").first();
+  await rest.getByText("No class times: CS 241, MATH 239").waitFor();
+  assert.equal(await rest.getByText("Free").count(), 0);
+  await page.getByRole("navigation").getByRole("button", { name: "Calendar" }).click();
+  const panel = page.getByRole("complementary");
+  await panel.getByText("No class times: CS 241, MATH 239").waitFor();
+  assert.equal(await panel.getByText("Nothing planned").count(), 0);
+  // Outside the term there are none to miss.
+  await page.getByRole("button", { name: "January" }).click();
+  await page.locator('[data-day="2026-12-30"]').click();
+  await panel.getByText("Nothing planned").waitFor();
+  assert.equal(await panel.getByText("No class times").count(), 0);
+});
+
+test("nothing is said of what was never read", async () => {
+  await bench.call("bench_reset");
+  await bench.call("bench_sites", semester());
+  await bench.call("include_crowdmark", { include: true });
+  await bench.call("semesters", { replace: false });
+  await bench.call("choose_semester", { term: "1271", courses: {} });
+  for (const phone of [false, true]) {
+    const { page, wrong } = await bench.open({ phone });
+    const main = page.locator("main"),
+      rest = page.locator("section").first();
+    await rest.getByText("–left today").waitFor();
+    await rest.getByText("Not checked").waitFor();
+    await page.getByRole("region", { name: "Next 7 days" }).getByText("Not checked").waitFor();
+    if (!phone) await page.getByRole("complementary").getByText("Not checked").waitFor();
+    const nothing = page.getByText(/^(Free|Nothing due|None|Nothing planned|No grades|No class times.*)$/);
+    assert.equal(await nothing.count(), 0);
+    await page.getByRole("navigation").getByRole("button", { name: "School" }).click();
+    await main.getByRole("region", { name: "Updates" }).getByText("Not checked").waitFor();
+    assert.equal(await nothing.count(), 0);
+    if (phone) await page.getByRole("button", { name: /^CS 241/ }).click();
+    await page.getByRole("region", { name: "Remaining" }).getByText("Not checked").waitFor();
+    assert.equal(await nothing.count(), 0);
+    if (phone) await page.getByRole("button", { name: "Close" }).click();
+    await page.getByRole("navigation").getByRole("button", { name: "Calendar" }).click();
+    if (!phone) await page.getByRole("complementary").getByText("Not checked").waitFor();
+    assert.equal(await nothing.count(), 0);
+    assert.deepEqual(wrong, []);
+    await page.context().close();
+  }
+  // What you wrote yourself counts all the same.
+  await bench.call("add", { new: { course: "CS 241", title: "Reading", when: { day: "2027-02-04", time: null, until: null } } });
+  const { page } = await bench.open();
+  await page.locator("section").first().getByText("1left today").waitFor();
+});
+
 test("the next exam", async () => {
   await bench.seed(semester());
   const panel = async (now?: string) => {

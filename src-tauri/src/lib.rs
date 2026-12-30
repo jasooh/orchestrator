@@ -147,6 +147,8 @@ struct Saved {
     lessons: Vec<Lesson>,
     /// Courses with more than one section.
     sections: Vec<Choice>,
+    /// What has no class times yet, such as "CS 136" or "CS 136 LEC/TUT".
+    untimed: Vec<String>,
     last_checked: Option<String>,
     /// Whether to include Crowdmark. `None` until the student has chosen.
     crowdmark: Option<bool>,
@@ -358,6 +360,7 @@ fn read_saved(db: &Connection) -> Result<Saved, Failure> {
         entries: vec![],
         lessons: vec![],
         sections: vec![],
+        untimed: vec![],
         last_checked: None,
         crowdmark: store::setting(db, CROWDMARK)?.map(|v| v == "yes"),
         unread: vec![],
@@ -410,13 +413,23 @@ fn read_saved(db: &Connection) -> Result<Saved, Failure> {
         saved.grades.append(&mut marks);
     }
 
-    let listed = ticked(db, term)?.into_iter().map(|c| c.code);
+    let listed: Vec<String> = ticked(db, term)?.into_iter().map(|c| c.code).collect();
+    // Classes that you typed yourself, as something for every week.
+    let weekly = saved.events.iter().filter(|e| events::read(&e.text).weekly);
+    let typed: Vec<String> = weekly
+        .flat_map(|e| types::course_codes(&e.text.to_uppercase()))
+        .collect();
+    let mut open = listed.clone();
+    open.retain(|c| shown(c) && !typed.contains(c));
+    saved.untimed = lessons::untimed(&open, &meetings, &saved.sections);
+
     let dated = saved
         .entries
         .iter()
         .filter(|e| !e.gone && e.course != OTHER)
         .map(|e| e.course.clone());
     let all: BTreeSet<String> = listed
+        .into_iter()
         .chain(dated)
         .chain(saved.lessons.iter().map(|l| l.course.clone()))
         .filter(shown)
@@ -597,6 +610,10 @@ fn days_between(db: &Connection, from: NaiveDate, to: NaiveDate) -> Result<Vec<D
     Ok(days
         .map(|day| {
             let mut items = day::items(day, &saved.entries, &saved.lessons, &saved.events, &saved.dates);
+            // There may be a class at any time.
+            if !saved.untimed.is_empty() && saved.span.as_ref().is_some_and(|s| s.first <= day && day <= s.last) {
+                items.retain(|i| i.kind != day::Kind::Free);
+            }
             let here = money.iter().filter(|m| m.0 == day);
             day::add_money(&mut items, here.map(|m| (m.1, m.2)));
             Day { day, items }
@@ -1945,6 +1962,53 @@ mod tests {
         assert_eq!(saved.lessons[0].meeting.section, "002");
         set_section(&db, "CS 136", "LEC", None).unwrap();
         assert_eq!(read_saved(&db).unwrap().lessons.len(), 0);
+    }
+
+    #[test]
+    fn missing_class_times_are_named_and_leave_no_day_free() {
+        let db = winter();
+        let class = |section: &str, kind: &str, from: &str, until: &str| Meeting {
+            section: section.into(),
+            kind: kind.into(),
+            days: vec![4],
+            dates: vec![("2027-01-06".parse().unwrap(), "2027-04-06".parse().unwrap())],
+            from: from.into(),
+            until: until.into(),
+            room: None,
+        };
+        let check = |meetings: &[(&str, Vec<Meeting>)]| Check {
+            meetings: meetings.iter().map(|(c, m)| (c.to_string(), m.clone())).collect(),
+            ..result(vec![])
+        };
+        let free = |day: &str| {
+            let day = day.parse().unwrap();
+            let items = days_between(&db, day, day).unwrap().remove(0).items;
+            items.iter().filter(|i| i.title == "Free").count()
+        };
+        let mut two = vec![
+            class("001", "LEC", "09:30", "10:20"),
+            class("101", "TUT", "14:30", "15:20"),
+        ];
+        assert_eq!(read_saved(&db).unwrap().untimed, Vec::<String>::new(), "no courses yet");
+        // One outline is out, the other isn't.
+        let saved = check_at(&db, "01", check(&[("CS 136", two.clone())])).saved;
+        assert_eq!((saved.untimed, free("2027-02-04")), (vec!["STAT 230".into()], 0));
+        // Its outline has none, as with a course that is only online.
+        let saved = check_at(&db, "02", check(&[("STAT 230", vec![])])).saved;
+        assert_eq!((saved.untimed, free("2027-02-04")), (vec![], 1));
+        // One of two tutorials.
+        two.push(class("102", "TUT", "16:30", "17:20"));
+        let saved = check_at(&db, "03", check(&[("CS 136", two.clone())])).saved;
+        assert_eq!(saved.untimed, ["CS 136 TUT"]);
+        two.push(class("002", "LEC", "11:30", "12:20"));
+        let saved = check_at(&db, "04", check(&[("CS 136", two)])).saved;
+        assert_eq!(saved.untimed, ["CS 136 LEC/TUT"]);
+        // What is typed by hand is as good as an outline.
+        let set = |text: &str| events::set(&db, None, "2027-01-07".parse().unwrap(), text, Utc::now()).unwrap();
+        set("Study for CS 136 on Friday");
+        assert_eq!(read_saved(&db).unwrap().untimed, ["CS 136 LEC/TUT"]);
+        set("cs136 tutorial 4:30-5:20 pm weekly");
+        assert_eq!(read_saved(&db).unwrap().untimed, Vec::<String>::new());
     }
 
     fn mark(title: &str, percent: f64, weight: Option<f64>) -> Grade {

@@ -67,6 +67,8 @@ export type Saved = {
   courses: string[];
   entries: Entry[];
   sections: Sections[];
+  /** What has no class times yet, such as "CS 136" or "CS 136 LEC/TUT". */
+  untimed: string[];
   last_checked: string | null;
   crowdmark: boolean | null;
   unread: string[];

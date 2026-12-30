@@ -7,6 +7,7 @@ import { Typed, written } from "../parts/Typed.tsx";
 import { phone } from "../phone.ts";
 import { Figure, Screen } from "../parts/Shell.tsx";
 import { useDays, usePlanner } from "../state.tsx";
+import { unknown } from "../words.ts";
 
 const kinds = ["school", "relationship", "money", "events"] as const;
 type Kind = (typeof kinds)[number];
@@ -145,6 +146,8 @@ export const Calendar = () => {
 };
 
 const Panel = ({ day, items, all }: { day: string; items: DayItem[]; all: DayItem[] }) => {
+  const { saved } = usePlanner();
+  const missing = unknown(saved, day);
   const many = (kind: DayItem["kind"]) => items.filter((i) => i.kind === kind).length;
   const say = [
     count(many("class"), "class", "classes"),
@@ -154,18 +157,20 @@ const Panel = ({ day, items, all }: { day: string; items: DayItem[]; all: DayIte
     count(items.filter((i) => i.kind === "money" && i.title === "Bill due").length, "bill"),
     count(many("event"), "event"),
     count(many("maybe"), "not confirmed", "not confirmed"),
-  ];
+  ].filter(Boolean);
   return (
     <>
       {!phone && (
         <Figure label={weekday(day).slice(0, 3)} big={monthDay(day)}>
-          <strong className="font-semibold">{say.filter(Boolean).join(", ") || "Nothing planned"}</strong>
+          <strong className="font-semibold">{say.join(", ") || missing || "Nothing planned"}</strong>
+          {say.length > 0 && missing && <span className="block text-mid">{missing}</span>}
         </Figure>
       )}
-      {items.length > 0 && (
+      {(items.length > 0 || (phone && missing)) && (
         <section aria-label="Day" className="mb-[26px]">
           <h2 className="head mb-1.5">{phone ? `${weekday(day).slice(0, 3)}, ${monthDay(day)}` : "Day"}</h2>
-          <DayList items={items} day={day} />
+          {items.length > 0 && <DayList items={items} day={day} />}
+          {phone && missing && <p className="mt-1 flex min-h-10 items-center text-mid">{missing}</p>}
         </section>
       )}
       <Events day={day} items={all.filter((i) => i.kind === "event")} />

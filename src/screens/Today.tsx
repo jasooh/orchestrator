@@ -1,17 +1,18 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { Entry } from "../api.ts";
 import { siteNames } from "../api.ts";
 import { between, full, long, monthDay, weekday, near, over, plus, since } from "../dates.ts";
 import { Add } from "../parts/Add.tsx";
 import { DayList } from "../parts/DayList.tsx";
 import { QuickBar } from "../parts/QuickBar.tsx";
+import { ChooseSection } from "../parts/Sections.tsx";
 import { Figure, Heading, Screen, ToCalendar, ToSettings } from "../parts/Shell.tsx";
 import { Spend } from "../parts/Spend.tsx";
 import { Name, Tick } from "../parts/Tick.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { phone } from "../phone.ts";
 import { useDays, useEntries, usePlanner } from "../state.tsx";
-import { examName, maybe, oldSites, place, questions, updateText, worth } from "../words.ts";
+import { blank, examName, maybe, oldSites, place, questions, unknown, updateText, worth } from "../words.ts";
 
 const FEW = 5;
 const at = (e: Entry) => `${e.when!.day} ${e.when!.time ?? "99"}`;
@@ -39,6 +40,8 @@ export const Today = () => {
   const left = mustDo.filter((e) => !e.done).length;
   const out = saved.sources.filter((s) => s.problem === "SignedOut"),
     old = oldSites(saved, now);
+  const [choosing, choose] = useState<string | null>(null);
+  const unchosen = saved.sections.filter((s) => !s.chosen);
 
   const exam = dated.find((e) => e.test && !over(e.when!, now));
   const today = useDays(now.day, now.day)?.[0].items ?? [];
@@ -50,6 +53,7 @@ export const Today = () => {
   // Being free until the next thing needs no line.
   const first = ahead.findIndex((i) => i.kind !== "free");
   const rest = first < 0 ? [] : ahead.filter((i, n) => n >= first || i.kind !== "free");
+  const missing = unknown(saved, now.day);
 
   return (
     <Screen
@@ -71,7 +75,7 @@ export const Today = () => {
       <section className="grid shrink-0 grid-cols-[minmax(140px,36%)_minmax(0,1fr)] items-center gap-12 max-[1300px]:gap-6 rounded-box border border-line px-5 py-4 phone:block phone:border-0 phone:p-0">
         <div>
           <div className="flex items-baseline gap-2.5">
-            <span className="big text-[76px] phone:text-[60px]">{left}</span>
+            <span className="big text-[76px] phone:text-[60px]">{!mustDo.length && blank(saved) ? "–" : left}</span>
             <span className="text-[17px] font-semibold">left today</span>
           </div>
           <div
@@ -87,11 +91,14 @@ export const Today = () => {
         </div>
         <div className="min-w-0 phone:mt-5">
           <h2 className="head mb-1.5">Rest of day</h2>
-          {rest.length ? <DayList items={rest} day={now.day} wide /> : <p className="flex h-[34px] items-center text-mid">Free</p>}
+          {rest.length > 0 && <DayList items={rest} day={now.day} wide />}
+          {(missing || !rest.length) && (
+            <p className={`flex min-h-[34px] items-center text-mid ${rest.length ? "mt-1" : ""}`}>{missing ?? "Free"}</p>
+          )}
         </div>
       </section>
 
-      {(soon.length > 0 || out.length > 0 || old.length > 0 || nextTerm) && (
+      {(soon.length > 0 || out.length > 0 || old.length > 0 || unchosen.length > 0 || nextTerm) && (
         <section aria-label="To do" className="mt-[26px] phone:mt-5">
           <h2 className="head mb-2">To do</h2>
           {soon.map((e) => {
@@ -124,6 +131,20 @@ export const Today = () => {
               )}
             </div>
           )}
+          {[...new Set(unchosen.map((s) => s.course))].map((course) => (
+            <Notice
+              key={course}
+              name={`${course} section`}
+              text={unchosen
+                .filter((s) => s.course === course)
+                .map((s) => s.kind)
+                .join(", ")}
+            >
+              <Button size="small" onClick={() => choose(course)}>
+                Choose
+              </Button>
+            </Notice>
+          ))}
           {out.map((s) => (
             <div key={s.site} className="mb-1 flex min-h-[52px] items-center rounded bg-row py-1 pr-2 pl-[47px] phone:pl-[51px]">
               <div className="min-w-0 flex-1">
@@ -142,11 +163,7 @@ export const Today = () => {
             </div>
           ))}
           {old.map((s) => (
-            <div key={s.name} className="mb-1 flex min-h-[52px] items-center rounded bg-row py-1 pr-2 pl-[47px] phone:pl-[51px]">
-              <div className="min-w-0 flex-1">
-                <span className="block font-semibold">{s.name}</span>
-                <span className={`block text-[14px] ${s.problem ? "text-alert" : "text-mid"}`}>{s.text}</span>
-              </div>
+            <Notice key={s.name} name={s.name} text={s.text} bad={!!s.problem}>
               {!phone ? (
                 <Button size="small" disabled={!!checking} onClick={() => void check()}>
                   Refresh
@@ -154,10 +171,11 @@ export const Today = () => {
               ) : (
                 !s.problem && <span className="px-1 text-mid">On laptop</span>
               )}
-            </div>
+            </Notice>
           ))}
         </section>
       )}
+      <ChooseSection course={choosing} close={() => choose(null)} />
 
       {phone && exam && (
         <section aria-label="Next exam" className="mt-5 flex min-h-[50px] shrink-0 items-center justify-between gap-4 border-y border-line">
@@ -199,6 +217,17 @@ export const Today = () => {
   );
 };
 
+/** Something else to see to, among what there is to do. */
+const Notice = ({ name, text, bad, children }: { name: string; text: string; bad?: boolean; children: ReactNode }) => (
+  <div className="mb-1 flex min-h-[52px] items-center rounded bg-row py-1 pr-2 pl-[47px] phone:pl-[51px]">
+    <div className="min-w-0 flex-1">
+      <span className="block font-semibold">{name}</span>
+      <span className={`block text-[14px] ${bad ? "text-alert" : "text-mid"}`}>{text}</span>
+    </div>
+    {children}
+  </div>
+);
+
 const examIn = (e: Entry, today: string) => {
   const days = between(today, e.when!.day);
   return days === 0 ? "Today" : days === 1 ? "1 day" : `${days} days`;
@@ -216,8 +245,9 @@ const Due = ({ text }: { text: string }) =>
 
 const UNSURE = "Not confirmed";
 const Rows = ({ entries, keep }: { entries: Entry[]; keep: (id: string) => () => void }) => {
-  const { now } = usePlanner();
-  if (!entries.length) return <p className="flex h-[41px] items-center border-t border-line text-mid">Nothing due</p>;
+  const { saved, now } = usePlanner();
+  if (!entries.length)
+    return <p className="flex h-[41px] items-center border-t border-line text-mid">{blank(saved) ? "Not checked" : "Nothing due"}</p>;
   if (phone)
     return (
       <ul>
@@ -302,7 +332,9 @@ const Panel = () => {
           </li>
         ))}
         {asked.length > 0 && <NoDate asked={asked} />}
-        {!updates.length && !asked.length && <li className="border-t border-rule pt-3 text-mid">None</li>}
+        {!updates.length && !asked.length && (
+          <li className="border-t border-rule pt-3 text-mid">{blank(saved) ? "Not checked" : "None"}</li>
+        )}
       </ul>
       <Spend />
     </>

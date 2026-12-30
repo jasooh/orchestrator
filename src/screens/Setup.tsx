@@ -3,8 +3,8 @@ import { api, siteNames, why, type Course, type Saved, type Semesters, type Site
 import { Button } from "../components/ui/button.tsx";
 import { Checkbox } from "../components/ui/checkbox.tsx";
 import { Select } from "../parts/fields.tsx";
+import { Section } from "../parts/Sections.tsx";
 import { Figure, Screen } from "../parts/Shell.tsx";
-import { clock } from "../dates.ts";
 import { phone } from "../phone.ts";
 import { Restore, Scan } from "./settings/Devices.tsx";
 
@@ -273,38 +273,20 @@ const PickSections = ({
   set: (s: Saved) => void;
   done: (s: Saved) => void;
   panel: React.ReactNode;
-}) => {
-  const days = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-  return (
-    <Screen title="Sections" nav={false} panel={panel}>
-      {saved.sections.map((s) => (
-        <fieldset key={`${s.course} ${s.kind}`} className="shrink-0 border-t border-line pt-3 pb-4">
-          <legend className="float-left mb-2 w-full font-semibold">
-            {s.course} {s.kind}
-          </legend>
-          <div className="clear-both flex flex-wrap gap-2">
-            {s.sections.map(([name, meetings]) => (
-              <button
-                key={name}
-                type="button"
-                aria-pressed={s.chosen === name}
-                onClick={() => void api.section(s.course, s.kind, name).then(set)}
-                className={`min-h-12 rounded border px-3 py-1.5 text-left leading-[1.35] ${s.chosen === name ? "border-ink bg-ink text-white" : "border-edge hover:border-ink"}`}
-              >
-                <span className="block font-semibold">{name}</span>
-                <span className="text-[14px]">
-                  {meetings.map((m) => `${m.days.map((d) => days[d]).join(" ")} ${clock(m.from)}`).join(", ")}
-                </span>
-              </button>
-            ))}
-          </div>
-        </fieldset>
-      ))}
-      <div className="flex justify-end border-t border-line pt-4">
-        <Button variant="solid" onClick={() => done(saved)}>
-          Done
-        </Button>
-      </div>
-    </Screen>
-  );
-};
+}) => (
+  <Screen title="Sections" nav={false} panel={panel}>
+    {saved.sections.map((s) => (
+      <Section
+        key={`${s.course} ${s.kind}`}
+        of={s}
+        name={`${s.course} ${s.kind}`}
+        pick={(name) => void api.section(s.course, s.kind, name).then(set)}
+      />
+    ))}
+    <div className="flex justify-end border-t border-line pt-4">
+      <Button variant="solid" onClick={() => done(saved)}>
+        Done
+      </Button>
+    </div>
+  </Screen>
+);

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { problems, siteNames, type Entry, type Part, type Source, type Update } from "../api.ts";
+import { problems, siteNames, type Entry, type Part, type Saved, type Source, type Update } from "../api.ts";
 import { api } from "../api.ts";
 import { Button } from "../components/ui/button.tsx";
 import { Slider } from "../components/ui/slider.tsx";
@@ -10,7 +10,7 @@ import { phone } from "../phone.ts";
 import { Figure, Heading, Screen, ToCalendar, ToSettings } from "../parts/Shell.tsx";
 import { Name } from "../parts/Tick.tsx";
 import { useEntries, usePlanner } from "../state.tsx";
-import { percent, questions, twoDates, updateText, weight, worth } from "../words.ts";
+import { blank, percent, questions, twoDates, updateText, weight, worth } from "../words.ts";
 
 const partNames: Partial<Record<Part, string>> = {
   Submissions: "Submissions",
@@ -19,6 +19,8 @@ const partNames: Partial<Record<Part, string>> = {
   Files: "PDFs",
 };
 const FEW = 6;
+/** What stands where there is nothing. */
+const none = (saved: Saved, text = "None") => (blank(saved) ? "Not checked" : text);
 
 export const School = () => {
   const { saved, now, checking, check } = usePlanner();
@@ -110,7 +112,7 @@ const GradeRow = ({ course, on, press }: { course: string; on: boolean; press: (
         <span aria-hidden className="mt-1.5 block h-2 bg-rule">
           {aim && <span className="block h-2 bg-ink" style={{ width: `${Math.min(100, aim.now.average)}%` }} />}
         </span>
-        <span className="mt-1 block truncate text-[14px] text-mid">{next ? `${next.title}, ${day}` : "Nothing due"}</span>
+        <span className="mt-1 block truncate text-[14px] text-mid">{next ? `${next.title}, ${day}` : none(saved, "Nothing due")}</span>
       </button>
     );
   return (
@@ -237,7 +239,7 @@ const Updates = ({ today }: { today: string }) => {
   const { saved, edit } = usePlanner();
   const [all, setAll] = useState(false);
   const shown = saved.updates.filter((u) => u.kind !== "needs");
-  if (!shown.length) return <p className="border-t border-line pt-2.5 text-mid">None</p>;
+  if (!shown.length) return <p className="border-t border-line pt-2.5 text-mid">{none(saved)}</p>;
   const opens = (u: Update) => u.entry && saved.entries.some((e) => e.id === u.entry);
   return (
     <>
@@ -307,7 +309,7 @@ const Course = ({ course }: { course: string }) => {
     <>
       <Figure label={phone ? "Average" : course} big={aim ? percent(aim.now.average) : "–"}>
         <strong className="font-semibold">
-          {aim ? `${percent(aim.now.graded)} of course graded` : marks.length ? "No average" : "No grades"}
+          {aim ? `${percent(aim.now.graded)} of course graded` : marks.length ? "No average" : none(saved, "No grades")}
         </strong>
       </Figure>
       {aim && needed !== null && (
@@ -353,7 +355,7 @@ const Course = ({ course }: { course: string }) => {
               )}
             </li>
           ))}
-          {!left.length && <li className="border-t border-rule pt-2.5 text-mid">None</li>}
+          {!left.length && <li className="border-t border-rule pt-2.5 text-mid">{none(saved)}</li>}
         </ul>
       </section>
       {marks.length > 0 && (

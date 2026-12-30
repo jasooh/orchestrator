@@ -60,6 +60,15 @@ export const maybe = (e: Entry, now: Now): Entry[] => {
 export const twoDates = (e: Entry) => !e.gone && !e.done && (e.open || e.clash.length > 0);
 
 const DAY = 86_400_000;
+/** Nothing of your courses has ever been read. */
+export const blank = ({ courses, sources }: Saved) => courses.length > 0 && !sources.some((s) => s.checked);
+/** Why a day may hold more than what is seen on it. */
+export const unknown = (saved: Saved, day: string) => {
+  if (blank(saved)) return "Not checked";
+  const { span, untimed } = saved;
+  return span && span.first <= day && day <= span.last && untimed.length > 0 ? `No class times: ${untimed.join(", ")}` : null;
+};
+
 export type OldSite = { name: string; text: string; problem: Problem | null };
 /** The sites that weren't read for a day while the term is on, as one if it is all of them. A sign-in is told on its own. */
 export const oldSites = ({ sources, span }: Saved, now: Now): OldSite[] => {
