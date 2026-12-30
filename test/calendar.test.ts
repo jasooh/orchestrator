@@ -105,6 +105,26 @@ test("a day in order, and opening an exam", async () => {
   assert.equal(await item.getByLabel("Seat").inputValue(), "112");
 });
 
+test("a day with something that isn't confirmed", async () => {
+  const sites = semester();
+  sites.lines = { "STAT 231": ["The bonus test is on February 11 at 4:30pm"] };
+  await bench.seed(sites);
+  const { page } = await calendar();
+  await day(page, "February 11").click();
+  await page.getByText("2 classes, 1 not confirmed").waitFor();
+  const rows = page.getByRole("region", { name: "Day" }).getByRole("listitem");
+  assert.deepEqual(await rows.allTextContents(), [
+    "10:00 amPHYS 121 lectureDC 1351",
+    "2:30 pmCS 241 lectureMC 4045",
+    "4:30 pmSTAT 231 testNot confirmed",
+  ]);
+  assert.equal(await page.locator('[data-day="2027-02-11"] i').count(), 0, "no mark for a guess");
+  await rows.last().getByRole("button").click();
+  const item = page.getByRole("dialog", { name: "STAT 231" });
+  assert.equal(await item.getByLabel("Date", { exact: true }).inputValue(), "2027-02-11");
+  assert.equal(await item.getByLabel("Time").inputValue(), "16:30");
+});
+
 test("a full day, other months and the arrow keys", async () => {
   const sites = semester();
   for (const n of [1, 2, 3, 4, 5])

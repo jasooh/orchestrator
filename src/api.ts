@@ -44,7 +44,7 @@ export type Part =
   | "Announcements"
   | "Files";
 export type Site = "LEARN" | "Outline" | "Odyssey" | "Crowdmark";
-export type Source = { site: Site; checked: string | null; problem: Problem | null; missing: Part[] };
+export type Source = { site: Site; checked: string | null; first: string | null; problem: Problem | null; missing: Part[] };
 export type Update = {
   id: number;
   at: string;
@@ -91,7 +91,7 @@ export type Dated = {
   remind: boolean;
 };
 export type DayItem = {
-  kind: "class" | "due" | "exam" | "event" | "date" | "money" | "free";
+  kind: "class" | "due" | "exam" | "event" | "date" | "money" | "maybe" | "free";
   start: string | null;
   end: string | null;
   title: string;

@@ -10,7 +10,7 @@ import { phone } from "../phone.ts";
 import { Figure, Heading, Screen, ToCalendar, ToSettings } from "../parts/Shell.tsx";
 import { Name } from "../parts/Tick.tsx";
 import { useEntries, usePlanner } from "../state.tsx";
-import { needsDate, percent, twoDates, updateText, weight, worth } from "../words.ts";
+import { percent, questions, twoDates, updateText, weight, worth } from "../words.ts";
 
 const partNames: Partial<Record<Part, string>> = {
   Submissions: "Submissions",
@@ -138,9 +138,9 @@ const GradeRow = ({ course, on, press }: { course: string; on: boolean; press: (
 
 /** What has no date, and what has two. */
 const Questions = () => {
-  const { now, change, edit } = usePlanner();
+  const { saved, now, change, edit } = usePlanner();
   const { dated, undated } = useEntries();
-  const missing = undated.filter((e) => needsDate(e, now)),
+  const missing = questions(undated, saved.sources),
     two = dated.filter(twoDates);
   return (
     <>

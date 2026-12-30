@@ -11,13 +11,15 @@ import { Name, Tick } from "../parts/Tick.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { phone } from "../phone.ts";
 import { useDays, useEntries, usePlanner } from "../state.tsx";
-import { examName, needsDate, oldSites, place, updateText, worth } from "../words.ts";
+import { examName, maybe, oldSites, place, questions, updateText, worth } from "../words.ts";
 
 const FEW = 5;
+const at = (e: Entry) => `${e.when!.day} ${e.when!.time ?? "99"}`;
+const inOrder = (a: Entry, b: Entry) => at(a).localeCompare(at(b));
 
 export const Today = () => {
   const { saved, now, signIn, signingIn, nextTerm, setup, check, checking } = usePlanner();
-  const { dated } = useEntries();
+  const { dated, undated } = useEntries();
   const [all, setAll] = useState(false);
   // What was ticked just now stays where it is, to be seen and taken back.
   const [ticked, setTicked] = useState<string[]>([]);
@@ -27,10 +29,11 @@ export const Today = () => {
   const tomorrow = plus(now.day, 1),
     week = plus(now.day, 7);
   const doneToday = dated.filter((e) => e.when!.day === now.day && e.done && !ticked.includes(e.id));
-  const soon = [...doneToday, ...open.filter((e) => e.when!.day <= tomorrow)].sort((a, b) =>
-    `${a.when!.day} ${a.when!.time ?? "99"}`.localeCompare(`${b.when!.day} ${b.when!.time ?? "99"}`),
-  );
-  const next = open.filter((e) => e.when!.day > tomorrow && e.when!.day <= week);
+  const soon = [...doneToday, ...open.filter((e) => e.when!.day <= tomorrow)].sort(inOrder);
+  const asked = questions(undated, saved.sources);
+  // What isn't confirmed stands here also for today and tomorrow.
+  const unsure = asked.flatMap((e) => maybe(e, now)).filter((e) => e.when!.day <= week);
+  const next = [...open.filter((e) => e.when!.day > tomorrow && e.when!.day <= week), ...unsure].sort(inOrder);
   const later = open.filter((e) => e.when!.day > week);
   const mustDo = dated.filter((e) => !e.test && (e.when!.day === now.day || (e.when!.day < now.day && (!e.done || ticked.includes(e.id)))));
   const left = mustDo.filter((e) => !e.done).length;
@@ -40,7 +43,9 @@ export const Today = () => {
   const exam = dated.find((e) => e.test && !over(e.when!, now));
   const today = useDays(now.day, now.day)?.[0].items ?? [];
   const ahead = today.filter(
-    (i) => !i.done && (i.start ? (i.end ?? i.start) > now.time : i.kind === "event" || i.kind === "date" || i.kind === "money"),
+    (i) =>
+      !i.done &&
+      (i.kind === "maybe" || (i.start ? (i.end ?? i.start) > now.time : i.kind === "event" || i.kind === "date" || i.kind === "money")),
   );
   // Being free until the next thing needs no line.
   const first = ahead.findIndex((i) => i.kind !== "free");
@@ -82,7 +87,7 @@ export const Today = () => {
         </div>
         <div className="min-w-0 phone:mt-5">
           <h2 className="head mb-1.5">Rest of day</h2>
-          {rest.length ? <DayList items={rest} urgent wide /> : <p className="flex h-[34px] items-center text-mid">Free</p>}
+          {rest.length ? <DayList items={rest} day={now.day} wide /> : <p className="flex h-[34px] items-center text-mid">Free</p>}
         </div>
       </section>
 
@@ -172,6 +177,11 @@ export const Today = () => {
         </Heading>
         <Rows entries={next} keep={keep} />
       </section>
+      {phone && asked.length > 0 && (
+        <ul className="mt-5 border-b border-line">
+          <NoDate asked={asked} />
+        </ul>
+      )}
       {later.length > 0 && (
         <section aria-label="Later" className="mt-[22px]">
           <h2 className="head mb-1.5">Later</h2>
@@ -204,6 +214,7 @@ const Due = ({ text }: { text: string }) =>
       ))
     : text;
 
+const UNSURE = "Not confirmed";
 const Rows = ({ entries, keep }: { entries: Entry[]; keep: (id: string) => () => void }) => {
   const { now } = usePlanner();
   if (!entries.length) return <p className="flex h-[41px] items-center border-t border-line text-mid">Nothing due</p>;
@@ -217,7 +228,9 @@ const Rows = ({ entries, keep }: { entries: Entry[]; keep: (id: string) => () =>
             </div>
             <div className="ml-0.5 min-w-0 flex-1">
               <Name entry={e} className="block" />
-              <span className="block truncate text-[14px] text-mid">{[e.course, worth(e)].filter(Boolean).join(", ")}</span>
+              <span className="block truncate text-[14px] text-mid">
+                {[e.course, worth(e), e.need && UNSURE].filter(Boolean).join(", ")}
+              </span>
             </div>
             <span className="ml-4 whitespace-nowrap text-mid">
               <Due text={full(e.when!, now.day)} />
@@ -229,12 +242,13 @@ const Rows = ({ entries, keep }: { entries: Entry[]; keep: (id: string) => () =>
   return (
     <ul>
       {entries.map((e) => (
-        <li key={e.id} className="flex h-[41px] items-center border-t border-line">
+        <li key={e.id} className={`flex ${e.need ? "h-[52px]" : "h-[41px]"} items-center border-t border-line`}>
           <div className="-ml-[11px] shrink-0">
             <Tick entry={e} onTick={keep(e.id)} />
           </div>
-          <div className="ml-[3px] flex w-[156px] min-w-[90px] shrink pr-3">
+          <div className="ml-[3px] flex w-[156px] min-w-[90px] shrink flex-col pr-3">
             <Name entry={e} />
+            {e.need && <span className="text-[14px] text-mid">{UNSURE}</span>}
           </div>
           <span className="w-[106px] shrink-0 truncate pr-2">{e.course}</span>
           <span className="w-[60px] shrink-0">{worth(e)}</span>
@@ -246,14 +260,29 @@ const Rows = ({ entries, keep }: { entries: Entry[]; keep: (id: string) => () =>
   );
 };
 
+const NoDate = ({ asked }: { asked: Entry[] }) => {
+  const { go } = usePlanner();
+  const names = asked.map((e) => e.title || e.course).slice(0, 3);
+  return (
+    <li className="flex min-h-14 items-center gap-4 border-t border-rule phone:border-line">
+      <div className="min-w-0 flex-1">
+        <span className="block font-semibold">No date: {asked.length}</span>
+        <span className="block truncate text-[14px] text-mid">{names.join(", ")}</span>
+      </div>
+      <button type="button" className="link reach" aria-label="Add dates" onClick={() => go("school")}>
+        Add
+      </button>
+    </li>
+  );
+};
+
 const Panel = () => {
-  const { saved, now, go } = usePlanner();
+  const { saved, now } = usePlanner();
   const { dated, undated } = useEntries();
   const exam = dated.find((e) => e.test && !over(e.when!, now));
-  const missing = undated.filter((e) => needsDate(e, now));
-  const names = missing.map((e) => e.title || e.course).slice(0, 3);
+  const asked = questions(undated, saved.sources);
   // Questions have a line of their own.
-  const updates = saved.updates.filter((u) => u.kind !== "needs").slice(0, missing.length ? 4 : 5);
+  const updates = saved.updates.filter((u) => u.kind !== "needs").slice(0, asked.length ? 4 : 5);
   return (
     <>
       {exam && (
@@ -272,18 +301,8 @@ const Panel = () => {
             </span>
           </li>
         ))}
-        {missing.length > 0 && (
-          <li className="flex min-h-14 items-center gap-4 border-t border-rule">
-            <div className="min-w-0 flex-1">
-              <span className="block font-semibold">No date: {missing.length}</span>
-              <span className="block truncate text-[14px] text-mid">{names.join(", ")}</span>
-            </div>
-            <button type="button" className="link reach" aria-label="Add dates" onClick={() => go("school")}>
-              Add
-            </button>
-          </li>
-        )}
-        {!updates.length && !missing.length && <li className="border-t border-rule pt-3 text-mid">None</li>}
+        {asked.length > 0 && <NoDate asked={asked} />}
+        {!updates.length && !asked.length && <li className="border-t border-rule pt-3 text-mid">None</li>}
       </ul>
       <Spend />
     </>

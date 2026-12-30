@@ -99,7 +99,8 @@ export const Calendar = () => {
       </div>
       <div className="grid flex-1 auto-rows-[minmax(112px,143px)] grid-cols-7 phone:flex-none phone:auto-rows-[52px]" onKeyDown={move}>
         {cells.map((d, n) => {
-          const items = at(d).filter((i) => seen(i) && i.kind !== "class" && i.kind !== "free");
+          // A day that isn't confirmed stands only in the list of that day.
+          const items = at(d).filter((i) => seen(i) && i.kind !== "class" && i.kind !== "free" && i.kind !== "maybe");
           const on = d === day,
             outside = firstOf(d) !== month;
           return (
@@ -144,7 +145,6 @@ export const Calendar = () => {
 };
 
 const Panel = ({ day, items, all }: { day: string; items: DayItem[]; all: DayItem[] }) => {
-  const { now } = usePlanner();
   const many = (kind: DayItem["kind"]) => items.filter((i) => i.kind === kind).length;
   const say = [
     count(many("class"), "class", "classes"),
@@ -153,6 +153,7 @@ const Panel = ({ day, items, all }: { day: string; items: DayItem[]; all: DayIte
     count(many("date"), "date"),
     count(items.filter((i) => i.kind === "money" && i.title === "Bill due").length, "bill"),
     count(many("event"), "event"),
+    count(many("maybe"), "not confirmed", "not confirmed"),
   ];
   return (
     <>
@@ -164,7 +165,7 @@ const Panel = ({ day, items, all }: { day: string; items: DayItem[]; all: DayIte
       {items.length > 0 && (
         <section aria-label="Day" className="mb-[26px]">
           <h2 className="head mb-1.5">{phone ? `${weekday(day).slice(0, 3)}, ${monthDay(day)}` : "Day"}</h2>
-          <DayList items={items} urgent={day === now.day} />
+          <DayList items={items} day={day} />
         </section>
       )}
       <Events day={day} items={all.filter((i) => i.kind === "event")} />

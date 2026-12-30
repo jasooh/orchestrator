@@ -1,5 +1,5 @@
-import { problems, siteNames, type Entry, type Problem, type Saved, type Update } from "./api.ts";
-import { over, short, since } from "./dates.ts";
+import { problems, siteNames, type Entry, type Problem, type Saved, type Source, type Update } from "./api.ts";
+import { inWaterloo, over, short, since } from "./dates.ts";
 
 const lower = (s: string) => (/^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
 
@@ -40,12 +40,21 @@ export function updateText(u: Update, today: string): string {
 }
 
 type Now = { day: string; time: string };
-/** Without a date, and still worth asking about. */
-export const needsDate = (e: Entry, now: Now) => {
-  const n = e.need;
-  if (!n || e.gone || e.done || e.when || n.later || n.noted.length) return false;
-  // A sentence about something that is over.
-  return !(n.line && n.days.length > 0 && n.days.every((d) => over(d, now)));
+/** Without a date, and not answered yet. The soonest that may be meant comes first. */
+export const questions = (undated: Entry[], sources: Source[]) => {
+  const asked = undated.filter(({ need: n, when, from }) => {
+    if (!n || when || n.later || n.noted.length) return false;
+    // What was over before the app read any of it is none.
+    const first = sources.find((s) => s.site === (from === "Outline" ? "Outline" : "LEARN"))?.first;
+    return !(n.line && first && n.days.length && n.days.every((d) => d.day < inWaterloo(new Date(first)).day));
+  });
+  const day = (e: Entry) => e.need!.days[0]?.day ?? "9";
+  return asked.sort((a, b) => (day(a) < day(b) ? -1 : day(a) > day(b) ? 1 : 0));
+};
+/** With the first day that it may be and that isn't over, if there is one. */
+export const maybe = (e: Entry, now: Now): Entry[] => {
+  const when = e.need!.days.find((d) => !over(d, now));
+  return when ? [{ ...e, when }] : [];
 };
 /** The sites disagree, or one now gives another date than the one kept. */
 export const twoDates = (e: Entry) => !e.gone && !e.done && (e.open || e.clash.length > 0);

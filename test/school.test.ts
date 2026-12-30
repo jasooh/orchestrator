@@ -63,6 +63,27 @@ test("what needs a date", async () => {
   await needs.waitFor({ state: "detached" });
 });
 
+test("a question stays until it is answered, and one with a day comes first", async () => {
+  const sites = semester();
+  // The first was over before the app read any of it.
+  sites.lines = {
+    "PHYS 121": ["Lab 0 report is due January 15", "Reading log is due the week of February 22", "The test is on February 12"],
+  };
+  await bench.seed(sites);
+  const asked = async (now?: string) => {
+    const { page } = await bench.open({ now });
+    await page.getByRole("navigation").getByRole("button", { name: "School" }).click();
+    const rows = page.getByRole("region", { name: "Needs a date" }).locator("div.border-t p");
+    await rows.first().waitFor();
+    const all = await rows.allInnerTexts();
+    await page.context().close();
+    return all;
+  };
+  const all = ["The test is on February 12", "Reading log is due the week of February 22", "Early in the term, with your group"];
+  assert.deepEqual(await asked(), all);
+  assert.deepEqual(await asked("2027-03-10T12:00:00-05:00"), all);
+});
+
 test("two dates", async () => {
   const sites = semester();
   sites.items.push({ source: "Outline", course: "STAT 231", title: "Quiz 4", when: on("02-17") });

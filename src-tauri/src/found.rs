@@ -20,6 +20,9 @@ pub struct SourceState {
     pub site: String,
     /// When it was last read completely.
     pub checked: Option<DateTime<Utc>>,
+    /// When it was read completely for the first time.
+    #[serde(default)]
+    pub first: Option<DateTime<Utc>>,
     pub problem: Option<Problem>,
     /// What it doesn't let students see.
     pub missing: Vec<Part>,
@@ -57,13 +60,12 @@ pub fn sources(
             missing.dedup();
             let old = before.iter().find(|s| s.site == site);
             let fixed = old.is_none_or(|s| s.problem.is_some());
+            let read = (problem.is_none() && (whole || fixed)).then_some(now);
+            let (checked, first) = old.map_or((None, None), |s| (s.checked, s.first));
             SourceState {
                 site: site.into(),
-                checked: if problem.is_none() && (whole || fixed) {
-                    Some(now)
-                } else {
-                    old.and_then(|s| s.checked)
-                },
+                checked: read.or(checked),
+                first: first.or(read.filter(|_| checked.is_none())),
                 problem,
                 missing,
             }

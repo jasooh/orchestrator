@@ -19,6 +19,8 @@ pub enum Kind {
     Date,
     /// Something of the Money screen. Never says what.
     Money,
+    /// Something that a site may mean this day for. You haven't confirmed it.
+    Maybe,
     Free,
 }
 
@@ -75,6 +77,20 @@ pub fn items(day: NaiveDate, entries: &[Entry], lessons: &[Lesson], events: &[Ev
             ..Item::new(if e.test { Kind::Exam } else { Kind::Due })
         });
     }
+    for e in entries.iter().filter(|e| !e.gone && !e.done) {
+        let asked = e.need.as_ref().filter(|n| !n.later && n.noted.is_empty());
+        let Some((need, said)) = asked.and_then(|n| Some((n, n.days.iter().find(|s| s.day == day)?))) else {
+            continue;
+        };
+        let words = need.says.as_ref().filter(|_| e.title.is_empty());
+        all.push(Item {
+            start: said.time.clone(),
+            title: words.unwrap_or(&e.title).clone(),
+            course: Some(e.course.clone()),
+            id: Some(e.id.clone()),
+            ..Item::new(Kind::Maybe)
+        });
+    }
     for e in events.iter().filter(|e| e.on(day)) {
         let typed = events::read(&e.text);
         let show = |t: NaiveTime| t.format("%H:%M").to_string();
@@ -99,7 +115,9 @@ pub fn items(day: NaiveDate, entries: &[Entry], lessons: &[Lesson], events: &[Ev
             ..Item::new(Kind::Date)
         });
     }
-    all.extend(free(&all));
+    if all.iter().all(|i| i.kind != Kind::Maybe) {
+        all.extend(free(&all));
+    }
     sort(&mut all);
     all
 }
@@ -179,7 +197,8 @@ fn free(all: &[Item]) -> Vec<Item> {
 mod tests {
     use super::*;
     use crate::lessons::Meeting;
-    use crate::own::When;
+    use crate::own::{Need, When};
+    use crate::suggest::Suggestion;
 
     fn d(text: &str) -> NaiveDate {
         format!("2027-{text}").parse().unwrap()
@@ -312,6 +331,45 @@ mod tests {
             (all[0].kind, all[0].place.as_deref(), all[0].end.as_deref()),
             (Kind::Exam, Some("MC 4021"), Some("20:50"))
         );
+    }
+
+    #[test]
+    fn a_day_with_something_unconfirmed_is_not_free() {
+        let lessons = [class("STAT 230", "14:30", "15:50"), class("CS 136", "10:00", "11:20")];
+        let mut test = entry("Test", "02-04", None, false);
+        test.when = None;
+        test.need = Some(Need {
+            says: Some("The test is on Feb 4 or Feb 9 at 4:30 pm".into()),
+            days: ["02-04", "02-09"]
+                .map(|day| Suggestion {
+                    day: d(day),
+                    time: Some("16:30".into()),
+                })
+                .into(),
+            later: false,
+            line: true,
+            noted: vec![],
+        });
+        let on = |e: &Entry| brief(&items(d("02-04"), std::slice::from_ref(e), &lessons, &[], &[]));
+        let classes = "10:00-11:20 CS 136 lecture, 14:30-15:50 STAT 230 lecture";
+        assert_eq!(on(&test).join(", "), format!("{classes}, 16:30- Test"));
+        assert_eq!(items(d("02-09"), &[test.clone()], &[], &[], &[])[0].kind, Kind::Maybe);
+        // Without a name it goes by its words.
+        test.title.clear();
+        assert!(on(&test)[2].ends_with("The test is on Feb 4 or Feb 9 at 4:30 pm"));
+        // It has been answered, or it is on the calendar as something else.
+        let free = "10:00-11:20 CS 136 lecture, 11:20-14:30 Free, 14:30-15:50 STAT 230 lecture";
+        let answered: [fn(&mut Entry); 4] = [
+            |e| e.need.as_mut().unwrap().later = true,
+            |e| e.need.as_mut().unwrap().noted = vec!["LEARN/1".into()],
+            |e| e.gone = true,
+            |e| e.done = true,
+        ];
+        for answer in answered {
+            let mut e = test.clone();
+            answer(&mut e);
+            assert_eq!(on(&e).join(", "), free);
+        }
     }
 
     #[test]

@@ -573,6 +573,7 @@ fn note_failure(db: &Connection, problem: Problem) -> Result<(), Failure> {
             SourceState {
                 site: found::LEARN.into(),
                 checked: None,
+                first: None,
                 problem: Some(problem),
                 missing: vec![],
             },
@@ -2081,6 +2082,34 @@ mod tests {
             of(&read_saved(&db).unwrap(), "LEARN"),
             (Some("Feb 1".into()), Some(session::Problem::Offline))
         );
+    }
+
+    #[test]
+    fn when_a_site_was_first_read_is_kept() {
+        let db = winter();
+        let down = Trouble {
+            part: Part::Odyssey,
+            problem: session::Problem::Down,
+        };
+        let first = |day, problems: &[Trouble]| {
+            let found = Check {
+                problems: problems.to_vec(),
+                ..result(vec![])
+            };
+            let sources = check_at(&db, day, found).saved.sources;
+            let day = |s: &SourceState| s.first.map(|t| t.format("%b %-d").to_string());
+            (day(&sources[0]), day(&sources[2]))
+        };
+        let feb = |day: u8| Some(format!("Feb {day}"));
+        assert_eq!(first("01", std::slice::from_ref(&down)), (feb(1), None));
+        assert_eq!(first("02", &[]), (feb(1), feb(2)));
+        assert_eq!(first("03", &[]), (feb(1), feb(2)));
+        // An earlier version of the app didn't write it down.
+        let mut old: Vec<serde_json::Value> = json_setting(&db, "sources 1271").unwrap();
+        old.iter_mut()
+            .for_each(|s| drop(s.as_object_mut().unwrap().remove("first")));
+        set_json(&db, "sources 1271", &old).unwrap();
+        assert_eq!(first("04", &[]), (None, None));
     }
 
     #[test]

@@ -126,6 +126,58 @@ test("if nothing was read for a day it is said once", async () => {
   assert.deepEqual(await siteRows("2027-05-02T12:00:00-04:00", false), []);
 });
 
+const TEST = "The bonus tutorial test is moved to Friday, February 5 at 4:30pm.";
+
+test("what isn't confirmed is seen before its day", async () => {
+  const sites = semester();
+  sites.lines = { ...sites.lines, "STAT 231": [TEST] };
+  await bench.seed(sites);
+  const { page, wrong } = await bench.open();
+  const next = page.getByRole("region", { name: "Next 7 days" }).getByRole("listitem");
+  await next.nth(2).waitFor();
+  assert.deepEqual(await parts(next), [
+    "Test | Not confirmed | STAT 231 | Fri 5, 4:30 pm",
+    "Lab 2 | PHYS 121 | 2% | Tue 9, 5:00 pm",
+    "Midterm | MATH 239 | 30% | Wed 10, 7:00 pm | MC 4021, seat 112",
+  ]);
+  // It opens with the site's words, and that day to save.
+  await next.first().getByRole("button").click();
+  const item = page.getByRole("dialog", { name: "STAT 231" });
+  await item.getByText(TEST).waitFor();
+  assert.equal(await item.getByLabel("Date", { exact: true }).inputValue(), "2027-02-05");
+  await item.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("region", { name: "To do" }).getByText("Tomorrow, 4:30 pm").waitFor();
+  assert.equal(await next.count(), 2);
+  assert.deepEqual(wrong, []);
+});
+
+test("what isn't confirmed is seen on the phone, and on its day", async () => {
+  const sites = semester();
+  sites.items = sites.items.filter((i) => i.title !== "A3");
+  sites.lines = { ...sites.lines, "STAT 231": [TEST] };
+  await bench.seed(sites);
+  const phone = await bench.open({ phone: true });
+  const next = phone.page.getByRole("region", { name: "Next 7 days" }).getByRole("listitem");
+  await next.nth(2).waitFor();
+  assert.equal((await parts(next))[0], "Test | STAT 231, Not confirmed | Fri 5 | 4:30 pm");
+  const line = phone.page.locator("main").getByText("No date: 3");
+  await line.waitFor();
+  await phone.page.getByText("Test, PHYS 121, Group contract").waitFor();
+  await phone.page.getByRole("button", { name: "Add dates" }).click();
+  await phone.page.getByRole("heading", { name: "School" }).waitFor();
+  for (const now of ["2027-02-06T08:00:00-05:00", "2027-02-05T15:00:00-05:00", "2027-02-05T18:00:00-05:00"]) {
+    const { page } = await bench.open({ now });
+    const rest = page.locator("section").first();
+    await rest.getByText("left today").waitFor();
+    await page.waitForTimeout(100);
+    const text = await parts(rest.getByRole("listitem"));
+    // Nobody knows when it is over.
+    assert.deepEqual(text, now.includes("02-05") ? ["4:30 | STAT 231 test | Not confirmed"] : [], now);
+    assert.equal(await rest.getByText("Free").count(), now.includes("02-05") ? 0 : 1, now);
+    await page.context().close();
+  }
+});
+
 test("the next exam", async () => {
   await bench.seed(semester());
   const panel = async (now?: string) => {
