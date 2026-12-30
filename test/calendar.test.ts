@@ -38,7 +38,7 @@ test("typing a weekly event", async () => {
   await page.keyboard.press("Enter");
   await page.getByLabel("Event: Dentist 9:15").waitFor();
   const rows = page.getByRole("region", { name: "Day" }).getByRole("listitem");
-  assert.match((await rows.first().textContent())!, /^9:15Dentist/);
+  assert.match((await rows.first().textContent())!, /^9:15 amDentist/);
 
   await page.getByLabel("Event: Volleyball 7 pm weekly").fill("");
   await page.keyboard.press("Tab");
@@ -60,7 +60,7 @@ test("editing one from a later week keeps its first day", async () => {
   await day(page, "February 18").click();
   await page.getByLabel("Event: Climbing 6 pm weekly").fill("Climbing 8 pm weekly");
   await page.keyboard.press("Enter");
-  await page.getByRole("region", { name: "Day" }).getByText("8:00").waitFor();
+  await page.getByRole("region", { name: "Day" }).getByText("8:00 pm").waitFor();
   await daysAre(page, "Climbing", ["02-04", "02-11", "02-18", "02-25"]);
 });
 
@@ -94,11 +94,11 @@ test("a day in order, and opening an exam", async () => {
   await day(page, "February 10").click();
   const rows = page.getByRole("region", { name: "Day" }).getByRole("listitem");
   assert.deepEqual(await rows.allTextContents(), [
-    "9:30MATH 239 lectureMC 4021",
-    "10:20Free1 h 10 min",
-    "11:30STAT 231 lectureSTC 1012",
-    "12:20Free6 h 40 min",
-    "7:00MATH 239 midtermMC 4021",
+    "9:30 amMATH 239 lectureMC 4021",
+    "10:20 amFree1 h 10 min",
+    "11:30 amSTAT 231 lectureSTC 1012",
+    "12:20 pmFree6 h 40 min",
+    "7:00 pmMATH 239 midtermMC 4021",
   ]);
   await rows.last().getByRole("button").click();
   const item = page.getByRole("dialog", { name: "MATH 239" });

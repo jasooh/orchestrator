@@ -318,7 +318,7 @@ mod tests {
         let old = said("School not checked since Mon Feb 1", "LEARN: site down");
         assert_eq!(at("2027-02-02T11:00:00Z", true), [], "not a day yet");
         assert_eq!(at("2027-02-02T18:00:00Z", false), [], "it just woke up");
-        assert_eq!(at("2027-02-02T18:00:00Z", true), [old.clone()]);
+        assert_eq!(at("2027-02-02T18:00:00Z", true), std::slice::from_ref(&old));
         assert_eq!(at("2027-02-02T22:00:00Z", true), []);
         assert_eq!(at("2027-02-03T06:00:00Z", true), [], "quiet hours");
         assert_eq!(at("2027-02-03T13:00:00Z", true), [old]);

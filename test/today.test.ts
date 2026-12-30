@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import type { Locator } from "playwright";
 import { dayBefore, on, semester, startBench, type Bench } from "./bench.ts";
 
 let bench: Bench;
@@ -32,6 +33,40 @@ test("what is left today", async () => {
   await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
   await box.getByText("3left today").waitFor();
   assert.deepEqual(wrong, []);
+});
+
+/** The text of each row, its parts apart. */
+const parts = async (rows: Locator) => (await rows.allInnerTexts()).map((t) => t.split("\n").filter(Boolean).join(" | "));
+
+test("tomorrow has a time, and midnight belongs to the evening before", async () => {
+  const sites = semester();
+  sites.items.push(
+    { source: "LearnDropbox", course: "PHYS 121", title: "Night lab", when: on("02-05 00:00") },
+    { source: "LearnDropbox", course: "PHYS 121", title: "Lab 1", when: on("02-05 08:30") },
+    { source: "LearnDropbox", course: "MATH 239", title: "Reading", when: on("02-05") },
+  );
+  await bench.seed(sites);
+  const laptop = await bench.open();
+  await laptop.page.locator("section").first().getByText("2left today").waitFor();
+  assert.deepEqual(await parts(laptop.page.getByRole("region", { name: "To do" }).locator("div.bg-row")), [
+    "Quiz 3 | STAT 231, 4% | 11:59 pm",
+    "Night lab | PHYS 121 | 11:59 pm",
+    "Lab 1 | PHYS 121 | Tomorrow, 8:30 am",
+    "A3 | CS 241, 8% | Tomorrow, 11:59 pm",
+    "Reading | MATH 239 | Tomorrow",
+  ]);
+  const { page } = await bench.open({ phone: true });
+  await page.locator("section").first().getByText("2left today").waitFor();
+  const todo = await parts(page.getByRole("region", { name: "To do" }).locator("div.bg-row"));
+  assert.deepEqual(todo.slice(2), [
+    "Lab 1 | PHYS 121 | Tomorrow | 8:30 am",
+    "A3 | CS 241, 8% | Tomorrow | 11:59 pm",
+    "Reading | MATH 239 | Tomorrow",
+  ]);
+  assert.deepEqual(await parts(page.getByRole("region", { name: "Next 7 days" }).getByRole("listitem")), [
+    "Lab 2 | PHYS 121, 2% | Tue 9 | 5:00 pm",
+    "Midterm | MATH 239, 30% | Wed 10 | 7:00 pm",
+  ]);
 });
 
 test("rest of day starts with what is on now or next", async () => {
@@ -67,8 +102,7 @@ const siteRows = async (now: string | undefined, phone: boolean) => {
   const { page, wrong } = await bench.open({ now, phone });
   await page.getByRole("heading", { name: "Next 7 days" }).waitFor();
   await page.waitForTimeout(100);
-  const rows = page.getByRole("region", { name: "To do" }).locator("div.bg-row", { hasText: "ast checked" });
-  const text = (await rows.allInnerTexts()).map((t) => t.split("\n").filter(Boolean).join(" | "));
+  const text = await parts(page.getByRole("region", { name: "To do" }).locator("div.bg-row", { hasText: "ast checked" }));
   assert.deepEqual(wrong, []);
   await page.context().close();
   return text;

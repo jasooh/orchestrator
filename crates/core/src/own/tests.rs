@@ -285,6 +285,75 @@ fn times_have_to_make_sense() {
 }
 
 #[test]
+fn midnight_is_the_end_of_the_day_before() {
+    let mut app = App::new(vec![learn("02-06 00:00")]);
+    assert_eq!(app.a3(), "02-05 23:59");
+    // You extend it to the day that you pick.
+    app.act("A3", Action::Extend(day("02-06")));
+    assert_eq!(app.a3(), "02-06 23:59 ext from 02-05 23:59");
+    app.act("A3", Action::EndExtension).act("A3", Action::Ask(day("02-06")));
+    assert_eq!(app.a3(), "02-05 23:59 ask 02-06 23:59");
+    // It is no news that a site writes it the other way.
+    assert_eq!(app.check(vec![learn("02-05 23:59")]), Vec::<String>::new());
+    // Your own words for it.
+    let mut app = App::default();
+    app.add("Reading", "02-06 00:00");
+    assert_eq!(app.all(), ["Reading 02-05 23:59"]);
+    // A day without a time is that day, and an exam starts when it says.
+    let one = |d: Deadline| line(&App::new(vec![d]).view()[0]);
+    assert_eq!(one(learn("02-06")), "02-06");
+    assert_eq!(one(exam("02-06 00:00", None, None)), "02-06 00:00");
+    assert_eq!(one(exam("02-06 00:00-01:30", None, None)), "02-06 00:00-01:30");
+}
+
+#[test]
+fn midnight_is_not_asked_about() {
+    // The same night in other words, or either of the two days.
+    for other in ["02-05 23:59", "02-05", "02-06"] {
+        assert_eq!(
+            App::new(vec![learn("02-06 00:00"), outline(other)]).a3(),
+            "02-05 23:59",
+            "{other}"
+        );
+        let mut app = App::new(vec![outline(other)]);
+        app.act("A3", to("02-05 23:59"));
+        app.check(vec![outline(other), learn("02-06 00:00")]);
+        let a3 = app.a3();
+        assert!(a3.starts_with("02-05 23:59") && !a3.contains('['), "{other}: {a3}");
+    }
+    assert_eq!(
+        App::new(vec![learn("02-06 00:00"), outline("02-06 17:00")]).a3(),
+        "02-05 23:59 open[LEARN 02-05 23:59, Outline 02-06 17:00]"
+    );
+    // What you wrote yourself is found again, and what you pick is taken.
+    let mut app = App::default();
+    app.add("A3", "02-05 23:59");
+    app.check(vec![learn("02-06 00:00")]);
+    assert_eq!(app.all(), ["A3 02-05 23:59"]);
+    let mut app = App::new(vec![learn("02-06 00:00"), outline("02-08")]);
+    app.act("A3", Action::Use(when("02-05 23:59")));
+    assert_eq!(app.a3(), "02-05 23:59 picked");
+    // A sentence that says 12:00 am is answered with its day.
+    let line = "Hand in the lab 1 report on Feb 8, 12:00 am.";
+    let mut app = App::with_line(line);
+    let e = app.view()[0].clone();
+    let days = &e.need.as_ref().unwrap().days;
+    let (day, time) = (days[0].day, days[0].time.clone());
+    let when = When { day, time, until: None };
+    let title = Some("Lab 1".into());
+    app.try_to(
+        &e,
+        Action::Date {
+            when,
+            title,
+            settle: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(app.all(), ["Lab 1 02-07 23:59"]);
+}
+
+#[test]
 fn an_extension_over_the_clock_change_keeps_the_time() {
     let mut app = App::new(vec![learn("03-12 23:59")]);
     app.act("A3", Action::Extend(day("03-15")));

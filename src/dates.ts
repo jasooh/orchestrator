@@ -53,11 +53,12 @@ export const length = (n: number) => [n >= 60 && `${Math.floor(n / 60)} h`, n % 
 
 /** "Tue 9, 5:00 pm" */
 export const full = (w: When, today: string) => short(w.day, today) + (w.time ? `, ${clock(w.time)}` : "");
-/** The time if it is today, and otherwise the day. */
+/** The time if it is today or tomorrow, and otherwise the day. */
 export const near = (w: When, today: string) => {
   const days = between(today, w.day);
   if (days === 0) return w.time ? clock(w.time) : "Today";
-  return days === 1 ? "Tomorrow" : days === -1 ? "Yesterday" : short(w.day, today);
+  if (days === 1) return `Tomorrow${w.time ? `, ${clock(w.time)}` : ""}`;
+  return days === -1 ? "Yesterday" : short(w.day, today);
 };
 /** When something happened: "2:10 pm" or "Tue 2". */
 export const since = (at: string, today: string) => {

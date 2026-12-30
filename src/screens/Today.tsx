@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { Entry } from "../api.ts";
 import { siteNames } from "../api.ts";
-import { between, full, long, monthDay, weekday, near, over, plus, short, since } from "../dates.ts";
+import { between, full, long, monthDay, weekday, near, over, plus, since } from "../dates.ts";
 import { Add } from "../parts/Add.tsx";
 import { DayList } from "../parts/DayList.tsx";
 import { QuickBar } from "../parts/QuickBar.tsx";
@@ -98,7 +98,9 @@ export const Today = () => {
                   <Name entry={e} className="block" />
                   <span className="block truncate text-[14px] text-mid">{[e.course, worth(e), place(e)].filter(Boolean).join(", ")}</span>
                 </div>
-                <span className={`ml-4 whitespace-nowrap ${red ? "font-semibold text-alert" : "text-mid"}`}>{near(e.when!, now.day)}</span>
+                <span className={`ml-4 whitespace-nowrap ${red ? "font-semibold text-alert" : "text-mid"}`}>
+                  <Due text={near(e.when!, now.day)} />
+                </span>
               </div>
             );
           })}
@@ -192,6 +194,16 @@ const examIn = (e: Entry, today: string) => {
   return days === 0 ? "Today" : days === 1 ? "1 day" : `${days} days`;
 };
 
+/** On a phone the time stands below the day, so that names keep their room. */
+const Due = ({ text }: { text: string }) =>
+  phone
+    ? text.split(", ").map((part, n) => (
+        <span key={n} className={`block text-right ${n ? "text-[14px]" : ""}`}>
+          {part}
+        </span>
+      ))
+    : text;
+
 const Rows = ({ entries, keep }: { entries: Entry[]; keep: (id: string) => () => void }) => {
   const { now } = usePlanner();
   if (!entries.length) return <p className="flex h-[41px] items-center border-t border-line text-mid">Nothing due</p>;
@@ -207,7 +219,9 @@ const Rows = ({ entries, keep }: { entries: Entry[]; keep: (id: string) => () =>
               <Name entry={e} className="block" />
               <span className="block truncate text-[14px] text-mid">{[e.course, worth(e)].filter(Boolean).join(", ")}</span>
             </div>
-            <span className="ml-4 whitespace-nowrap text-mid">{short(e.when!.day, now.day)}</span>
+            <span className="ml-4 whitespace-nowrap text-mid">
+              <Due text={full(e.when!, now.day)} />
+            </span>
           </li>
         ))}
       </ul>

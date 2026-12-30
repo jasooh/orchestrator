@@ -1,5 +1,5 @@
 import type { DayItem } from "../api.ts";
-import { bare, length, minutes } from "../dates.ts";
+import { bare, clock, length, minutes } from "../dates.ts";
 import { usePlanner } from "../state.tsx";
 import { examName } from "../words.ts";
 
@@ -20,7 +20,9 @@ export const DayList = ({ items, urgent, wide }: { items: DayItem[]; urgent: boo
         const now = urgent && i.kind === "due" && !i.done;
         const inside = (
           <>
-            <span className={`${wide ? "w-[52px]" : "w-[54px]"} shrink-0 text-mid`}>{i.start ? bare(i.start) : "All day"}</span>
+            <span className={`${wide ? "w-[52px]" : "w-[77px]"} shrink-0 whitespace-nowrap text-left text-mid`}>
+              {i.start ? (wide ? bare : clock)(i.start) : "All day"}
+            </span>
             <span
               aria-hidden
               className={`my-0.5 mr-3 w-1 shrink-0 self-stretch rounded-sm ${now ? "bg-alert" : free ? "bg-rule" : i.start ? "bg-ink" : "bg-bar"}`}
