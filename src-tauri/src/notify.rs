@@ -23,12 +23,15 @@ const SENT: &str = "alerts_sent";
 pub const TOLD: &str = "updates_told";
 
 /// What to show now, as title and text. Remembers it as shown first, so that a
-/// fault never shows it over and over.
+/// fault never shows it over and over. `tried` is whether the sites were really
+/// tried.
 #[cfg(desktop)]
-fn due(db: &Connection, now: DateTime<Utc>) -> Result<Vec<(String, String)>, Failure> {
-    let prefs: Prefs = crate::json_setting(db, PREFS)?;
+fn due(db: &Connection, tried: bool, now: DateTime<Utc>) -> Result<Vec<(String, String)>, Failure> {
+    let mut prefs: Prefs = crate::json_setting(db, PREFS)?;
+    prefs.signed_out &= alerts::quiet_until(&prefs, now).is_none();
     let saved = crate::read_saved(db)?;
-    due_of(db, &prefs, &saved, &plan(db, &prefs, &saved, now)?, now)
+    let old = background::not_read(&saved, false, now).filter(|_| tried);
+    due_of(db, &prefs, &saved, old, &plan(db, &prefs, &saved, now)?, now)
 }
 
 fn plan(db: &Connection, prefs: &Prefs, saved: &Saved, now: DateTime<Utc>) -> Result<Vec<Alert>, Failure> {
@@ -42,6 +45,7 @@ fn due_of(
     db: &Connection,
     prefs: &Prefs,
     saved: &Saved,
+    old: Option<(String, String)>,
     plan: &[Alert],
     now: DateTime<Utc>,
 ) -> Result<Vec<(String, String)>, Failure> {
@@ -49,7 +53,16 @@ fn due_of(
     let known: BTreeSet<String> = sent.iter().cloned().collect();
     let mut ready = alerts::ready(plan, &known, now);
     if prefs.signed_out {
-        ready.extend(alerts::signed_out(&background::signed_out(&saved.sources), &known, now));
+        let out = alerts::signed_out(&background::signed_out(&saved.sources), &known, now);
+        ready.extend(match (out, old) {
+            // One alert has room for both.
+            (Some(mut out), Some((not_read, _))) => {
+                out.body = not_read;
+                Some(out)
+            }
+            (None, Some((title, body))) => alerts::not_up_to_date(title, body, &known, now),
+            (out, None) => out,
+        });
     }
     if ready.is_empty() {
         return Ok(vec![]);
@@ -120,9 +133,10 @@ pub fn look(db: &Connection, now: DateTime<Utc>) -> Result<Look, Failure> {
         .min()
         .unwrap_or(now);
     let quiet = alerts::quiet_until(&prefs, now);
-    let out = prefs.signed_out && !background::signed_out(&saved.sources).is_empty();
+    let old = background::not_read(&saved, true, now);
+    let out = prefs.signed_out && (old.is_some() || !background::signed_out(&saved.sources).is_empty());
     prefs.signed_out &= quiet.is_none();
-    let mut show = due_of(db, &prefs, &saved, &plan, now)?;
+    let mut show = due_of(db, &prefs, &saved, old, &plan, now)?;
 
     // These come at any hour, so they wait here.
     let told: Option<DateTime<Utc>> = store::setting(db, TOLD)?.and_then(|t| t.parse().ok());
@@ -142,8 +156,8 @@ pub fn look(db: &Connection, now: DateTime<Utc>) -> Result<Look, Failure> {
 }
 
 #[cfg(desktop)]
-pub fn show_due(app: &AppHandle) -> Result<(), Failure> {
-    for (title, body) in due(&crate::database(app)?, Utc::now())? {
+pub fn show_due(app: &AppHandle, tried: bool) -> Result<(), Failure> {
+    for (title, body) in due(&crate::database(app)?, tried, Utc::now())? {
         show(app, title, body);
     }
     Ok(())
@@ -167,6 +181,9 @@ fn show(app: &AppHandle, title: String, body: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::check::{Check, Part, Trouble};
+    use crate::merge::testing::learn;
+    use crate::session::Problem;
     use crate::tests::*;
 
     #[test]
@@ -175,19 +192,19 @@ mod tests {
         check_all(&db, "2027-02-05T22:00:00Z");
         let now = |t: &str| t.parse().unwrap();
         // 4 hours before, and the one of two days before was slept through.
-        let shown = due(&db, now("2027-02-05T18:00:30Z")).unwrap();
+        let shown = due(&db, true, now("2027-02-05T18:00:30Z")).unwrap();
         assert!(
             shown.contains(&("A3 due today, 5:00 pm".into(), "CS 136".into())),
             "{shown:?}"
         );
         assert_eq!(shown.iter().filter(|(t, _)| t.starts_with("A3")).count(), 1);
-        assert_eq!(due(&db, now("2027-02-05T18:01:00Z")).unwrap(), []);
+        assert_eq!(due(&db, true, now("2027-02-05T18:01:00Z")).unwrap(), []);
     }
 
     #[test]
     fn a_phone_is_told_when_to_look_again() {
         let db = winter();
-        check_all(&db, "2027-02-05T22:00:00Z");
+        check_at(&db, "03", result(vec![learn("1", "A3", "2027-02-05T22:00:00Z")]));
         let at = |t: &str| t.parse::<DateTime<Utc>>().unwrap();
         // Two days before, then a day later, and then the summary of the day itself.
         let first = look(&db, at("2027-02-03T21:59:00Z")).unwrap();
@@ -263,7 +280,7 @@ mod tests {
         crate::note_failure(&db, crate::session::Problem::SignedOut).unwrap();
         let now = |t: &str| t.parse().unwrap();
         let said = |t| {
-            due(&db, now(t))
+            due(&db, true, now(t))
                 .unwrap()
                 .into_iter()
                 .map(|(t, _)| t)
@@ -278,6 +295,95 @@ mod tests {
         };
         crate::set_json(&db, PREFS, &quiet).unwrap();
         assert!(said("2027-02-03T18:00:00Z").is_empty());
+    }
+
+    /// Only what is said about the sites.
+    fn of_sites(shown: Vec<(String, String)>) -> Vec<(String, String)> {
+        let about = |t: &str| t.contains("not checked") || t.starts_with("Signed out");
+        shown.into_iter().filter(|(title, _)| about(title)).collect()
+    }
+
+    fn said(title: &str, body: &str) -> (String, String) {
+        (title.into(), body.into())
+    }
+
+    #[test]
+    fn sites_that_were_not_read_for_a_day_are_said_once_a_day() {
+        let db = winter();
+        // Read on Monday at 7 am.
+        check_all(&db, "2027-02-20T22:00:00Z");
+        let at = |t: &str, tried| of_sites(due(&db, tried, t.parse().unwrap()).unwrap());
+        assert_eq!(at("2027-02-03T18:00:00Z", true), [], "it was shut, and checks now");
+        crate::note_failure(&db, Problem::Down).unwrap();
+        let old = said("School not checked since Mon Feb 1", "LEARN: site down");
+        assert_eq!(at("2027-02-02T11:00:00Z", true), [], "not a day yet");
+        assert_eq!(at("2027-02-02T18:00:00Z", false), [], "it just woke up");
+        assert_eq!(at("2027-02-02T18:00:00Z", true), [old.clone()]);
+        assert_eq!(at("2027-02-02T22:00:00Z", true), []);
+        assert_eq!(at("2027-02-03T06:00:00Z", true), [], "quiet hours");
+        assert_eq!(at("2027-02-03T13:00:00Z", true), [old]);
+        crate::note_failure(&db, Problem::Offline).unwrap();
+        assert_eq!(
+            at("2027-02-04T18:00:00Z", true),
+            [said("School not checked since Mon Feb 1", "No connection")]
+        );
+        assert_eq!(at("2027-05-02T18:00:00Z", true), [], "the term is over");
+        let off = Prefs {
+            signed_out: false,
+            ..Prefs::default()
+        };
+        crate::set_json(&db, PREFS, &off).unwrap();
+        assert_eq!(at("2027-02-05T18:00:00Z", true), []);
+    }
+
+    #[test]
+    fn one_site_that_was_not_read_is_named() {
+        let db = winter();
+        let failing = |all: &[(Part, Problem)]| {
+            let problems = all.iter().map(|&(part, problem)| Trouble { part, problem }).collect();
+            Check {
+                problems,
+                ..result(vec![])
+            }
+        };
+        check_at(&db, "01", result(vec![]));
+        for day in ["02", "03"] {
+            check_at(&db, day, failing(&[(Part::Odyssey, Problem::Down)]));
+        }
+        let at = |t: &str| of_sites(due(&db, true, t.parse().unwrap()).unwrap());
+        assert_eq!(
+            at("2027-02-03T18:00:00Z"),
+            [said("Odyssey not checked since Mon Feb 1", "Site down")]
+        );
+        // One alert has room for both.
+        let both = [(Part::Odyssey, Problem::Down), (Part::Calendar, Problem::SignedOut)];
+        check_at(&db, "04", failing(&both));
+        assert_eq!(
+            at("2027-02-04T18:00:00Z"),
+            [said("Signed out of LEARN", "Odyssey not checked since Mon Feb 1")]
+        );
+        // The rest is only old because LEARN has to be read first.
+        check_at(&db, "05", failing(&[(Part::Calendar, Problem::SignedOut)]));
+        assert_eq!(
+            at("2027-02-08T18:00:00Z"),
+            [said("Signed out of LEARN", "Deadlines not up to date")]
+        );
+    }
+
+    #[test]
+    fn a_phone_says_when_its_dates_are_two_days_old() {
+        let db = winter();
+        check_all(&db, "2027-02-20T22:00:00Z");
+        let at = |t: &str| look(&db, t.parse().unwrap()).unwrap();
+        assert_eq!(of_sites(at("2027-02-02T18:00:00Z").show), []);
+        // The laptop is shut, so nothing failed. It waits for the morning.
+        let early = at("2027-02-03T12:30:00Z");
+        assert_eq!(of_sites(early.show), []);
+        assert_eq!(early.next, "2027-02-03T13:00:00Z".parse::<DateTime<Utc>>().unwrap());
+        let old = [said("School not checked since Mon Feb 1", "Deadlines not up to date")];
+        assert_eq!(of_sites(at("2027-02-03T13:00:00Z").show), old);
+        assert_eq!(of_sites(at("2027-02-03T18:00:00Z").show), []);
+        assert_eq!(of_sites(at("2027-02-04T18:00:00Z").show), old);
     }
 
     #[test]

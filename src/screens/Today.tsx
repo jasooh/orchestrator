@@ -11,12 +11,12 @@ import { Name, Tick } from "../parts/Tick.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { phone } from "../phone.ts";
 import { useDays, useEntries, usePlanner } from "../state.tsx";
-import { examName, needsDate, place, updateText, worth } from "../words.ts";
+import { examName, needsDate, oldSites, place, updateText, worth } from "../words.ts";
 
 const FEW = 5;
 
 export const Today = () => {
-  const { saved, now, signIn, signingIn, nextTerm, setup } = usePlanner();
+  const { saved, now, signIn, signingIn, nextTerm, setup, check, checking } = usePlanner();
   const { dated } = useEntries();
   const [all, setAll] = useState(false);
   // What was ticked just now stays where it is, to be seen and taken back.
@@ -34,7 +34,8 @@ export const Today = () => {
   const later = open.filter((e) => e.when!.day > week);
   const mustDo = dated.filter((e) => !e.test && (e.when!.day === now.day || (e.when!.day < now.day && (!e.done || ticked.includes(e.id)))));
   const left = mustDo.filter((e) => !e.done).length;
-  const out = saved.sources.filter((s) => s.problem === "SignedOut");
+  const out = saved.sources.filter((s) => s.problem === "SignedOut"),
+    old = oldSites(saved, now);
 
   const exam = dated.find((e) => e.test && !over(e.when!, now));
   const today = useDays(now.day, now.day)?.[0].items ?? [];
@@ -85,7 +86,7 @@ export const Today = () => {
         </div>
       </section>
 
-      {(soon.length > 0 || out.length > 0 || nextTerm) && (
+      {(soon.length > 0 || out.length > 0 || old.length > 0 || nextTerm) && (
         <section aria-label="To do" className="mt-[26px] phone:mt-5">
           <h2 className="head mb-2">To do</h2>
           {soon.map((e) => {
@@ -130,6 +131,21 @@ export const Today = () => {
                 <Button size="small" disabled={!!signingIn} onClick={() => void signIn(s.site)}>
                   Sign in
                 </Button>
+              )}
+            </div>
+          ))}
+          {old.map((s) => (
+            <div key={s.name} className="mb-1 flex min-h-[52px] items-center rounded bg-row py-1 pr-2 pl-[47px] phone:pl-[51px]">
+              <div className="min-w-0 flex-1">
+                <span className="block font-semibold">{s.name}</span>
+                <span className={`block text-[14px] ${s.problem ? "text-alert" : "text-mid"}`}>{s.text}</span>
+              </div>
+              {!phone ? (
+                <Button size="small" disabled={!!checking} onClick={() => void check()}>
+                  Refresh
+                </Button>
+              ) : (
+                !s.problem && <span className="px-1 text-mid">On laptop</span>
               )}
             </div>
           ))}

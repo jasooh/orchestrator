@@ -1570,7 +1570,7 @@ mod tests {
     }
 
     /// A check of CS 136 that found this in LEARN.
-    fn result(deadlines: Vec<types::Deadline>) -> Check {
+    pub fn result(deadlines: Vec<types::Deadline>) -> Check {
         Check {
             deadlines,
             outlines: vec![],
@@ -1965,7 +1965,7 @@ mod tests {
         }
     }
 
-    fn check_at(db: &Connection, day: &str, found: Check) -> Checked {
+    pub fn check_at(db: &Connection, day: &str, found: Check) -> Checked {
         let now = format!("2027-02-{day}T12:00:00Z").parse().unwrap();
         keep(db, term("1271"), &user("1"), found, now, true).unwrap()
     }

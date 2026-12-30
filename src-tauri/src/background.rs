@@ -1,15 +1,63 @@
 //! Checks and alerts without being asked.
 
-use crate::found;
+use chrono::{DateTime, TimeDelta, Utc};
+use planner_core::alerts::OLD;
+
+use crate::found::{SourceState, LEARN};
 use crate::session::Problem;
+use crate::Saved;
 
 #[cfg(desktop)]
 pub use laptop::*;
 
+fn is_out(s: &SourceState) -> bool {
+    s.problem == Some(Problem::SignedOut)
+}
+
 /// The sites that need you to sign in again.
-pub fn signed_out(sources: &[found::SourceState]) -> Vec<&str> {
-    let out = sources.iter().filter(|s| s.problem == Some(Problem::SignedOut));
-    out.map(|s| s.site.as_str()).collect()
+pub fn signed_out(sources: &[SourceState]) -> Vec<&str> {
+    sources.iter().filter(|s| is_out(s)).map(|s| s.site.as_str()).collect()
+}
+
+/// Whether sites weren't read for too long while the term is on: which and
+/// since when, and why. This computer has tried and failed, while a phone can
+/// only see how old it all is.
+pub fn not_read(saved: &Saved, phone: bool, now: DateTime<Utc>) -> Option<(String, String)> {
+    let here = |t: DateTime<Utc>| t.with_timezone(&chrono_tz::America::Toronto).date_naive();
+    let on = saved.span.as_ref()?;
+    if !(on.first..=on.last).contains(&here(now)) {
+        return None;
+    }
+    let most = TimeDelta::days(if phone { 2 } else { 1 });
+    let others: Vec<&SourceState> = saved.sources.iter().filter(|s| !is_out(s)).collect();
+    let mut old = others.clone();
+    // One that was never read has no date, but then it has a problem.
+    old.retain(|s| s.checked.is_none_or(|at| now - at > most));
+    // Without LEARN none of the others is read, and that is said already.
+    let all = old.len() == others.len() && !saved.sources.iter().any(|s| is_out(s) && s.site == LEARN);
+    if !all {
+        old.retain(|s| s.problem.is_some());
+    }
+    let failed = old.iter().find_map(|s| s.problem.map(|p| (s, p)));
+    if old.is_empty() || (failed.is_none() && !phone) {
+        return None;
+    }
+    let one = all && old.len() > 1;
+    let names: Vec<&str> = old.iter().map(|s| s.site.as_str()).collect();
+    let since = old.iter().filter_map(|s| s.checked).min();
+    let since = since.map(|t| here(t).format(" since %a %b %-d").to_string());
+    let title = format!(
+        "{} not checked{}",
+        if one { "School".into() } else { names.join(", ") },
+        since.unwrap_or_default()
+    );
+    let why = match failed {
+        Some((_, Problem::Offline)) => Problem::Offline.words().into(),
+        Some((s, p)) if one => format!("{}: {}", s.site, p.words().to_lowercase()),
+        Some((_, p)) if old.len() == 1 => p.words().into(),
+        _ => OLD.into(),
+    };
+    Some((title, why))
 }
 
 /// A phone doesn't check, and is woken for its alerts.
@@ -44,6 +92,12 @@ mod laptop {
             self.last = Some(now);
         }
 
+        /// A Mac that just woke has no network for a moment, which says nothing
+        /// about the sites.
+        pub fn really_tried(&self) -> bool {
+            self.failed == 0 || self.failed > 2
+        }
+
         pub fn should_check(&self, now: DateTime<Utc>) -> bool {
             let wait = match self.failed {
                 0 => EVERY,
@@ -75,7 +129,7 @@ mod laptop {
                 }
             }
             // A fault here has nowhere to be shown, and is tried again.
-            let _ = notify::show_due(&app);
+            let _ = notify::show_due(&app, pace.really_tried());
             tokio::time::sleep(Duration::from_secs(30)).await;
         }
     }
@@ -126,10 +180,11 @@ mod tests {
             pace.tried(now, Some(Problem::Offline));
             let at = |m| pace.should_check(now + TimeDelta::minutes(m));
             assert!(at(wait) && !at(wait - 1), "{wait}");
+            assert_eq!(pace.really_tried(), wait == 15);
         }
         for other in [None, Some(Problem::SignedOut)] {
             pace.tried(now, other);
-            assert!(!pace.should_check(now + TimeDelta::minutes(15)));
+            assert!(!pace.should_check(now + TimeDelta::minutes(15)) && pace.really_tried());
         }
     }
 

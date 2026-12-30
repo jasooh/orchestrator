@@ -61,6 +61,37 @@ test("a signed-out site is something to do", async () => {
   assert.deepEqual(calls, [["sign_in", { site: "crowdmark" }]]);
 });
 
+const down = () => ({ ...semester(), problems: [{ part: "Assignments", problem: "Down" }] });
+/** What To do says of the sites. */
+const siteRows = async (now: string | undefined, phone: boolean) => {
+  const { page, wrong } = await bench.open({ now, phone });
+  await page.getByRole("heading", { name: "Next 7 days" }).waitFor();
+  await page.waitForTimeout(100);
+  const rows = page.getByRole("region", { name: "To do" }).locator("div.bg-row", { hasText: "ast checked" });
+  const text = (await rows.allInnerTexts()).map((t) => t.split("\n").filter(Boolean).join(" | "));
+  assert.deepEqual(wrong, []);
+  await page.context().close();
+  return text;
+};
+
+test("a site that wasn't read for a day is said", async () => {
+  await bench.seed(semester(), down(), down());
+  assert.deepEqual(await siteRows(undefined, false), ["LEARN | Site down, last checked Tue 2 | Refresh"]);
+  assert.deepEqual(await siteRows(undefined, true), ["LEARN | Site down, last checked Tue 2"]);
+  // Within a day it is no news yet.
+  await bench.seed(semester(), down());
+  assert.deepEqual(await siteRows(undefined, false), []);
+});
+
+test("if nothing was read for a day it is said once", async () => {
+  await bench.seed(semester());
+  assert.deepEqual(await siteRows("2027-02-05T14:00:00-05:00", false), []);
+  assert.deepEqual(await siteRows("2027-02-06T14:20:00-05:00", false), ["School | Last checked Thu 4 | Refresh"]);
+  assert.deepEqual(await siteRows("2027-02-06T14:20:00-05:00", true), ["School | Last checked Thu 4 | On laptop"]);
+  // The term is over.
+  assert.deepEqual(await siteRows("2027-05-02T12:00:00-04:00", false), []);
+});
+
 test("the next exam", async () => {
   await bench.seed(semester());
   const panel = async (now?: string) => {

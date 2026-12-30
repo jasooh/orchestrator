@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, siteNames, type Before, type Prefs, type Site } from "../api.ts";
+import { api, problems, siteNames, type Before, type Prefs, type Site } from "../api.ts";
 import { Button } from "../components/ui/button.tsx";
 import { Dialog } from "../components/ui/dialog.tsx";
 import { Slider } from "../components/ui/slider.tsx";
@@ -313,8 +313,10 @@ const Panel = ({ login, setLogin }: { login: boolean; setLogin: (on: boolean) =>
   const [pin, setPin] = useState(false);
   const [changing, setChanging] = useState(false);
   useEffect(() => void money.lock().then((l) => setPin(l.pin)), []);
-  const checked = saved.last_checked;
-  const next = checked && inWaterloo(new Date(Date.parse(checked) + 4 * 3600_000));
+  // That of the site that waits the longest.
+  const checked = saved.sources.flatMap((s) => s.checked ?? []).sort()[0];
+  const last = saved.last_checked;
+  const next = last && inWaterloo(new Date(Date.parse(last) + 4 * 3600_000));
   const sites: Site[] = ["LEARN", "Outline", "Odyssey", "Crowdmark"];
   return (
     <>
@@ -328,6 +330,11 @@ const Panel = ({ login, setLogin }: { login: boolean; setLogin: (on: boolean) =>
         {sites.map((site) => {
           const s = saved.sources.find((x) => x.site === site);
           const out = s?.problem === "SignedOut" || !s;
+          const state = s?.problem ? (
+            <span className="text-alert">{problems[s.problem]}</span>
+          ) : (
+            <span className="font-semibold">Connected</span>
+          );
           return (
             <div key={site} className="flex min-h-[46px] items-center border-t border-rule">
               <span className="flex-1 font-semibold">
@@ -335,13 +342,13 @@ const Panel = ({ login, setLogin }: { login: boolean; setLogin: (on: boolean) =>
                 {s && out && <span className="block text-[14px] font-normal text-alert">Expired</span>}
               </span>
               {phone ? (
-                !out && <span className="font-semibold">Connected</span>
+                !out && state
               ) : out ? (
                 <Button variant="solid" size="small" className="my-1.5" disabled={!!signingIn} onClick={() => void signIn(site)}>
                   Sign in
                 </Button>
               ) : (
-                <span className="font-semibold">Connected</span>
+                state
               )}
             </div>
           );

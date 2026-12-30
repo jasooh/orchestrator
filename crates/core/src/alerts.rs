@@ -375,15 +375,24 @@ pub fn together(ready: Vec<Alert>) -> Vec<(String, String)> {
 
 /// Says it once a day.
 pub fn signed_out(sites: &[&str], sent: &BTreeSet<String>, now: DateTime<Utc>) -> Option<Alert> {
+    let title = (!sites.is_empty()).then(|| format!("Signed out of {}", sites.join(", ")));
+    not_up_to_date(title?, OLD.into(), sent, now)
+}
+
+pub const OLD: &str = "Deadlines not up to date";
+
+/// Whatever keeps the dates from being up to date is said once a day for all
+/// of it.
+pub fn not_up_to_date(title: String, body: String, sent: &BTreeSet<String>, now: DateTime<Utc>) -> Option<Alert> {
     let id = format!("signed out/{}", local(now).date());
-    (!sites.is_empty() && !sent.contains(&id)).then(|| Alert {
+    (!sent.contains(&id)).then(|| Alert {
         id,
         about: "signed out".into(),
         name: String::new(),
         at: now,
         until: now + TimeDelta::hours(1),
-        title: format!("Signed out of {}", sites.join(", ")),
-        body: "Deadlines not up to date".into(),
+        title,
+        body,
         due: None,
     })
 }
