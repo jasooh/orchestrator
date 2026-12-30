@@ -10,12 +10,22 @@ use serde::Serialize;
 use crate::money::*;
 use crate::term::Term;
 
-/// How many terms are looked ahead, with this one.
+mod ahead;
+mod paydays;
+use ahead::{least, part_of, paydays_before, Ahead, Cards, Pace, Tuition, Walk, Way};
+use paydays::{before, following, Now, Pays, Slots};
+
+/// How many terms are shown, with this one.
 const TERMS: usize = 5;
-/// Bills this late are asked about. Older ones are taken as paid.
-const LATE: i64 = 30;
-/// After this many months a debt counts as never paid off.
-const NEVER: usize = 600;
+/// So many are looked ahead to see the end of a debt, and so many if that isn't
+/// enough.
+const FAR: usize = 36;
+const FARTHER: usize = 150;
+/// Bills and paydays this late are asked about. Older ones are taken as done.
+const LATE: u64 = 30;
+/// A term is asked about this many days before it starts, while its tuition
+/// isn't due yet.
+const SOON: i64 = 35;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct View {
@@ -23,11 +33,19 @@ pub struct View {
     pub payday: NaiveDate,
     /// Whether a payday was typed. Otherwise it is guessed.
     pub payday_known: bool,
+    /// What is left has to last until then. Today, if its pay isn't there yet.
+    pub until: NaiveDate,
     pub chequing: Cents,
-    /// Bills and card minimums before the next payday.
+    /// The last day that this is certain for. `None` without an account.
+    pub known: Option<NaiveDate>,
+    /// Bills and card minimums before that day.
     pub due: Cents,
-    /// Goals and the emergency fund, as far as they are in the chequing account.
+    /// What else in the chequing account isn't for spending: a payday's shares
+    /// that weren't moved yet, what was bought with a card, and what has to last
+    /// until there is pay again.
     pub aside: Cents,
+    /// What that is.
+    pub set: Vec<(String, Cents)>,
     pub left: Cents,
     pub forecast: Vec<(NaiveDate, Cents)>,
     pub coming: Vec<Coming>,
@@ -73,13 +91,22 @@ pub struct Held {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Coming {
-    /// Names the bill or card, for ticking it off. `None` for income.
+    /// Names what it is, for ticking it off. `None` before its day.
     pub what: Option<String>,
     pub name: String,
     pub day: NaiveDate,
     /// Negative if it goes out.
     pub cents: Cents,
     pub late: bool,
+}
+
+/// Money that is missing in a term.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Short {
+    pub term: String,
+    pub cents: Cents,
+    /// Only because its pay or OSAP isn't sure.
+    pub unsure: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -131,7 +158,7 @@ pub struct TermView {
     /// Money that is missing in this term.
     pub short: Cents,
     /// The first term from here on that money is missing in.
-    pub ahead: Option<(String, Cents)>,
+    pub ahead: Option<Short>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -141,9 +168,11 @@ pub struct Point {
     pub debt: Cents,
 }
 
-/// Where the money of each payday goes.
+/// Where the money goes on the next payday.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Payday {
+    /// What is there before.
+    pub chequing: Cents,
     pub pay: Cents,
     pub from_savings: Cents,
     pub bills: Cents,
@@ -151,6 +180,8 @@ pub struct Payday {
     pub cards: Cents,
     pub emergency: Cents,
     pub goals: Cents,
+    /// For what comes after the payday after it.
+    pub later: Cents,
     pub left: Cents,
 }
 
@@ -161,9 +192,13 @@ pub struct Needed {
     pub by: NaiveDate,
     pub total: Cents,
     pub saved: Cents,
+    /// On so many paydays, each.
+    pub paydays: usize,
     pub each: Cents,
     /// Name, saved and needed.
     pub parts: Vec<(String, Cents, Cents)>,
+    /// A term of them that no tuition was typed for.
+    pub unset: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -182,14 +217,30 @@ pub struct GoalView {
 pub struct Debt {
     pub now: Cents,
     pub most: Cents,
-    /// To pay each month.
+    /// To pay each month of a work and of a study term.
     pub work: Cents,
     pub study: Cents,
+    /// Whether they were chosen. Otherwise it is all that is left in a work term,
+    /// and the minimums in others.
+    pub chosen: (bool, bool),
+    /// The most that can be paid each month of this work term, or of the next.
+    pub can: Option<Cents>,
+    pub graduation: Option<Graduation>,
     pub planned: Payoff,
     pub minimum: Payoff,
     /// The first day of the month that `cards` is about.
     pub month: NaiveDate,
     pub cards: Vec<CardMonth>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Graduation {
+    pub code: String,
+    pub name: String,
+    /// Still owed then.
+    pub owed: Cents,
+    /// To pay each month of the work terms, to owe nothing then.
+    pub needed: Option<Cents>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -199,6 +250,7 @@ pub struct Payoff {
     pub free: Option<NaiveDate>,
     pub months: usize,
     pub interest: Cents,
+    /// In days from today, with how much of the last payment was needed.
     #[serde(skip)]
     exact: f64,
 }
@@ -228,14 +280,51 @@ pub struct Books {
     basics: Basics,
 }
 
+/// A term, and whether it was planned or is only guessed.
+#[derive(Debug, Clone)]
+struct Planned {
+    term: Term,
+    plan: TermPlan,
+    typed: bool,
+}
+
+impl Planned {
+    /// When its tuition has to be paid.
+    fn tuition_day(&self) -> NaiveDate {
+        self.plan.tuition_due.unwrap_or(self.term.first())
+    }
+}
+
+/// How it is, and how it goes on.
+struct Picture {
+    plans: Vec<Planned>,
+    slots: Slots,
+    now: Now,
+    /// With only what is sure, to see what is missing.
+    sure: Walk,
+    /// With everything that was typed, to see when the debt is gone.
+    hoped: Walk,
+}
+
 /// A month's amount as that of one payday, of which a year has 26.
 fn a_payday(monthly: Cents) -> Cents {
     (monthly * 12 + 25).div_euclid(26)
+}
+fn a_month(each: Cents) -> Cents {
+    each * 26 / 12
 }
 
 fn share(rest: Cents, among: usize) -> Cents {
     let among = among.max(1) as i64;
     (rest.max(0) + among - 1) / among
+}
+
+/// Nobody moves cents.
+fn dollars(cents: Cents) -> Cents {
+    cents.div_euclid(100) * 100
+}
+fn dollars_up(cents: Cents) -> Cents {
+    dollars(cents + 99)
 }
 
 /// One on a weekend is paid on the Friday before.
@@ -247,74 +336,9 @@ fn workday(day: NaiveDate) -> NaiveDate {
     }
 }
 
-#[derive(Clone, Copy)]
-struct Card {
-    id: i64,
-    owed: Cents,
-    rate: i64,
-    minimum: Cents,
-}
-
-/// One month of interest and payments: every minimum, and the rest of `total`
-/// on the highest rate. Gives the interest and what was paid.
-fn month(cards: &mut [Card], total: Cents) -> (Cents, Cents) {
-    let (mut interest, mut paid) = (0, 0);
-    for c in cards.iter_mut() {
-        let i = (c.owed * c.rate + 60_000) / 120_000;
-        c.owed += i;
-        interest += i;
-        let p = c.minimum.min(c.owed);
-        c.owed -= p;
-        paid += p;
-    }
-    let mut extra = (total - paid).max(0);
-    let mut order: Vec<usize> = (0..cards.len()).collect();
-    order.sort_by_key(|&n| std::cmp::Reverse(cards[n].rate));
-    for n in order {
-        let p = extra.min(cards[n].owed);
-        cards[n].owed -= p;
-        extra -= p;
-        paid += p;
-    }
-    (interest, paid)
-}
-
-fn owed(cards: &[Card]) -> Cents {
-    cards.iter().map(|c| c.owed).sum()
-}
-
 fn months_from(today: NaiveDate) -> impl Iterator<Item = NaiveDate> {
     let first = in_month(today, 1);
     (0..).map(move |n| first + Months::new(n))
-}
-
-fn payoff(mut cards: Vec<Card>, today: NaiveDate, total: impl Fn(NaiveDate) -> Cents) -> Payoff {
-    let mut p = Payoff {
-        curve: vec![(today, owed(&cards))],
-        ..Payoff::default()
-    };
-    for (n, first) in months_from(today).take(NEVER).enumerate() {
-        let before = owed(&cards);
-        if before == 0 {
-            break;
-        }
-        let end = first + Months::new(1);
-        let most = total(first);
-        let (interest, paid) = month(&mut cards, most);
-        p.interest += interest;
-        p.months = n + 1;
-        p.curve.push((end, owed(&cards)));
-        if owed(&cards) == 0 {
-            p.free = Some(end);
-            // How much of the last month's payment was needed.
-            let could = most.max(cards.iter().map(|c| c.minimum).sum()).max(1);
-            p.exact = n as f64 + (paid as f64 / could as f64).min(1.0);
-        }
-    }
-    if p.free.is_none() && p.months > 0 {
-        p.curve.truncate(61);
-    }
-    p
 }
 
 const BILL: &str = "Bill due";
@@ -324,14 +348,6 @@ pub enum Say {
     Bill,
     Trial,
     Purchase,
-}
-
-struct Due {
-    what: String,
-    name: String,
-    day: NaiveDate,
-    cents: Cents,
-    paid: bool,
 }
 
 impl Books {
@@ -352,6 +368,8 @@ impl Books {
                 emergency_goal: 0,
                 work: None,
                 study: None,
+                graduation: None,
+                put: None,
             }),
         })
     }
@@ -365,126 +383,50 @@ impl Books {
         of.map(|a| self.balance(a)).sum()
     }
 
-    fn cards(&self) -> Vec<Card> {
+    fn cards(&self) -> Cards {
         let cards = self.accounts.iter().filter(|a| a.kind == Kind::Card);
-        cards
-            .map(|a| Card {
-                id: a.id,
-                owed: (-self.balance(a)).max(0),
-                rate: a.rate,
-                minimum: a.minimum,
-            })
-            .collect()
-    }
-
-    /// Paydays after one day, up to and with another.
-    fn paydays(&self, after: NaiveDate, to: NaiveDate) -> Vec<NaiveDate> {
-        let one = self.basics.payday.unwrap_or_else(|| {
-            let first = Term::at(noon(after)).first();
-            // The first Friday of the term.
-            first + Days::new((11 - u64::from(first.weekday().num_days_from_monday())) % 7)
-        });
-        // Up to two days are lost to a weekend, so one more is looked at.
-        // None come before the one that was typed.
-        let start = one + chrono::TimeDelta::days((after - one).num_days().div_euclid(14).max(0) * 14);
-        (0..)
-            .map(|n| workday(start + Days::new(14 * n)))
-            .take_while(|d| *d <= to)
-            .filter(|d| *d > after)
-            .collect()
-    }
-
-    fn next_payday(&self, today: NaiveDate) -> NaiveDate {
-        let typed = self.basics.payday.unwrap_or(today);
-        self.paydays(today, today.max(typed) + Days::new(20))[0]
-    }
-
-    /// Bills and card payments that are due in some days, paid or not.
-    fn dues(&self, from: NaiveDate, to: NaiveDate) -> Vec<Due> {
-        let mut all = vec![];
-        let typed_on = chequing(&self.accounts).map(|a| a.on);
-        let ticked = |what: &str, day| {
-            self.entries
-                .iter()
-                .any(|e| e.pays.as_ref().is_some_and(|p| p.0 == what && p.1 == day))
+        let card = |a: &Account| ahead::Card {
+            id: a.id,
+            owed: (-self.balance(a)).max(0),
+            rate: a.rate,
+            minimum: a.minimum,
+            due: a.due,
+            accrued: 0,
         };
-        for bill in &self.bills {
-            let r = bill.read();
-            let what = format!("bill {}", bill.id);
-            for day in bill.days(from.max(bill.typed), to) {
-                // A balance typed later has it already.
-                let settled = typed_on.is_some_and(|on| day < on);
-                let seen = || {
-                    self.entries.iter().any(|e| {
-                        e.bank && spent(e) && called(&key(&e.name), &r.title) && (e.day - day).num_days().abs() <= 5
-                    })
-                };
-                all.push(Due {
-                    paid: settled || ticked(&what, day) || seen(),
-                    what: what.clone(),
-                    name: r.title.clone(),
-                    day,
-                    cents: r.cents.unwrap_or_default(),
-                });
-            }
-        }
-        for a in self.accounts.iter().filter(|a| a.kind == Kind::Card && a.minimum > 0) {
-            let now = (-self.balance(a)).max(0);
-            let what = format!("card {}", a.id);
-            let days = months_from(from).map(|m| in_month(m, a.due));
-            for day in days.take_while(|d| *d <= to).filter(|d| *d >= from) {
-                let since = |e: &&Entry| {
-                    e.account == Some(a.id) && e.cents > 0 && e.day <= day && (day - e.day).num_days() < 25
-                };
-                let sent: Cents = self.entries.iter().filter(since).map(|e| e.cents).sum();
-                let paid = day < a.on || ticked(&what, day) || sent >= a.minimum;
-                if now == 0 && !paid {
-                    continue;
-                }
-                all.push(Due {
-                    paid,
-                    what: what.clone(),
-                    name: a.name.clone(),
-                    day,
-                    cents: a.minimum.min(now),
-                });
-            }
-        }
-        all.sort_by_key(|d| d.day);
-        all
+        Cards(cards.map(card).collect())
     }
 
-    fn unpaid(&self, today: NaiveDate, to: NaiveDate) -> Vec<Due> {
-        let mut dues = self.dues(today - Days::new(LATE as u64), to);
-        dues.retain(|d| !d.paid);
-        dues
-    }
-
-    /// Each term from this one on, and whether it was planned. Others are
-    /// guessed: work after study, and what the last such term cost.
-    fn plans(&self, today: NaiveDate, count: usize) -> Vec<(Term, TermPlan, bool)> {
+    /// Each term from this one on. Those that weren't planned are guessed: work
+    /// after study, and what the last such term cost. After graduation it is all
+    /// work.
+    fn plans(&self, today: NaiveDate, count: usize) -> Vec<Planned> {
         let mut term = Term::at(noon(today));
-        let mut all: Vec<(Term, TermPlan, bool)> = vec![];
+        let mut last = self.typed(before(term)).map(|p| p.doing);
+        let mut all: Vec<Planned> = vec![];
         for _ in 0..count {
             let id: i64 = term.code().parse().expect("a number");
-            let plan = match self.terms.iter().find(|p| p.id == id) {
-                Some(p) => (p.clone(), true),
-                None => {
-                    let doing = match all.last().map(|(_, p, _)| p.doing) {
-                        Some(Doing::Study) => Doing::Work,
-                        _ => Doing::Study,
-                    };
-                    let mut new = unplanned(term, doing);
-                    let before = |p: &&TermPlan| p.doing == doing && p.id < id;
-                    if let Some(like) = self.terms.iter().filter(before).max_by_key(|p| p.id) {
-                        (new.tuition, new.rent, new.rent_mine) = (like.tuition, like.rent, like.rent_mine);
-                        (new.osap, new.pay) = (like.osap, like.pay);
-                    }
-                    (new, false)
+            let there = self.typed(term);
+            let plan = there.cloned().unwrap_or_else(|| {
+                let doing = match last {
+                    _ if self.basics.graduation.is_some_and(|g| id > g) => Doing::Work,
+                    Some(Doing::Study) => Doing::Work,
+                    _ => Doing::Study,
+                };
+                let mut new = unplanned(term, doing);
+                let earlier = |p: &&TermPlan| p.doing == doing && p.id < id;
+                if let Some(like) = self.terms.iter().filter(earlier).max_by_key(|p| p.id) {
+                    (new.tuition, new.rent, new.rent_mine) = (like.tuition, like.rent, like.rent_mine);
+                    (new.osap, new.pay) = (like.osap, like.pay);
                 }
-            };
-            all.push((term, plan.0, plan.1));
-            term = Term::at(noon(term.last() + Days::new(1)));
+                new
+            });
+            last = Some(plan.doing);
+            all.push(Planned {
+                term,
+                plan,
+                typed: there.is_some(),
+            });
+            term = following(term);
         }
         all
     }
@@ -505,90 +447,124 @@ impl Books {
         self.lines.iter().map(|l| l.monthly).sum()
     }
 
-    /// What a month costs, without cards.
-    fn living(&self, plan: &TermPlan) -> Cents {
-        let rent = if plan.rent_mine { plan.rent } else { 0 };
-        self.monthly_bills() + self.budget() + rent
-    }
-
+    /// What is saved for terms, and what of goals and emergencies isn't in
+    /// savings.
     fn savings(&self) -> (Cents, Cents) {
         let kept = self.basics.emergency + self.goals.iter().map(|g| g.saved).sum::<Cents>();
         let there = self.total(Kind::Savings);
         ((there - kept).max(0), (kept - there.max(0)).max(0))
     }
 
+    /// Whether money can be moved to savings.
+    fn saves(&self) -> bool {
+        let there = |kind| self.accounts.iter().any(|a| a.kind == kind);
+        there(Kind::Savings) && there(Kind::Chequing)
+    }
+
+    fn way(&self, hoped: bool) -> Way {
+        let pace = Pace {
+            work: self.basics.work,
+            study: self.basics.study,
+        };
+        Way { pace, hoped }
+    }
+
+    /// What is left of each tuition after OSAP and what was paid already.
+    fn tuition(&self, plans: &[Planned], today: NaiveDate, hoped: bool) -> Tuition {
+        let left = |p: &Planned| {
+            let (t, day) = (&p.plan, p.tuition_day());
+            if t.doing != Doing::Study || t.tuition_paid {
+                return (day, 0);
+            }
+            let left = t.tuition - if t.osap_sure || hoped { t.osap } else { 0 };
+            if left <= 0 {
+                // What is over comes when the term begins. After that it is there.
+                let first = p.term.first();
+                return (first, if first > today { left } else { 0 });
+            }
+            let days = day - Days::new(60)..day + Days::new(60);
+            let mine = |e: &&Entry| e.category.as_deref() == Some(TUITION) && days.contains(&e.day);
+            let paid = -self.entries.iter().filter(mine).map(|e| e.cents).sum::<Cents>();
+            (day, (left - paid.max(0)).max(0))
+        };
+        plans.iter().map(left).collect()
+    }
+
+    fn picture(&self, today: NaiveDate) -> Picture {
+        let owes = self.cards().owed() > 0;
+        let mut most = if owes { FAR } else { TERMS };
+        loop {
+            let plans = self.plans(today, most);
+            let slots = self.slots(today, &plans);
+            let (sure, hoped) = (self.way(false), self.way(true));
+            let now = self.now(today, &slots, &self.tuition(&plans, today, false), sure);
+            let hoped = self.walk(today, &plans, &slots.all, &now.purse, hoped, true);
+            if hoped.debt.free.is_none() && now.purse.cards.owed() > 0 && most < FARTHER {
+                most = FARTHER;
+                continue;
+            }
+            let sure = self.walk(today, &plans, &slots.all, &now.purse, sure, false);
+            return Picture {
+                plans,
+                slots,
+                now,
+                sure,
+                hoped,
+            };
+        }
+    }
+
     pub fn view(&self, today: NaiveDate) -> View {
-        let payday = self.next_payday(today);
+        let p = self.picture(today);
+        let slot = &p.slots.all[0];
+        let next = p.slots.all[1..].iter().find(|s| s.day > today).expect("terms ahead");
+        let payday = next.day;
         let cards = self.cards();
-        let minimums: Cents = cards.iter().map(|c| c.minimum.min(c.owed)).sum();
-        let (savings, aside) = self.savings();
-        let plans = self.plans(today, TERMS);
-        let (this, plan) = (plans[0].0, &plans[0].1);
-        let next_study = self.needed(&plans, savings, minimums, today);
+        let account = chequing(&self.accounts);
+        let (chequing, now) = (self.total(Kind::Chequing), &p.now);
 
-        let work = self.basics.work.unwrap_or_else(|| {
-            let of = plans.iter().position(|p| p.1.doing == Doing::Work);
-            let spare = of.map_or(0, |n| {
-                let left = self.run(&plans, n, minimums).map_or(0, |(run, need)| {
-                    let have = if n == 0 { savings } else { 0 };
-                    share(
-                        need - have,
-                        months_between(today.max(plans[n].0.first()), plans[run].0.first()),
-                    )
-                });
-                income(&plans[n].1) - self.living(&plans[n].1) - minimums - left
-            });
-            minimums + spare.max(0)
-        });
-        let work = work.max(minimums);
-        let study = self.basics.study.unwrap_or(minimums).max(minimums);
-        let (terms, curve) = self.ahead(&plans, cards.clone(), savings, (work, study), today);
+        let goals: Vec<GoalView> = self.goals.iter().map(|g| self.goal(g, today)).collect();
+        let each = self.each(&p, goals.iter().filter_map(|g| g.each).sum());
 
-        let goals: Vec<GoalView> = self
-            .goals
-            .iter()
-            .map(|g| {
-                let r = g.read();
-                let each = r
-                    .cents
-                    .zip(r.by)
-                    .map(|(cents, by)| share(cents - g.saved, self.paydays(today, by).len()));
-                GoalView {
-                    id: g.id,
-                    text: g.text.clone(),
-                    title: r.title,
-                    cents: r.cents,
-                    by: r.by,
-                    saved: g.saved,
-                    each,
-                }
-            })
-            .collect();
-        let goal_share: Cents = goals.iter().filter_map(|g| g.each).sum();
-        let each = self.each(
-            plan,
-            savings,
-            minimums,
-            next_study.as_ref(),
-            work,
-            owed(&cards) > 0,
-            goal_share,
-        );
-
-        let unpaid = self.unpaid(today, payday - Days::new(1));
-        let chequing = self.total(Kind::Chequing);
-        let due: Cents = unpaid.iter().map(|d| d.cents).sum();
-        let mut coming: Vec<Coming> = unpaid
-            .iter()
-            .map(|d| Coming {
-                what: Some(d.what.clone()),
-                name: d.name.clone(),
-                day: d.day,
-                cents: -d.cents,
-                late: d.day < today,
-            })
-            .collect();
-        for (name, cents) in [("Pay", each.pay), ("From savings", each.from_savings)] {
+        let pay = |(day, cents): &(NaiveDate, Cents)| Coming {
+            what: Some(PAY.into()),
+            name: "Pay".into(),
+            day: *day,
+            cents: *cents,
+            late: *day < today,
+        };
+        let due = |d: &paydays::Due| Coming {
+            what: Some(d.what.clone()),
+            name: d.name.clone(),
+            day: d.day,
+            cents: -d.costs(&now.cards),
+            late: d.day < today,
+        };
+        let fees = |(p, (day, cents)): (&Planned, &(NaiveDate, Cents))| Coming {
+            what: Some(format!("{FEES} {}", p.plan.id)),
+            name: TUITION.into(),
+            day: *day,
+            cents: -cents,
+            late: *day < today,
+        };
+        let mut coming: Vec<Coming> = p.slots.waits.iter().map(pay).collect();
+        coming.extend(now.rows.iter().cloned());
+        // Those of a week are there on the day before the payday too.
+        let week = today + Days::new(7);
+        let dues = p.slots.all.iter().flat_map(|s| &s.dues);
+        let soon = |day: NaiveDate| day < payday || day <= week;
+        // A card that is paid off by what is to be paid on it needs no more.
+        let open = |d: &&paydays::Due| d.pays == Pays::Bill || d.costs(&now.cards) > 0;
+        coming.extend(dues.filter(open).filter(|d| soon(d.day)).map(due));
+        // Its day isn't guessed, but once the term has begun it is due.
+        let tuition = self.tuition(&p.plans, today, false);
+        let known = |t: &(&Planned, &(NaiveDate, Cents))| t.0.plan.tuition_due.is_some() || t.1 .0 <= today;
+        let tuition = p.plans.iter().zip(&tuition).filter(|t| t.1 .1 > 0 && soon(t.1 .0));
+        coming.extend(tuition.filter(known).map(fees));
+        // What comes from savings is known of the very next one only.
+        let there = p.slots.waits.is_empty();
+        let from_savings = if there { each.from_savings } else { 0 };
+        for (name, cents) in [("Pay", next.sure), ("From savings", from_savings)] {
             if cents > 0 {
                 coming.push(Coming {
                     what: None,
@@ -599,9 +575,17 @@ impl Books {
                 });
             }
         }
-        let mut forecast = vec![];
-        for day in today.iter_days().take_while(|d| *d <= payday) {
-            let by_then = coming.iter().filter(|c| c.day <= day);
+        // What is overdue comes first.
+        coming.sort_by_key(|c| (!c.late, c.day));
+        let mut forecast = vec![(today, chequing)];
+        for day in today.iter_days().skip(1).take_while(|d| *d <= payday) {
+            // Pay that isn't there yet doesn't count, and tuition is saved up.
+            let counts = |c: &&Coming| match &c.what {
+                Some(what) if what == PAY => false,
+                Some(what) if what.starts_with(FEES) => !self.saves(),
+                _ => c.day <= day,
+            };
+            let by_then = coming.iter().filter(counts);
             forecast.push((day, chequing + by_then.map(|c| c.cents).sum::<Cents>()));
         }
 
@@ -614,23 +598,19 @@ impl Books {
             shown += 1;
             shown <= 40 || (e.category.is_none() && e.cents < 0)
         });
-        let next_term = &plans[1];
-        let soon = (next_term.0.first() - today).num_days() <= 14;
-        let new_term = if !plans[0].2 {
-            Some(this.code())
-        } else {
-            (soon && !next_term.2).then(|| next_term.0.code())
-        };
         let names = self.lines.iter().map(|l| l.name.clone());
 
         View {
             accounts: self.accounts.iter().map(|a| self.held(a)).collect(),
             payday,
-            payday_known: self.basics.payday.is_some(),
+            payday_known: self.payday_known(),
+            until: slot.until,
             chequing,
-            due,
-            aside,
-            left: chequing - due - aside,
+            known: account.map(|a| known_to(a, &self.entries)),
+            due: now.due,
+            aside: chequing - now.due - now.left,
+            set: now.aside.clone(),
+            left: now.left,
             forecast,
             coming,
             spending: self.spending(today),
@@ -641,19 +621,52 @@ impl Books {
             trials: self.trials(today),
             repeats: repeating(&self.entries, &self.bills, &self.rules, today),
             monthly_bills: self.monthly_bills(),
-            minimums,
+            minimums: cards.minimums(),
             lines: self.lines.iter().map(|l| self.line(l, today)).collect(),
-            savings,
-            terms,
-            curve,
-            goals_fit: goal_share == 0 || each.left >= 0,
+            savings: self.savings().0,
+            terms: self.terms_ahead(&p),
+            curve: p.hoped.points.clone(),
+            goals_fit: 2 * each.goals <= (each.left + each.goals).max(0),
+            next_study: self.needed(today, &p),
             each,
-            next_study,
             goals,
             basics: self.basics.clone(),
-            debt: self.debt(&cards, today, work, study),
+            debt: self.debt(today, &p),
             waits: self.waits.clone(),
-            new_term,
+            new_term: self.new_term(today, &p.plans),
+        }
+    }
+
+    /// The first term that has to be planned now, if there is one.
+    fn new_term(&self, today: NaiveDate, plans: &[Planned]) -> Option<String> {
+        let soon = |p: &Planned| (p.term.first() - today).num_days() <= SOON;
+        let (this, next) = (&plans[0], &plans[1]);
+        if !this.typed && !soon(next) {
+            return Some(this.term.code());
+        }
+        if !next.typed && soon(next) {
+            return Some(next.term.code());
+        }
+        // Work terms save for the study term after them, so what that costs has
+        // to be known.
+        let work = plans
+            .iter()
+            .take_while(|p| p.typed && p.plan.doing == Doing::Work)
+            .count();
+        let first = plans.get(work).filter(|p| work > 0 && !p.typed)?;
+        Some(first.term.code())
+    }
+
+    fn goal(&self, g: &Goal, today: NaiveDate) -> GoalView {
+        let r = g.read();
+        GoalView {
+            id: g.id,
+            text: g.text.clone(),
+            title: r.title,
+            cents: r.cents,
+            by: r.by,
+            saved: g.saved,
+            each: self.goal_share(g, g.saved, today),
         }
     }
 
@@ -738,211 +751,137 @@ impl Books {
         all
     }
 
-    /// The next study terms in a row after one term: the first of them, and
-    /// what they cost together.
-    fn run(&self, plans: &[(Term, TermPlan, bool)], after: usize, minimums: Cents) -> Option<(usize, Cents)> {
-        let first = (after + 1..plans.len()).find(|&n| plans[n].1.doing == Doing::Study)?;
-        let run = plans[first..].iter().take_while(|p| p.1.doing == Doing::Study);
-        let cost = run.map(|p| to_pay(&p.1) + 4 * (self.living(&p.1) + minimums)).sum();
-        Some((first, cost))
-    }
-
-    fn needed(
-        &self,
-        plans: &[(Term, TermPlan, bool)],
-        savings: Cents,
-        minimums: Cents,
-        today: NaiveDate,
-    ) -> Option<Needed> {
-        let (first, total) = self.run(plans, 0, minimums)?;
-        let run: Vec<_> = plans[first..]
-            .iter()
-            .take_while(|p| p.1.doing == Doing::Study)
-            .collect();
-        let months = 4 * run.len() as i64;
-        // This term comes first if it lives from savings too.
-        let mut saved = savings;
-        if plans[0].1.doing != Doing::Work {
-            let rest = months_between(today, plans[0].0.last() + Days::new(1)) as i64;
-            saved -= rest * (self.living(&plans[0].1) + minimums) + to_pay(&plans[0].1);
-        }
-        let saved = saved.clamp(0, total);
-        let start = run[0].0.first();
-        let paydays = self.paydays(today, start - Days::new(1));
-        let mut parts = vec![("Tuition".to_owned(), run.iter().map(|p| to_pay(&p.1)).sum())];
-        parts.push(("Card payments".into(), months * minimums));
-        parts.push((BILLS.into(), months * self.monthly_bills()));
-        let rent = |p: &&(Term, TermPlan, bool)| if p.1.rent_mine { 4 * p.1.rent } else { 0 };
-        parts.push(("Rent".into(), run.iter().copied().map(|p| rent(&p)).sum()));
-        parts.extend(self.lines.iter().map(|l| (l.name.clone(), months * l.monthly)));
-        let mut rest = saved;
-        let names: Vec<String> = run.iter().map(|p| p.0.name()).collect();
-        Some(Needed {
-            name: names.join(" and "),
-            by: paydays.last().copied().unwrap_or(start),
-            total,
-            saved,
-            each: share(total - saved, paydays.len()),
-            parts: parts
-                .into_iter()
-                .filter(|(_, cents)| *cents > 0)
-                .map(|(name, cents)| {
-                    let have = rest.min(cents);
-                    rest -= have;
-                    (name, have, cents)
-                })
-                .collect(),
-        })
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn each(
-        &self,
-        plan: &TermPlan,
-        savings: Cents,
-        minimums: Cents,
-        next: Option<&Needed>,
-        work: Cents,
-        debt: bool,
-        goals: Cents,
-    ) -> Payday {
-        let rent = if plan.rent_mine { plan.rent } else { 0 };
-        let bills = a_payday(self.monthly_bills() + minimums + rent);
-        let budget = a_payday(self.budget());
-        if plan.doing != Doing::Work {
-            let from_savings = (bills + budget).min(savings);
-            return Payday {
-                from_savings,
-                bills,
-                goals,
-                left: from_savings - bills - goals,
-                ..Payday::default()
-            };
-        }
-        let pay = if plan.pay_sure { plan.pay } else { 0 };
-        // In the order of the design: bills, budget, next term, cards, emergency.
-        let mut rest = (pay - bills - budget).max(0);
-        let mut take = |most: Cents| {
-            let taken = rest.min(most.max(0));
-            rest -= taken;
-            taken
+    fn each(&self, p: &Picture, goals: Cents) -> Payday {
+        let Some((n, chequing, s)) = p.sure.next else {
+            return Payday::default();
         };
-        let next_term = take(next.map_or(0, |n| n.each));
-        let cards = if debt { take(a_payday(work - minimums)) } else { 0 };
-        let emergency = if debt {
-            0
-        } else {
-            take(self.basics.emergency_goal - self.basics.emergency)
-        };
+        let pay = p.slots.all[n].pay(self.way(false));
         Payday {
+            chequing,
             pay,
-            bills,
-            next_term,
-            cards,
-            emergency,
+            from_savings: s.from_savings,
+            bills: chequing + pay + s.from_savings - s.next_term - s.extra - s.emergency - s.later - s.spend,
+            next_term: s.next_term,
+            cards: s.extra,
+            emergency: s.emergency,
             goals,
-            left: pay - bills - next_term - cards - emergency - goals,
-            ..Payday::default()
+            later: s.later,
+            left: s.spend - goals,
         }
     }
 
-    /// Month by month to the end of the last term.
-    fn ahead(
-        &self,
-        plans: &[(Term, TermPlan, bool)],
-        mut cards: Vec<Card>,
-        mut savings: Cents,
-        (work, study): (Cents, Cents),
-        today: NaiveDate,
-    ) -> (Vec<TermView>, Vec<Point>) {
-        let mut curve = vec![Point {
-            day: today,
-            savings,
-            debt: owed(&cards),
-        }];
-        let mut views: Vec<TermView> = vec![];
-        for (n, (term, plan, planned)) in plans.iter().enumerate() {
-            let mut short = 0;
-            let mut take = |savings: &mut Cents, cents: Cents| {
-                *savings += cents;
-                if *savings < 0 {
-                    short -= *savings;
-                    *savings = 0;
-                }
-            };
-            take(&mut savings, -to_pay(plan));
-            if n > 0 {
-                curve.push(Point {
-                    day: term.first(),
-                    savings,
-                    debt: owed(&cards),
-                });
-            }
-            for first in months_from(term.first()).take(4) {
-                let end = first + Months::new(1);
-                if end <= today {
-                    continue;
-                }
-                let (days, left) = ((end - first).num_days(), (end - first.max(today)).num_days());
-                let total = if plan.doing == Doing::Work { work } else { study };
-                let (_, paid) = month(&mut cards, total);
-                let living = (income(plan) - self.living(plan)) * left / days;
-                take(&mut savings, living - paid);
-                curve.push(Point {
-                    day: end - Days::new(1),
-                    savings,
-                    debt: owed(&cards),
-                });
-            }
-            views.push(TermView {
-                code: term.code(),
-                name: term.name(),
-                plan: plan.clone(),
-                planned: *planned,
-                savings,
-                debt: owed(&cards),
+    fn terms_ahead(&self, p: &Picture) -> Vec<TermView> {
+        let mut all = vec![];
+        for (n, t) in p.plans.iter().enumerate().take(TERMS) {
+            let (sure, hoped) = (p.sure.ends[n], p.hoped.ends[n]);
+            // A guess counts no job, so it would always be short.
+            let short = if t.typed { sure.short } else { 0 };
+            all.push(TermView {
+                code: t.term.code(),
+                name: t.term.name(),
+                plan: t.plan.clone(),
+                planned: t.typed,
+                savings: hoped.saved,
+                debt: hoped.debt,
                 short,
-                ahead: None,
+                ahead: (short > 0).then(|| Short {
+                    term: t.term.name(),
+                    cents: short,
+                    unsure: hoped.short == 0,
+                }),
             });
         }
         let mut next = None;
-        for v in views.iter_mut().rev() {
-            // A guess counts no job, so it would always be short.
-            if v.planned && v.short > 0 {
-                next = Some((v.name.clone(), v.short));
-            }
+        for v in all.iter_mut().rev() {
+            next = v.ahead.take().or(next);
             v.ahead = next.clone();
         }
-        (views, curve)
+        all
     }
 
-    /// What is paid in a month, going by its term.
-    fn total_in(&self, today: NaiveDate, work: Cents, study: Cents) -> impl Fn(NaiveDate) -> Cents {
-        // Terms far ahead go on like those before.
-        let plans = self.plans(today, NEVER / 4 + 2);
-        move |month| {
-            let n = plans.iter().position(|p| p.0.contains(month));
-            match n.map(|n| plans[n].1.doing) {
-                Some(Doing::Work) => work,
-                _ => study,
-            }
+    /// What the next time without pay costs, and how much of it is saved.
+    fn needed(&self, today: NaiveDate, p: &Picture) -> Option<Needed> {
+        let (slots, purse, mut way) = (&p.slots.all, &p.now.purse, self.way(false));
+        let tuition = self.tuition(&p.plans, today, false);
+        let to = Ahead {
+            slots,
+            from: today,
+            tuition: &tuition,
+            way,
+        };
+        let run = self.run(to, &purse.cards)?;
+        let total = run.total();
+
+        // The paydays that are still to come. If there is no pay now, that comes
+        // first, and what it leaves is saved.
+        let from = run.paid.max(1);
+        let mut walk = &p.sure;
+        if slots[from].works && slots[from].sure == 0 {
+            (walk, way.hoped) = (&p.hoped, true);
         }
+        let paydays = paydays_before(&slots[from..], run.from, way);
+        let saved = if slots[0].works { None } else { walk.saved };
+        let saved = saved.unwrap_or(purse.saved).clamp(0, total);
+        let mut parts = vec![
+            (TUITION.to_owned(), run.tuition.max(0)),
+            ("Card payments".into(), run.cards),
+            (BILLS.into(), run.bills),
+            ("Rent".into(), run.rent),
+        ];
+        let (mut monthly, mut before) = (0, 0);
+        for l in &self.lines {
+            monthly += l.monthly;
+            let cents = part_of(monthly, run.from, run.until);
+            parts.push((l.name.clone(), cents - before));
+            before = cents;
+        }
+        // OSAP that is left over pays for some of it.
+        let mut over = (-run.tuition).max(0);
+        let mut rest = saved;
+        let parts = parts.into_iter().filter_map(|(name, cents)| {
+            let less = over.min(cents);
+            over -= less;
+            let have = rest.min(cents - less);
+            rest -= have;
+            (cents > less).then_some((name, have, cents - less))
+        });
+        let parts = parts.collect();
+        // The next job's first weeks are no term of it.
+        let terms = p.plans[run.terms.0..=run.terms.1].iter();
+        let terms: Vec<_> = terms.filter(|p| p.plan.doing != Doing::Work).collect();
+        let unset = |p: &&&Planned| p.plan.doing == Doing::Study && p.plan.tuition == 0 && !p.plan.tuition_paid;
+        Some(Needed {
+            name: terms.iter().map(|p| p.term.name()).collect::<Vec<_>>().join(" and "),
+            by: run.from,
+            total,
+            saved,
+            paydays,
+            each: dollars_up(run.each(&slots[from..], saved, way, 0)),
+            parts,
+            unset: terms.iter().find(unset).map(|p| p.term.code()),
+        })
     }
 
-    fn debt(&self, cards: &[Card], today: NaiveDate, work: Cents, study: Cents) -> Debt {
+    /// What can be paid on the cards in a month of this work term, or of the
+    /// next.
+    fn most(&self, walk: &Walk, plans: &[Planned], minimums: Cents) -> Option<Cents> {
+        let ends = walk.ends.iter().zip(plans).filter(|(_, p)| p.plan.doing == Doing::Work);
+        let (end, _) = ends.into_iter().find(|(e, _)| e.paydays > 0)?;
+        Some(minimums + a_month(end.extra / end.paydays))
+    }
+
+    fn debt(&self, today: NaiveDate, p: &Picture) -> Debt {
+        let cards = self.cards();
+        let minimums = cards.minimums();
         let month = in_month(today, 1) - Months::new(1);
-        let first = cards.iter().filter(|c| c.owed > 0).max_by_key(|c| c.rate).map(|c| c.id);
-        let of = |c: &Card| {
-            let here: Vec<&Entry> = self
-                .entries
-                .iter()
-                .filter(|e| e.account == Some(c.id) && in_month(e.day, 1) == month)
-                .collect();
+        let of = |c: &ahead::Card| {
+            let here = |e: &&Entry| e.account == Some(c.id) && in_month(e.day, 1) == month;
+            let here: Vec<&Entry> = self.entries.iter().filter(here).collect();
             let interest = |e: &&&Entry| e.category.as_deref() == Some(INTEREST);
             let sum = |of: &dyn Fn(&&&Entry) -> bool| here.iter().filter(of).map(|e| e.cents).sum::<Cents>();
             CardMonth {
                 id: c.id,
-                first: first == Some(c.id),
+                first: cards.first() == Some(c.id),
                 spent: -sum(&|e| !interest(e) && e.category.as_deref() != Some(PAYMENT)),
                 interest: -sum(&interest),
                 paid: sum(&|e| e.category.as_deref() == Some(PAYMENT)),
@@ -950,33 +889,64 @@ impl Books {
             }
         };
         let owes = self.accounts.iter().filter(|a| a.kind == Kind::Card);
+
+        let all_of_it = Way {
+            pace: Pace {
+                work: None,
+                ..self.way(true).pace
+            },
+            hoped: true,
+        };
+        let can = match self.basics.work {
+            None => self.most(&p.hoped, &p.plans, minimums),
+            Some(_) => {
+                let walk = self.walk(today, &p.plans, &p.slots.all, &p.now.purse, all_of_it, false);
+                self.most(&walk, &p.plans, minimums)
+            }
+        };
+        let graduation = self.basics.graduation.and_then(|code| {
+            let n = p.plans.iter().position(|t| t.plan.id == code)?;
+            let term = p.plans[n].term;
+            let owed = p.hoped.ends.get(n).map_or(0, |e| e.debt);
+            Some(Graduation {
+                code: term.code(),
+                name: term.name(),
+                owed,
+                needed: self.needed_by(today, &p.slots.all, &p.now.purse.cards, term.last()),
+            })
+        });
+        let met: Vec<_> = self
+            .dues(today, today + Days::new(31))
+            .into_iter()
+            .filter_map(|d| match d.pays {
+                Pays::Card(id) if d.paid => Some((id, d.day)),
+                _ => None,
+            })
+            .collect();
         Debt {
-            now: owed(cards),
+            now: cards.owed(),
             most: owes.map(|a| a.most.max(-self.balance(a))).sum(),
-            work,
-            study,
-            planned: payoff(cards.to_vec(), today, self.total_in(today, work, study)),
-            minimum: payoff(cards.to_vec(), today, |_| 0),
+            work: self.basics.work.or(can).unwrap_or(minimums).max(minimums),
+            study: self.basics.study.unwrap_or(minimums).max(minimums),
+            chosen: (self.basics.work.is_some(), self.basics.study.is_some()),
+            can,
+            graduation,
+            planned: p.hoped.debt.clone(),
+            minimum: least(cards.clone(), today, &met),
             month,
-            cards: cards.iter().map(of).collect(),
+            cards: cards.0.iter().map(of).collect(),
         }
     }
 
     /// How many days sooner the cards are paid off with some more now. `None`
     /// if there is no debt, or no end to it.
     pub fn sooner(&self, today: NaiveDate, cents: Cents) -> Option<i64> {
-        let v = self.view(today);
-        v.debt.planned.free?;
-        let mut cards = self.cards();
-        let mut rest = cents.max(0);
-        cards.sort_by_key(|c| std::cmp::Reverse(c.rate));
-        for c in &mut cards {
-            let p = rest.min(c.owed);
-            c.owed -= p;
-            rest -= p;
-        }
-        let then = payoff(cards, today, self.total_in(today, v.debt.work, v.debt.study));
-        (v.debt.now > 0).then(|| ((v.debt.planned.exact - then.exact) * 30.4).round().max(0.0) as i64)
+        let p = self.picture(today);
+        p.hoped.debt.free?;
+        let mut purse = p.now.purse.clone();
+        purse.cards.extra(cents);
+        let then = self.walk(today, &p.plans, &p.slots.all, &purse, self.way(true), true);
+        Some((p.hoped.debt.exact - then.debt.exact).round().max(0.0) as i64)
     }
 
     /// What the calendar shows, and whether it is done: neither names nor
@@ -1015,27 +985,22 @@ fn noon(day: NaiveDate) -> DateTime<Utc> {
     day.and_hms_opt(17, 0, 0).expect("a time").and_utc()
 }
 
-/// What is left of tuition. A grant or loan counts once it is sure.
-fn to_pay(plan: &TermPlan) -> Cents {
-    if plan.tuition_paid || plan.doing != Doing::Study {
-        return 0;
-    }
-    (plan.tuition - if plan.osap_sure { plan.osap } else { 0 }).max(0)
-}
-
-/// Pay in a month, once it is sure.
+/// Pay on a payday, once it is sure.
 fn income(plan: &TermPlan) -> Cents {
     if plan.doing == Doing::Work && plan.pay_sure {
-        plan.pay * 26 / 12
+        plan.pay
     } else {
         0
     }
 }
 
-/// Whole months, at least one, with the one that has begun.
-fn months_between(from: NaiveDate, to: NaiveDate) -> usize {
-    let n = (to.year() - from.year()) * 12 + to.month() as i32 - from.month() as i32;
-    n.max(1) as usize
+/// A month, if it isn't paid by parents.
+fn rent(plan: &TermPlan) -> Cents {
+    if plan.rent_mine {
+        plan.rent
+    } else {
+        0
+    }
 }
 
 fn bill_view(b: &Bill, today: NaiveDate) -> BillView {

@@ -26,7 +26,7 @@ fn student() -> Connection {
         due,
     };
     go(&db, account("Chequing", Kind::Chequing, 36_100, 0, 0, 1));
-    go(&db, account("Savings", Kind::Savings, 220_000, 0, 0, 1));
+    go(&db, account("Savings", Kind::Savings, 230_000, 0, 0, 1));
     go(&db, account("RBC", Kind::Card, 235_000, 2299, 7000, 12));
     go(&db, account("CIBC", Kind::Card, 129_000, 2099, 5000, 15));
     for text in [
@@ -90,6 +90,35 @@ fn view(db: &Connection) -> View {
 fn on(db: &Connection, day: &str) -> View {
     Books::read(db).unwrap().view(d(day))
 }
+/// Types what is in an account, or owed on it, on some day.
+fn typed(db: &Connection, day: &str, name: &str, cents: Cents) {
+    let a = all::<Account>(db)
+        .unwrap()
+        .into_iter()
+        .find(|a| a.name == name)
+        .unwrap();
+    let again = Act::Account {
+        id: Some(a.id),
+        name: a.name,
+        kind: a.kind,
+        balance: cents,
+        rate: a.rate,
+        minimum: a.minimum,
+        due: a.due,
+    };
+    act(db, again, d(day), noon(d(day))).unwrap();
+}
+fn spend(db: &Connection, cents: Cents, category: &str, day: &str, account: Option<i64>) {
+    let (name, category) = ("".into(), category.into());
+    let spend = Act::Spend {
+        name,
+        cents,
+        category,
+        day: d(day),
+        account,
+    };
+    act(db, spend, d(day), noon(d(day))).unwrap();
+}
 fn id(db: &Connection, name: &str) -> i64 {
     all::<Account>(db)
         .unwrap()
@@ -100,29 +129,39 @@ fn id(db: &Connection, name: &str) -> i64 {
 }
 
 #[test]
-fn left_to_spend_is_what_the_bills_before_payday_leave() {
+fn left_to_spend_is_the_budget_until_payday_once_bills_are_paid() {
     let db = student();
     let v = view(&db);
+    // $177 of bills and $250 for two weeks: $66 more than there is.
     assert_eq!(
-        (v.payday, v.chequing, v.due, v.aside, v.left),
-        (d("02-18"), 36_100, 17_700, 0, 18_400)
+        (v.payday, v.until, v.chequing, v.due, v.aside, v.left),
+        (d("02-18"), d("02-18"), 36_100, 17_700, -6600, 25_000)
     );
-    let coming: Vec<_> = v.coming.iter().map(|c| (c.name.as_str(), c.day, c.cents)).collect();
     assert_eq!(
-        coming[..4],
+        listed(&v)[..5],
         [
+            ("From savings", d("02-04"), 6600),
             ("Spotify", d("02-08"), -1200),
             ("RBC", d("02-12"), -7000),
             ("Phone plan", d("02-14"), -4500),
             ("CIBC", d("02-15"), -5000),
         ]
     );
-    assert_eq!((coming[4].0, coming[4].1), ("From savings", d("02-18")));
+    let next = &v.coming[5];
+    assert_eq!(
+        (next.name.as_str(), next.day, &next.what),
+        ("From savings", d("02-18"), &None)
+    );
     let at = |day| v.forecast.iter().find(|f| f.0 == d(day)).unwrap().1;
     assert_eq!(
-        (at("02-04"), at("02-08"), at("02-17"), at("02-18")),
-        (36_100, 34_900, 18_400, 18_400 + coming[4].2)
+        (at("02-04"), at("02-07"), at("02-08"), at("02-17"), at("02-18")),
+        (36_100, 42_700, 41_500, 25_000, 25_000 + next.cents)
     );
+    // What is spent comes off it, and moving money changes nothing.
+    let v = tick(&db, "02-04", "From savings");
+    assert_eq!((v.chequing, v.savings, v.aside, v.left), (42_700, 223_400, 0, 25_000));
+    spend(&db, 4000, "Food", "02-06", None);
+    assert_eq!(on(&db, "02-06").left, 21_000);
 }
 
 #[test]
@@ -131,7 +170,8 @@ fn a_bill_counts_until_it_is_paid() {
     let bill = all::<Bill>(&db).unwrap()[0].id;
     // Late: still counted, and first.
     let late = on(&db, "02-09");
-    assert!(late.coming[0].late && late.coming[0].name == "Spotify" && late.due == 17_700);
+    assert!(late.coming[0].late && late.coming[0].name == "Spotify");
+    assert_eq!((late.due, late.left), (17_700, 25_000));
     let pay = |what: String, day: &str, cents| {
         act(
             &db,
@@ -147,10 +187,10 @@ fn a_bill_counts_until_it_is_paid() {
     };
     pay(format!("bill {bill}"), "02-08", 1200);
     let v = on(&db, "02-09");
-    assert_eq!((v.due, v.chequing, v.left), (16_500, 34_900, 18_400));
+    assert_eq!((v.due, v.chequing, v.left), (16_500, 34_900, 25_000));
     pay(format!("card {}", id(&db, "RBC")), "02-12", 7000);
     let v = on(&db, "02-10");
-    assert_eq!((v.due, v.left, v.debt.now), (9500, 18_400, 364_000 - 7000));
+    assert_eq!((v.due, v.left, v.debt.now), (9500, 25_000, 364_000 - 7000));
     // The next month's are new ones.
     assert!(on(&db, "03-06")
         .coming
@@ -174,31 +214,28 @@ fn a_bill_counts_until_it_is_paid() {
     assert!(!on(&db, "02-16").coming.iter().any(|c| c.name == "Phone plan"));
 }
 
+fn next(b: &Books, day: NaiveDate) -> NaiveDate {
+    b.paydays(day, day + Days::new(300))[0]
+}
+
 #[test]
 fn paydays_come_every_two_weeks_and_never_on_a_weekend() {
     let db = student();
     let mut b = Books::read(&db).unwrap();
     assert_eq!(b.paydays(d("02-04"), d("03-20")), [d("02-18"), d("03-04"), d("03-18")]);
     // On the day itself, the next one is meant. None come before the first.
-    assert_eq!(
-        (b.next_payday(d("02-18")), b.next_payday(d("01-01"))),
-        (d("03-04"), d("02-18"))
-    );
+    assert_eq!((next(&b, d("02-18")), next(&b, d("01-01"))), (d("03-04"), d("02-18")));
     b.basics.payday = Some(d("02-20")); // a Saturday
     assert_eq!(b.paydays(d("02-04"), d("03-20")), [d("02-19"), d("03-05"), d("03-19")]);
-    assert_eq!(b.next_payday(d("02-19")), d("03-05"));
+    assert_eq!(next(&b, d("02-19")), d("03-05"));
     b.basics.payday = Some(d("02-21")); // a Sunday
     assert_eq!(
-        (
-            b.next_payday(d("02-18")),
-            b.next_payday(d("02-19")),
-            b.next_payday(d("02-20"))
-        ),
+        (next(&b, d("02-18")), next(&b, d("02-19")), next(&b, d("02-20"))),
         (d("02-19"), d("03-05"), d("03-05"))
     );
     b.basics.payday = None;
     for day in d("01-01").iter_days().take(400) {
-        let next = b.next_payday(day);
+        let next = next(&b, day);
         assert!(next > day && next.weekday() == Weekday::Fri, "{day} {next}");
     }
 }
@@ -206,37 +243,22 @@ fn paydays_come_every_two_weeks_and_never_on_a_weekend() {
 #[test]
 fn a_study_term_lives_from_savings() {
     let db = student();
-    go(
-        &db,
-        Act::Goal {
-            id: None,
-            text: "Shoes $140 by Apr 1".into(),
-        },
-    );
+    let goal = |text: &str| {
+        let text = text.into();
+        go(&db, Act::Goal { id: None, text });
+    };
+    goal("Shoes $140 by Apr 1");
     let v = view(&db);
-    // $620 a month without the minimums' $120: 740 - 60 of it are bills.
     assert_eq!((v.monthly_bills, v.minimums), (6000, 12_000));
-    assert_eq!(
-        (v.each.bills, v.each.from_savings),
-        (a_payday(18_000), a_payday(18_000) + a_payday(50_000))
-    );
-    assert_eq!((v.goals[0].each, v.each.left), (Some(3500), a_payday(50_000) - 3500));
+    // By February 18 all but today's $17.85 is spent. Until March 4 there is $3
+    // for iCloud, and $244.81 to spend. Of the savings, whole dollars.
+    let e = &v.each;
+    assert_eq!((e.chequing, e.bills, e.from_savings), (1785, 300, 23_000));
+    assert_eq!((v.goals[0].each, e.goals, e.left), (Some(3500), 3500, 24_481 - 3500));
     assert!(v.goals_fit);
-    go(
-        &db,
-        Act::Goal {
-            id: None,
-            text: "Car $9,000 by Mar 1".into(),
-        },
-    );
+    goal("Car $9,000 by Mar 1");
     assert!(!view(&db).goals_fit);
-    go(
-        &db,
-        Act::Goal {
-            id: None,
-            text: "Someday $500".into(),
-        },
-    );
+    goal("Someday $500");
     assert_eq!(view(&db).goals[2].each, None);
 }
 
@@ -248,46 +270,72 @@ fn nothing_counts_until_it_is_sure() {
     let v = on(&db, "05-05");
     assert_eq!((v.each.pay, v.next_study.as_ref().unwrap().parts[0].2), (0, 480_000));
     assert!(v.terms[1].short > 0);
-    // In red in every term before it too.
-    assert_eq!(v.terms[0].ahead.as_ref().unwrap().0, "Spring 2027");
+    // Said in every term before it too, and that it is only not sure yet.
+    let short = v.terms[0].ahead.as_ref().unwrap();
+    assert_eq!((short.term.as_str(), short.unsure), ("Spring 2027", true));
     plan(&db, "1275", |p| (p.pay, p.pay_sure) = (125_000, true));
     plan(&db, "1279", |p| {
         (p.tuition, p.osap, p.osap_sure) = (480_000, 200_000, true)
     });
     let v = on(&db, "05-05");
     let need = v.next_study.as_ref().unwrap();
-    assert_eq!(
-        (need.name.as_str(), need.parts[0].2, need.total),
-        ("Fall 2027", 280_000, 280_000 + 4 * 68_000)
-    );
-    assert_eq!(v.each.pay, 125_000);
+    assert_eq!((need.name.as_str(), need.parts[0].2), ("Fall 2027", 280_000));
+    // A new job doesn't pay in its first two weeks, unless it is known to.
+    assert_eq!((v.payday, v.each.pay), (d("05-13"), 0));
+    let v = on(&db, "05-14");
+    assert_eq!((v.payday, v.each.pay), (d("05-27"), 125_000));
+    plan(&db, "1275", |p| {
+        (p.pay, p.pay_sure, p.payday) = (125_000, true, Some(d("05-07")))
+    });
+    let v = on(&db, "05-05");
+    assert_eq!((v.payday, v.each.pay), (d("05-07"), 125_000));
+    assert_eq!(on(&db, "05-07").payday, d("05-21"));
+}
+
+/// May 20 of a work term that pays from May 27 on, with a study term after it.
+fn working() -> Connection {
+    let db = student();
+    plan(&db, "1275", |p| (p.pay, p.pay_sure) = (125_000, true));
+    plan(&db, "1279", |p| p.tuition = 280_000);
+    for (name, cents) in [
+        ("Chequing", 30_000),
+        ("Savings", 220_000),
+        ("RBC", 235_000),
+        ("CIBC", 129_000),
+    ] {
+        typed(&db, "05-20", name, cents);
+    }
+    db
 }
 
 #[test]
 fn a_work_term_pays_bills_then_next_term_then_cards() {
-    let db = student();
-    plan(&db, "1275", |p| (p.pay, p.pay_sure) = (125_000, true));
-    plan(&db, "1279", |p| p.tuition = 280_000);
-    let v = on(&db, "05-05");
+    let db = working();
+    let v = on(&db, "05-20");
     let (e, need) = (&v.each, v.next_study.as_ref().unwrap());
-    assert_eq!(e.next_term, need.each);
-    assert_eq!(need.saved, 220_000);
-    assert!(e.cards > 0 && e.emergency == 0);
-    assert_eq!(e.pay, e.bills + e.next_term + e.cards + e.left);
-    assert!(
-        e.left >= a_payday(v.lines.iter().map(|l| l.monthly).sum()),
-        "the budget comes first"
+    // Without pay from September 2 to January 20, and 7 paydays before that.
+    let parts: Vec<_> = need.parts.iter().map(|p| (p.0.as_str(), p.2)).collect();
+    assert_eq!(
+        parts[..3],
+        [("Tuition", 280_000), ("Card payments", 60_000), ("Bills", 29_700)]
     );
+    assert_eq!(
+        (need.total, need.saved, need.paydays, need.each),
+        (598_679, 220_000, 7, 54_100)
+    );
+    // Until June 10 there is Spotify, and $230.65 to spend.
+    assert_eq!((e.pay, e.bills, e.next_term, e.emergency), (125_000, 1200, 54_100, 0));
+    assert!(e.cards > 0 && (23_064..23_165).contains(&e.left), "{e:?}");
     // Too little for everything: the cards go without, then the next term.
     plan(&db, "1275", |p| (p.pay, p.pay_sure) = (50_000, true));
-    let e = on(&db, "05-05").each;
-    assert!(e.next_term > 0 && e.cards == 0);
+    let e = on(&db, "05-20").each;
+    assert!(e.next_term > 0 && e.next_term < 54_100 && e.cards == 0, "{e:?}");
     // Without debt it goes to the emergency fund.
     for name in ["RBC", "CIBC"] {
         go(&db, Act::RemoveAccount(id(&db, name)));
     }
     plan(&db, "1275", |p| (p.pay, p.pay_sure) = (200_000, true));
-    let e = on(&db, "05-05").each;
+    let e = on(&db, "05-20").each;
     assert!(e.cards == 0 && e.emergency > 0);
 }
 
@@ -298,9 +346,13 @@ fn study_terms_in_a_row_are_added_together() {
     plan(&db, "1281", |p| (p.doing, p.tuition) = (Doing::Study, 310_000));
     plan(&db, "1285", |p| p.doing = Doing::Work);
     let need = on(&db, "05-05").next_study.unwrap();
+    // From September 2 to May 25, when the job after it pays for the first time.
     assert_eq!(
         (need.name.as_str(), need.total),
-        ("Fall 2027 and Winter 2028", 610_000 + 8 * 68_000)
+        (
+            "Fall 2027 and Winter 2028",
+            610_000 + 9 * 12_000 + 9 * 6000 + 8 * 50_000 + 38_709 - 1666
+        )
     );
     assert_eq!(need.parts.iter().map(|p| p.2).sum::<Cents>(), need.total);
     assert_eq!(need.parts.iter().map(|p| p.1).sum::<Cents>(), need.saved);
@@ -326,52 +378,59 @@ fn terms_that_were_not_planned_are_guessed() {
         ]
     );
     assert_eq!(v.terms[2].plan.tuition, 480_000);
-    // Two weeks before a term it is asked about.
-    assert_eq!(on(&db, "04-16").new_term, None);
-    assert_eq!(on(&db, "04-17").new_term.as_deref(), Some("1275"));
-    assert_eq!(on(&db, "05-20").new_term.as_deref(), Some("1275"));
+    // Five weeks before a term it is asked about, while tuition isn't due yet.
+    let asked = |day| on(&db, day).new_term;
+    assert_eq!((asked("03-26"), asked("03-27").as_deref()), (None, Some("1275")));
+    assert_eq!(asked("05-20").as_deref(), Some("1275"));
+    // In a work term, what the study term after it costs has to be known at once.
+    plan(&db, "1275", |p| p.pay = 125_000);
+    assert_eq!(asked("05-20").as_deref(), Some("1279"));
+    plan(&db, "1279", |p| p.tuition = 480_000);
+    assert_eq!(asked("05-20"), None);
 }
 
-#[test]
-fn interest_and_payments() {
-    let card = |owed, rate, minimum| Card {
-        id: 1,
+fn cards(of: &[(i64, Cents, i64, Cents)]) -> Cards {
+    let card = |&(id, owed, rate, minimum)| ahead::Card {
+        id,
         owed,
         rate,
         minimum,
+        due: 15,
+        accrued: 0,
     };
-    // 24% a year is 2% a month.
-    let mut one = [card(100_000, 2400, 5000)];
-    assert_eq!(month(&mut one, 0), (2000, 5000));
-    assert_eq!(one[0].owed, 97_000);
-    // The rest goes to the highest rate, and over to the next once it is gone.
-    let mut two = [card(10_000, 1200, 1000), card(3000, 2400, 1000)];
-    assert_eq!(month(&mut two, 6000), (160, 6000));
-    assert_eq!((two[0].owed, two[1].owed), (10_100 - 1000 - 1940, 0));
+    Cards(of.iter().map(card).collect())
+}
+
+#[test]
+fn an_extra_payment_goes_to_the_highest_rate_first() {
+    let mut two = cards(&[(1, 10_000, 1200, 1000), (2, 3000, 2400, 1000)]);
+    assert_eq!((two.owed(), two.minimums(), two.first()), (13_000, 2000, Some(2)));
+    assert_eq!(two.split(5000), [(2, 3000), (1, 2000)]);
+    assert_eq!((two.extra(5000), two.owed(), two.minimums()), (5000, 8000, 1000));
+    // No more than there is.
+    assert_eq!((two.extra(90_000), two.owed(), two.first()), (8000, 0, None));
 }
 
 #[test]
 fn a_debt_that_interest_keeps_alive_is_never_paid_off() {
-    let card = Card {
-        id: 1,
-        owed: 100_000,
-        rate: 2400,
-        minimum: 2000,
-    };
-    let p = payoff(vec![card], d(TODAY), |_| 0);
+    // 24% of $1,000 is $240 a year.
+    let p = least(cards(&[(1, 100_000, 2400, 1500)]), d(TODAY), &[]);
     assert_eq!((p.free, p.curve.len()), (None, 61));
-    let p = payoff(
-        vec![Card {
-            minimum: 50_000,
-            ..card
-        }],
-        d(TODAY),
-        |_| 0,
-    );
-    assert_eq!((p.free, p.months), (Some(d("05-01")), 3));
-    assert_eq!(p.curve.last().unwrap().1, 0);
-    assert_eq!(p.interest, 2000 + 1040 + 61);
-    assert_eq!(payoff(vec![], d(TODAY), |_| 0).months, 0);
+    // $500 on February 15 and on March 15. Interest is by the day: $11.18 for
+    // February from today on, $4.83 for March.
+    let p = least(cards(&[(1, 100_000, 2400, 50_000)]), d(TODAY), &[]);
+    let curve = [
+        (d("02-04"), 100_000),
+        (d("03-01"), 51_118),
+        (d("04-01"), 1601),
+        (d("04-15"), 0),
+    ];
+    assert_eq!(p.curve, curve);
+    assert_eq!((p.free, p.months, p.interest), (Some(d("04-15")), 3, 1118 + 483));
+    // One that is paid already isn't paid twice.
+    let p = least(cards(&[(1, 100_000, 2400, 50_000)]), d(TODAY), &[(1, d("02-15"))]);
+    assert_eq!(p.free, Some(d("05-15")));
+    assert_eq!(least(cards(&[]), d(TODAY), &[]).months, 0);
 }
 
 #[test]
@@ -380,8 +439,8 @@ fn paying_more_ends_sooner_and_costs_less() {
     go(
         &db,
         Act::Payments {
-            work: 65_000,
-            study: 12_000,
+            work: Some(65_000),
+            study: Some(12_000),
         },
     );
     let v = view(&db);
@@ -397,25 +456,20 @@ fn paying_more_ends_sooner_and_costs_less() {
     );
     assert!(some > 0 && more > some, "{some} {more}");
     // Less than the minimum isn't possible.
-    go(&db, Act::Payments { work: 0, study: 0 });
+    go(
+        &db,
+        Act::Payments {
+            work: Some(0),
+            study: Some(0),
+        },
+    );
     assert_eq!((view(&db).debt.work, view(&db).debt.study), (12_000, 12_000));
 }
 
 #[test]
 fn spending_is_compared_with_the_months_before() {
     let db = student();
-    let spend = |cents, category: &str, day: &str| {
-        go(
-            &db,
-            Act::Spend {
-                name: "".into(),
-                cents,
-                category: category.into(),
-                day: d(day),
-                account: None,
-            },
-        )
-    };
+    let spend = |cents, category: &str, day: &str| spend(&db, cents, category, day, None);
     spend(2000, "Food", "02-01");
     spend(3000, "Food", "01-20");
     assert_eq!(
@@ -447,12 +501,16 @@ fn money_that_is_set_aside_is_not_left_to_spend() {
     );
     let goal = all::<Goal>(&db).unwrap()[0].id;
     go(&db, Act::Saved(goal, 6000));
-    let v = view(&db);
     // In the savings account, where it is not for the term.
-    assert_eq!((v.savings, v.aside, v.left), (214_000, 0, 18_400));
+    let v = view(&db);
+    assert_eq!((v.savings, v.left), (224_000, 25_000));
+    // Without one it is in the chequing account. What is there has to pay for
+    // the minimums until May.
     go(&db, Act::RemoveAccount(id(&db, "Savings")));
     let v = view(&db);
-    assert_eq!((v.savings, v.aside, v.left), (0, 6000, 12_400));
+    assert_eq!((v.savings, v.aside, v.left), (0, 18_400, 0));
+    let set = [("For later".to_owned(), 12_400), ("Goals".to_owned(), 6000)];
+    assert_eq!(v.set, set);
 }
 
 #[test]
@@ -544,14 +602,16 @@ fn figures_agree_whatever_is_typed() {
             go(
                 &db,
                 Act::Payments {
-                    work: any(200_000),
-                    study: any(50_000),
+                    work: Some(any(200_000)).filter(|w| w % 2 == 0),
+                    study: Some(any(50_000)).filter(|s| s % 2 == 0),
                 },
             );
         }
         let day = d("02-04") + Days::new(any(500) as u64);
         let v = Books::read(&db).unwrap().view(day);
         assert_eq!(v.left, v.chequing - v.due - v.aside);
+        assert_eq!(v.aside, v.set.iter().map(|s| s.1).sum::<Cents>());
+        assert!(v.until == v.payday || v.until == day);
         assert_eq!(v.forecast[0].0, day);
         assert_eq!(v.forecast.last().unwrap().0, v.payday);
         assert!(v.payday > day && (v.payday - day).num_days() <= 16);
@@ -560,11 +620,401 @@ fn figures_agree_whatever_is_typed() {
         let e = &v.each;
         assert_eq!(
             e.left,
-            e.pay + e.from_savings - e.bills - e.next_term - e.cards - e.emergency - e.goals
+            e.chequing + e.pay + e.from_savings - e.bills - e.next_term - e.cards - e.emergency - e.goals - e.later
         );
         if let Some(n) = &v.next_study {
             assert_eq!(n.parts.iter().map(|p| p.2).sum::<Cents>(), n.total);
             assert_eq!(n.parts.iter().map(|p| p.1).sum::<Cents>(), n.saved);
         }
     }
+}
+
+/// Winter 2027 as a work term, paid on February 12, with a study term after it.
+fn worker() -> Connection {
+    let db = store::open(std::path::Path::new(":memory:"), &store::Key([0; 32])).unwrap();
+    begin(&db).unwrap();
+    let account = |name: &str, kind, balance, rate, minimum, due| Act::Account {
+        id: None,
+        name: name.into(),
+        kind,
+        balance,
+        rate,
+        minimum,
+        due,
+    };
+    go(&db, account("Chequing", Kind::Chequing, 30_000, 0, 0, 1));
+    go(&db, account("Savings", Kind::Savings, 100_000, 0, 0, 1));
+    go(&db, account("RBC", Kind::Card, 900_000, 2099, 17_000, 2));
+    go(&db, account("CIBC", Kind::Card, 700_000, 1999, 13_000, 3));
+    let text = "Phone $45 20th".into();
+    go(&db, Act::Bill { id: None, text });
+    go(
+        &db,
+        Act::Basics {
+            payday: Some(d("02-12")),
+            emergency: 0,
+            emergency_goal: 0,
+        },
+    );
+    for (line, monthly) in all::<Line>(&db).unwrap().into_iter().zip([30_000, 12_000, 6000, 8000]) {
+        let (id, name) = (Some(line.id), line.name);
+        go(&db, Act::Line { id, name, monthly });
+    }
+    plan(&db, "1271", |p| {
+        (p.doing, p.pay, p.pay_sure) = (Doing::Work, 170_000, true)
+    });
+    plan(&db, "1275", |p| {
+        (p.doing, p.tuition, p.osap, p.osap_sure) = (Doing::Study, 480_000, 200_000, true)
+    });
+    go(
+        &db,
+        Act::Payments {
+            work: Some(80_000),
+            study: Some(30_000),
+        },
+    );
+    db
+}
+/// Ticks off what the list has under that name.
+fn tick(db: &Connection, day: &str, name: &str) -> View {
+    let c = on(db, day).coming.into_iter().find(|c| c.name == name).unwrap();
+    let pay = Act::Pay {
+        what: c.what.unwrap(),
+        due: c.day,
+        cents: c.cents.abs(),
+    };
+    act(db, pay, d(day), noon(d(day))).unwrap();
+    on(db, day)
+}
+fn listed(v: &View) -> Vec<(&str, NaiveDate, Cents)> {
+    v.coming.iter().map(|c| (c.name.as_str(), c.day, c.cents)).collect()
+}
+
+#[test]
+fn what_a_payday_is_for_is_not_left_to_spend() {
+    let db = worker();
+    // From May 7 to September 24 there is no pay. That costs $6,785.95: tuition
+    // 2,800, phone 225, minimums 1,200 and the budget 2,560.95.
+    let need = on(&db, "02-10").next_study.unwrap();
+    assert_eq!((need.total, need.paydays), (678_595, 6));
+    // Until the pay is there, what is there has to last until it is: $160 for
+    // the days since the balance was typed. The rest is for the next term.
+    let before = on(&db, "02-12");
+    assert_eq!(
+        listed(&before),
+        [
+            ("To savings", d("02-04"), -14_000),
+            ("Pay", d("02-12"), 170_000),
+            ("Phone", d("02-20"), -4500),
+            ("Pay", d("02-26"), 170_000)
+        ]
+    );
+    assert_eq!(
+        (before.until, before.chequing, before.left),
+        (d("02-12"), 30_000, 16_000)
+    );
+    // $5,785.95 is missing, for 6 paydays: $965 on each. $500 a month beyond the
+    // minimums is $230.77. The next pay is $54.47 too little for the same again:
+    // it pays for both minimums, and $258.70 to spend.
+    let paid = tick(&db, "02-12", "Pay");
+    assert_eq!(
+        listed(&paid),
+        [
+            ("To savings", d("02-12"), -96_500),
+            ("Extra on RBC", d("02-12"), -23_000),
+            ("Phone", d("02-20"), -4500),
+            ("Pay", d("02-26"), 170_000)
+        ]
+    );
+    let left = 200_000 - 96_500 - 23_000 - 4500 - 5447;
+    assert_eq!((paid.until, paid.left), (d("02-26"), left));
+    assert_eq!((paid.chequing, paid.aside), (200_000, 96_500 + 23_000 + 5447));
+    // Doing it changes where the money is, and nothing else.
+    let saved = tick(&db, "02-12", "To savings");
+    assert_eq!((saved.savings, saved.left), (196_500, left));
+    let done = tick(&db, "02-12", "Extra on RBC");
+    assert_eq!((done.debt.now, done.left), (1_600_000 - 23_000, left));
+    assert_eq!((done.each.next_term, done.each.cards), (96_500, 23_000));
+    assert_eq!(listed(&done).len(), 2);
+    assert_eq!((done.chequing, done.aside), (left + 4500 + 5447, 5447));
+}
+
+#[test]
+fn a_payday_waits_until_it_is_dealt_with() {
+    let db = worker();
+    tick(&db, "02-12", "Pay");
+    // Nothing was moved by the next one: both are to be done.
+    let v = tick(&db, "02-26", "Pay");
+    let mine: Vec<_> = listed(&v).into_iter().filter(|c| c.1 == d("02-26")).collect();
+    assert_eq!(
+        mine,
+        [
+            ("To savings", d("02-26"), -192_900),
+            ("Extra on RBC", d("02-26"), -46_100)
+        ]
+    );
+    let v = tick(&db, "02-26", "To savings");
+    assert!(!v.coming.iter().any(|c| c.name == "To savings"));
+    // A pay that isn't there yet is late, and nothing of it is kept.
+    let v = on(&db, "03-13");
+    let pay = v.coming.iter().find(|c| c.name == "Pay").unwrap();
+    assert!(pay.late && pay.day == d("03-12"));
+    assert_eq!(v.set, [("Extra on RBC".to_owned(), 46_100)]);
+}
+
+#[test]
+fn a_bank_file_or_a_typed_balance_tells_what_was_done() {
+    let db = worker();
+    let bring = |name: &str, day: &str, text: &str, cents| {
+        let rows = [Row {
+            day: d(day),
+            name: text.into(),
+            cents,
+        }];
+        let file = (Bank::Rbc, None);
+        import(&db, id(&db, name), file, &rows, &BTreeMap::new(), noon(d(day))).unwrap();
+    };
+    let names = |day: &str| -> Vec<String> { on(&db, day).coming.into_iter().map(|c| c.name).collect() };
+    // Not exactly what was planned.
+    bring("Chequing", "02-12", "DIRECT DEPOSIT ACME", 168_423);
+    assert_eq!(names("02-13"), ["To savings", "Extra on RBC", "Phone", "Pay"]);
+    bring("Savings", "02-15", "WWW TRANSFER", 90_000);
+    let sent = all::<Entry>(&db).unwrap().last().unwrap().id;
+    act(&db, Act::Category(sent, TRANSFER.into()), d("02-15"), noon(d("02-15"))).unwrap();
+    assert_eq!(names("02-15"), ["Extra on RBC", "Phone", "Pay"]);
+    // $170 of it is for March 2, and the rest is extra.
+    bring("RBC", "02-16", "PAYMENT - THANK YOU", 40_000);
+    assert_eq!(names("02-16"), ["Phone", "Pay"]);
+
+    // A balance that was typed on the day or later has the pay. It doesn't say
+    // whether the rest was done.
+    for day in ["02-12", "02-13"] {
+        let there = ["To savings", "Extra on RBC", "Phone", "Pay"];
+        let db = worker();
+        typed(&db, day, "Chequing", 200_000);
+        let v = on(&db, day);
+        let names: Vec<_> = v.coming.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, there, "{day}");
+    }
+}
+
+#[test]
+fn what_the_next_pays_are_too_little_for_is_kept() {
+    let db = worker();
+    // A pay of $400 leaves $75 after the phone and the budget, and is $159 too
+    // little for the card minimums and the budget. That goes back and forth, and
+    // on April 23 it is $203 behind. $140 of today's $300 isn't needed before
+    // the next payday, so $63 is missing: of the $1,729 to spend until May 7,
+    // that is $5.86 of today's $160.
+    plan(&db, "1271", |p| {
+        (p.doing, p.pay, p.pay_sure) = (Doing::Work, 40_000, true)
+    });
+    let v = on(&db, "02-10");
+    assert_eq!((v.chequing, v.due, v.left), (30_000, 0, 15_414));
+    assert_eq!(v.set, [("For later".to_owned(), 14_586)]);
+}
+
+#[test]
+fn tuition_is_paid_from_savings_when_it_is_due() {
+    let db = worker();
+    typed(&db, "04-24", "Savings", 700_000);
+    typed(&db, "04-24", "Chequing", 100_000);
+    let rows = |v: &View| -> Vec<_> { v.coming.iter().filter(|c| c.name == "Tuition").cloned().collect() };
+    // The day is never guessed. When the term has begun it is due in any case.
+    assert!(rows(&on(&db, "04-29")).is_empty());
+    let begun = rows(&on(&db, "05-03"));
+    assert_eq!(
+        (begun[0].day, begun[0].late, begun[0].cents),
+        (d("05-01"), true, -280_000)
+    );
+    plan(&db, "1275", |p| {
+        (p.doing, p.tuition, p.osap, p.osap_sure) = (Doing::Study, 480_000, 200_000, true);
+        p.tuition_due = Some(d("04-28"));
+    });
+    assert!(rows(&on(&db, "04-10")).is_empty());
+    let before = on(&db, "04-26");
+    assert_eq!(rows(&before)[0].day, d("04-28"));
+    // It comes out of savings, so what is left to spend is the same.
+    let after = tick(&db, "04-26", "Tuition");
+    assert_eq!((after.savings, after.chequing), (420_000, before.chequing));
+    assert_eq!((after.left, after.due), (before.left, before.due));
+    assert!(rows(&after).is_empty() && after.terms[1].plan.tuition_paid);
+    // Paid from chequing, savings have to make up for it.
+    let db = worker();
+    typed(&db, "04-24", "Savings", 700_000);
+    typed(&db, "04-24", "Chequing", 100_000);
+    let before = on(&db, "04-26");
+    spend(&db, 280_000, TUITION, "04-26", None);
+    let after = on(&db, "04-26");
+    assert_eq!((after.left, after.chequing), (before.left, before.chequing - 280_000));
+    let row = after.coming.iter().find(|c| c.name == "From savings").unwrap();
+    let was = before
+        .coming
+        .iter()
+        .find(|c| c.name == "To savings")
+        .map_or(0, |c| -c.cents);
+    assert_eq!(row.cents, 280_000 - was);
+}
+
+/// Does what the list says when it is due, spends the budget and what is left
+/// beyond it, and is charged interest.
+fn live(db: &Connection, from: NaiveDate, to: NaiveDate) {
+    let mut accrued: BTreeMap<i64, i64> = BTreeMap::new();
+    for day in from.iter_days().take_while(|x| *x <= to) {
+        let v = loop {
+            let mut v = Books::read(db).unwrap().view(day);
+            let Some(n) = v.coming.iter().position(|c| c.day <= day && c.what.is_some()) else {
+                break v;
+            };
+            let c = v.coming.remove(n);
+            let (what, cents) = (c.what.unwrap(), c.cents.abs());
+            act(
+                db,
+                Act::Pay {
+                    what,
+                    due: c.day,
+                    cents,
+                },
+                day,
+                noon(day),
+            )
+            .unwrap();
+        };
+        let (books, text) = (Books::read(db).unwrap(), day.to_string());
+        let free = v.left - books.budget_for(day, v.until);
+        if v.terms[0].plan.doing == Doing::Work && free > 0 {
+            spend(db, free, "Other", &text, None);
+        }
+        spend(db, books.budget_for(day, day + Days::new(1)), "Food", &text, None);
+        for a in v.accounts.iter().filter(|a| a.kind == Kind::Card) {
+            *accrued.entry(a.id).or_default() -= a.balance * a.rate;
+            if (day + Days::new(1)).day() == 1 {
+                let cents = accrued.remove(&a.id).unwrap() / 3_650_000;
+                spend(db, cents, INTEREST, &text, Some(a.id));
+            }
+        }
+    }
+}
+
+/// A work term, a study term and half a work term, compared with what was said
+/// on the first day.
+fn ends_where_it_said(pay: Act) {
+    let db = worker();
+    plan(&db, "1279", |p| {
+        (p.doing, p.pay, p.pay_sure) = (Doing::Work, 170_000, true)
+    });
+    plan(&db, "1281", |p| (p.doing, p.tuition) = (Doing::Study, 300_000));
+    go(&db, pay);
+    let said = view(&db);
+    let mut from = d(TODAY);
+    for to in ["04-30", "08-31", "10-31"] {
+        live(&db, from, d(to));
+        let is = on(&db, to);
+        let point = said.curve.iter().rfind(|p| p.day == d(to)).unwrap();
+        assert_eq!(point.savings, is.savings, "{to}");
+        let off = (point.debt - is.debt.now).abs();
+        assert!(off < 4000, "{to}: {} {}", point.debt, is.debt.now);
+        from = d(to) + Days::new(1);
+    }
+    assert!(said.debt.now > on(&db, "10-31").debt.now + 200_000);
+}
+
+#[test]
+fn living_by_the_plan_ends_where_it_said() {
+    let (work, study) = (Some(80_000), Some(30_000));
+    ends_where_it_said(Act::Payments { work, study });
+}
+
+#[test]
+fn paying_all_that_is_left_ends_where_it_said() {
+    let (work, study) = (None, None);
+    ends_where_it_said(Act::Payments { work, study });
+}
+
+/// Any planner, on any day: doing what the list says changes where money is,
+/// never what is left to spend, and it isn't listed again.
+#[test]
+fn what_is_done_never_changes_what_is_left() {
+    let rounds: u64 = std::env::var("ROUNDS").map_or(40, |r| r.parse().unwrap());
+    let wrong: Vec<String> = std::thread::scope(|s| {
+        let some = |n| s.spawn(move || (0..rounds).filter(|r| r % 4 == n).flat_map(a_round).collect::<Vec<_>>());
+        let all: Vec<_> = (0..4).map(some).collect();
+        all.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    });
+    let some = wrong[..wrong.len().min(9)].join("\n");
+    assert!(wrong.is_empty(), "{} wrong\n{some}", wrong.len());
+}
+fn a_round(round: u64) -> Vec<String> {
+    let mut seed = round + 11;
+    let mut any = move |most: i64| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((seed >> 33) as i64) % most
+    };
+    any(9);
+    let mut wrong = vec![];
+    let db = if any(2) == 0 { student() } else { worker() };
+    for code in ["1271", "1275", "1279"] {
+        plan(&db, code, |p| {
+            p.doing = [Doing::Study, Doing::Work, Doing::Off][any(3) as usize];
+            (p.tuition, p.osap, p.pay, p.rent) = (any(600_000), any(600_000), any(300_000), any(90_000));
+            (p.tuition_paid, p.osap_sure, p.pay_sure, p.rent_mine) =
+                (any(2) == 0, any(2) == 0, any(3) > 0, any(2) == 0);
+            let first = Term::from_code(code).unwrap().first();
+            p.tuition_due = (any(2) == 0).then(|| first - Days::new(any(30) as u64));
+        });
+    }
+    let work = Some(any(200_000)).filter(|w| w % 2 == 0);
+    let study = Some(any(50_000)).filter(|s| s % 2 == 0);
+    go(&db, Act::Payments { work, study });
+    if any(3) == 0 {
+        for text in ["Shoes $140 by Apr 1", "Trip $900 by Aug 1"] {
+            let text = text.into();
+            go(&db, Act::Goal { id: None, text });
+        }
+    }
+    if any(3) == 0 {
+        let mut accounts = all::<Account>(&db).unwrap();
+        accounts.retain(|a| a.kind != Kind::Chequing);
+        go(&db, Act::RemoveAccount(accounts[any(3) as usize].id));
+    }
+    let mut day = d("02-05") + Days::new(any(30) as u64);
+    for _ in 0..4 {
+        let text = day.to_string();
+        for _ in 0..any(4) {
+            let card = all::<Account>(&db).unwrap().into_iter().find(|a| a.kind == Kind::Card);
+            let account = card.map(|a| a.id).filter(|_| any(2) == 0);
+            spend(&db, any(9000), "Food", &text, account);
+        }
+        let mut before = on(&db, &text);
+        let mut done = vec![];
+        for _ in 0..12 {
+            let rows: Vec<_> = before.coming.iter().filter(|c| c.what.is_some()).cloned().collect();
+            if rows.is_empty() {
+                break;
+            }
+            let c = rows[any(rows.len() as i64) as usize].clone();
+            let (what, due, cents) = (c.what.clone().unwrap(), c.day, c.cents.abs());
+            let pay = what.clone();
+            act(&db, Act::Pay { what: pay, due, cents }, day, noon(day)).unwrap();
+            let after = on(&db, &text);
+            done.push(format!("{} {cents}", c.name));
+            // Something that is only due after the next payday is paid early
+            // with what there is to spend.
+            let fees = what.starts_with(FEES);
+            let early = due >= before.until && !fees;
+            let too_much = fees && before.savings < cents;
+            if what != PAY && !early && !too_much && (after.left - before.left).abs() > 300 {
+                wrong.push(format!(
+                    "{round} {day} {done:?}: left {} -> {}\n   {:?}\n   {:?}\n   {:?}",
+                    before.left, after.left, before.set, after.set, before.terms[0].plan
+                ));
+            }
+            if after.coming.iter().any(|a| a.what == c.what && a.day == c.day) {
+                wrong.push(format!("{round} {day} {done:?}: listed again"));
+            }
+            before = after;
+        }
+        day = day + Days::new(3 + any(20) as u64);
+    }
+    wrong
 }

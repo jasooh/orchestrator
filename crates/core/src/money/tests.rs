@@ -154,6 +154,7 @@ fn goals_are_read_as_typed() {
             text: text.into(),
             typed: d("02-04"),
             saved: 0,
+            put: None,
         }
         .read()
     };

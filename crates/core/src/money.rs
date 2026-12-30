@@ -97,6 +97,9 @@ pub struct Goal {
     pub typed: NaiveDate,
     #[serde(default)]
     pub saved: Cents,
+    /// How much of it came from which payday, the last time.
+    #[serde(default)]
+    pub put: Option<(NaiveDate, Cents)>,
 }
 
 /// One line of the monthly budget. Its name is also a category.
@@ -131,6 +134,12 @@ pub struct TermPlan {
     /// A month, and whether it is paid by the student.
     pub rent: Cents,
     pub rent_mine: bool,
+    /// When tuition has to be paid.
+    #[serde(default)]
+    pub tuition_due: Option<NaiveDate>,
+    /// The first payday of a new job.
+    #[serde(default)]
+    pub payday: Option<NaiveDate>,
 }
 
 /// What a bank calls something, and what it is.
@@ -165,6 +174,12 @@ pub struct Basics {
     pub work: Option<Cents>,
     #[serde(default)]
     pub study: Option<Cents>,
+    /// The code of the last term, by which the cards should be paid off.
+    #[serde(default)]
+    pub graduation: Option<i64>,
+    /// How much of the emergency fund came from which payday, the last time.
+    #[serde(default)]
+    pub put: Option<(NaiveDate, Cents)>,
 }
 
 pub trait Doc: Serialize + DeserializeOwned + Clone {
@@ -420,6 +435,8 @@ pub fn begin(db: &Connection) -> Result<()> {
             emergency_goal: 100_000,
             work: None,
             study: None,
+            graduation: None,
+            put: None,
         })
     })?;
     // Not something that was asked for, so nothing to undo.
@@ -433,8 +450,18 @@ pub const TRANSFER: &str = "Transfer";
 pub const INCOME: &str = "Income";
 pub const INTEREST: &str = "Interest";
 pub const BILLS: &str = "Bills";
+pub const TUITION: &str = "Tuition";
+/// What there is to do on a payday: the pay comes in, a part of it goes to
+/// savings and another onto a card. Without pay, savings come in instead.
+pub const PAY: &str = "pay";
+pub const SAVE: &str = "save";
+pub const EXTRA: &str = "extra";
+pub const USE: &str = "use";
+pub const RENT: &str = "rent";
+/// Tuition of a term.
+pub const FEES: &str = "fees";
 /// Categories that there always are.
-pub const FIXED: [&str; 6] = [BILLS, INTEREST, "Tuition", PAYMENT, TRANSFER, INCOME];
+pub const FIXED: [&str; 6] = [BILLS, INTEREST, TUITION, PAYMENT, TRANSFER, INCOME];
 
 /// Whether it counts as spending. Money that only moves doesn't.
 pub fn spent(e: &Entry) -> bool {
@@ -633,10 +660,11 @@ pub enum Act {
         emergency: Cents,
         emergency_goal: Cents,
     },
-    /// To pay on the cards each month.
+    /// To pay on the cards each month of a work or a study term. `None` leaves
+    /// it to the plan.
     Payments {
-        work: Cents,
-        study: Cents,
+        work: Option<Cents>,
+        study: Option<Cents>,
     },
     Spend {
         name: String,
@@ -758,6 +786,7 @@ pub fn act(db: &Connection, act: Act, today: NaiveDate, now: DateTime<Utc>) -> R
                         text: text.into(),
                         typed: today,
                         saved: 0,
+                        put: None,
                     }),
                 }
             }
@@ -794,19 +823,22 @@ pub fn act(db: &Connection, act: Act, today: NaiveDate, now: DateTime<Utc>) -> R
                 emergency_goal,
             } => {
                 let before = all::<Basics>(db)?.into_iter().next();
+                let before = before.as_ref();
                 e.put(&Basics {
                     id: 1,
                     payday,
                     emergency: emergency.max(0),
                     emergency_goal: emergency_goal.max(0),
-                    work: before.as_ref().and_then(|b| b.work),
-                    study: before.as_ref().and_then(|b| b.study),
+                    work: before.and_then(|b| b.work),
+                    study: before.and_then(|b| b.study),
+                    graduation: before.and_then(|b| b.graduation),
+                    put: before.and_then(|b| b.put),
                 })
             }
             Act::Payments { work, study } => match all::<Basics>(db)?.into_iter().next() {
                 Some(b) => e.put(&Basics {
-                    work: Some(work.max(0)),
-                    study: Some(study.max(0)),
+                    work: work.map(|w| w.max(0)),
+                    study: study.map(|s| s.max(0)),
                     ..b
                 }),
                 None => Ok(()),
@@ -947,38 +979,80 @@ fn send(
     Ok(())
 }
 
-/// Takes it from the chequing account, and off the card if it is for one.
+/// Something on the list was done, or paid.
 fn pay(db: &Connection, e: &Edit, what: &str, due: NaiveDate, cents: Cents, today: NaiveDate) -> Result<()> {
-    let id: i64 = what
-        .split_once(' ')
-        .and_then(|(_, id)| id.parse().ok())
-        .unwrap_or_default();
-    let (name, category, card) = if what.starts_with("card") {
-        let Some(card) = one::<Account>(db, id)? else {
-            return Ok(());
-        };
-        (card.name, PAYMENT, Some(card.id))
-    } else {
-        let Some(bill) = one::<Bill>(db, id)? else {
-            return Ok(());
-        };
-        (bill.read().title, BILLS, None)
+    let accounts = all::<Account>(db)?;
+    let of = |kind| accounts.iter().find(|a| a.kind == kind);
+    let mark = (what.to_owned(), due);
+    // Without a chequing account it is as if there were one.
+    let single = |name: String, cents, category: &str| {
+        e.put(&Entry {
+            id: store::next_id(db)?,
+            account: None,
+            day: today,
+            name,
+            cents,
+            category: Some(category.into()),
+            bank: false,
+            logged: Some(e.now),
+            pays: Some(mark.clone()),
+        })
     };
-    let entry = |id, account, cents| Entry {
-        id,
-        account,
-        day: today,
-        name: name.clone(),
-        cents,
-        category: Some(category.into()),
-        bank: false,
-        logged: Some(e.now),
-        pays: Some((what.into(), due)),
-    };
-    e.put(&entry(store::next_id(db)?, None, -cents.abs()))?;
-    match card {
-        Some(_) => e.put(&entry(store::next_id(db)?, card, cents.abs())),
-        None => Ok(()),
+    let (what, id) = what.split_once(' ').unwrap_or((what, ""));
+    let id: i64 = id.parse().unwrap_or_default();
+    match (what, of(Kind::Chequing), of(Kind::Savings)) {
+        (PAY, ..) => single("Pay".into(), cents.abs(), INCOME),
+        (SAVE | USE, Some(chequing), Some(savings)) => {
+            // Goals and the emergency fund get their part of it.
+            let into = if what == SAVE { cents.abs() } else { -cents.abs() };
+            crate::budget::Books::read(db)?.shared_out(today, into, |g| e.put(g), |b| e.put(b))?;
+            match what {
+                SAVE => send(db, e, chequing, savings, cents, today, mark),
+                _ => send(db, e, savings, chequing, cents, today, mark),
+            }
+        }
+        ("card" | EXTRA, chequing, _) => {
+            let Some(card) = accounts.iter().find(|a| a.id == id) else {
+                return Ok(());
+            };
+            match chequing {
+                Some(chequing) => send(db, e, chequing, card, cents, today, mark),
+                None => e.put(&Entry {
+                    id: store::next_id(db)?,
+                    account: Some(card.id),
+                    day: today,
+                    name: card.name.clone(),
+                    cents: cents.abs(),
+                    category: Some(PAYMENT.into()),
+                    bank: false,
+                    logged: Some(e.now),
+                    pays: Some(mark.clone()),
+                }),
+            }
+        }
+        (RENT, ..) => single("Rent".into(), -cents.abs(), BILLS),
+        (FEES, chequing, savings) => {
+            let Some(plan) = one::<TermPlan>(db, id)? else {
+                return Ok(());
+            };
+            // It goes through chequing, as far as there are savings.
+            if let (Some(chequing), Some(savings)) = (chequing, savings) {
+                let there = balance_of(savings, &accounts, &all(db)?).clamp(0, cents.abs());
+                if there > 0 {
+                    send(db, e, savings, chequing, there, today, mark.clone())?;
+                }
+            }
+            single(TUITION.into(), -cents.abs(), TUITION)?;
+            e.put(&TermPlan {
+                tuition_paid: true,
+                ..plan
+            })
+        }
+        ("bill", ..) => match one::<Bill>(db, id)? {
+            Some(bill) => single(bill.read().title, -cents.abs(), BILLS),
+            None => Ok(()),
+        },
+        _ => Ok(()),
     }
 }
 
@@ -988,14 +1062,18 @@ pub fn chequing(accounts: &[Account]) -> Option<&Account> {
     accounts.iter().find(|a| a.kind == Kind::Chequing)
 }
 
-fn belongs(e: &Entry, a: &Account, accounts: &[Account]) -> bool {
+pub(crate) fn belongs(e: &Entry, a: &Account, accounts: &[Account]) -> bool {
     e.account == Some(a.id) || (e.account.is_none() && chequing(accounts).is_some_and(|c| c.id == a.id))
+}
+
+/// Whether it came after the balance that was typed.
+pub(crate) fn counts(e: &Entry, a: &Account, accounts: &[Account]) -> bool {
+    belongs(e, a, accounts) && e.logged.map_or(e.day > a.on, |at| at >= a.set)
 }
 
 /// What was typed, and everything since.
 pub fn balance_of(a: &Account, accounts: &[Account], entries: &[Entry]) -> Cents {
-    let since = entries.iter().filter(|e| belongs(e, a, accounts));
-    let since = since.filter(|e| e.logged.map_or(e.day > a.on, |at| at >= a.set));
+    let since = entries.iter().filter(|e| counts(e, a, accounts));
     a.balance + since.map(|e| e.cents).sum::<Cents>()
 }
 
@@ -1262,6 +1340,8 @@ pub fn unplanned(term: Term, doing: Doing) -> TermPlan {
         pay_sure: false,
         rent: 0,
         rent_mine: false,
+        tuition_due: None,
+        payday: None,
     }
 }
 
