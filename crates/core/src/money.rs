@@ -65,7 +65,8 @@ pub struct Entry {
     /// When it was written by hand, also if the bank file has it since.
     #[serde(default)]
     pub logged: Option<DateTime<Utc>>,
-    /// The bill or card payment it is, and the day that was due.
+    /// The bill or card payment it is, and the day that was due. Both halves of
+    /// money that moved have the same.
     #[serde(default)]
     pub pays: Option<(String, NaiveDate)>,
 }
@@ -644,6 +645,19 @@ pub enum Act {
         day: NaiveDate,
         account: Option<i64>,
     },
+    Receive {
+        name: String,
+        cents: Cents,
+        day: NaiveDate,
+        account: Option<i64>,
+    },
+    /// From one account to another.
+    Move {
+        from: i64,
+        to: i64,
+        cents: Cents,
+        day: NaiveDate,
+    },
     Category(i64, String),
     RemoveEntry(i64),
     /// A bill or card payment was made.
@@ -817,6 +831,32 @@ pub fn act(db: &Connection, act: Act, today: NaiveDate, now: DateTime<Utc>) -> R
                     pays: None,
                 })
             }
+            Act::Receive {
+                name,
+                cents,
+                day,
+                account,
+            } => {
+                let name = tidy(&name);
+                e.put(&Entry {
+                    id: id(None)?,
+                    account,
+                    day,
+                    name: if name.is_empty() { INCOME.into() } else { name },
+                    cents: cents.abs(),
+                    category: Some(INCOME.into()),
+                    bank: false,
+                    logged: Some(now),
+                    pays: None,
+                })
+            }
+            Act::Move { from, to, cents, day } => match (one(db, from)?, one(db, to)?) {
+                (Some(from), Some(to)) if from != to => {
+                    let mark = format!("move {}", store::next_id(db)?);
+                    send(db, e, &from, &to, cents, day, (mark, day))
+                }
+                _ => Ok(()),
+            },
             Act::Category(id, category) => match one::<Entry>(db, id)? {
                 Some(entry) => {
                     learn(db, e, &entry.name, &category)?;
@@ -827,7 +867,18 @@ pub fn act(db: &Connection, act: Act, today: NaiveDate, now: DateTime<Utc>) -> R
                 }
                 None => Ok(()),
             },
-            Act::RemoveEntry(id) => e.remove::<Entry>(id),
+            Act::RemoveEntry(id) => {
+                let Some(old) = one::<Entry>(db, id)? else {
+                    return Ok(());
+                };
+                e.remove::<Entry>(id)?;
+                // Its other half too, unless a bank has that.
+                let half = |e: &Entry| !e.bank && old.pays.is_some() && e.pays == old.pays && e.cents == -old.cents;
+                match all::<Entry>(db)?.into_iter().find(half) {
+                    Some(other) => e.remove::<Entry>(other.id),
+                    None => Ok(()),
+                }
+            }
             Act::Pay { what, due, cents } => pay(db, e, &what, due, cents, today),
             Act::Wait(cents) => e.put(&Wait {
                 id: id(None)?,
@@ -864,6 +915,34 @@ fn rename(db: &Connection, e: &Edit, from: &str, to: &str) -> Result<()> {
                 ..rule
             })?;
         }
+    }
+    Ok(())
+}
+
+/// Writes down both halves of money that moved.
+fn send(
+    db: &Connection,
+    e: &Edit,
+    from: &Account,
+    to: &Account,
+    cents: Cents,
+    day: NaiveDate,
+    pays: (String, NaiveDate),
+) -> Result<()> {
+    let owed = matches!(to.kind, Kind::Card | Kind::Loan);
+    let category = if owed { PAYMENT } else { TRANSFER };
+    for (account, other, cents) in [(from, to, -cents.abs()), (to, from, cents.abs())] {
+        e.put(&Entry {
+            id: store::next_id(db)?,
+            account: Some(account.id),
+            day,
+            name: other.name.clone(),
+            cents,
+            category: Some(category.into()),
+            bank: false,
+            logged: Some(e.now),
+            pays: Some(pays.clone()),
+        })?;
     }
     Ok(())
 }

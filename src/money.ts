@@ -108,6 +108,8 @@ export type Act =
   | { basics: Basics }
   | { payments: { work: number; study: number } }
   | { spend: { name: string; cents: number; category: string; day: string; account: number | null } }
+  | { receive: { name: string; cents: number; day: string; account: number | null } }
+  | { move: { from: number; to: number; cents: number; day: string } }
   | { category: [number, string] }
   | { remove_entry: number }
   | { pay: { what: string; due: string; cents: number } }

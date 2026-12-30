@@ -7,11 +7,19 @@ import { Field, Input, Select } from "../../parts/fields.tsx";
 import { usePlanner } from "../../state.tsx";
 import { Cash, useMoney } from "./parts.tsx";
 
+type What = "spending" | "income" | "transfer" | "account";
+
 export const AddMoney = () => {
   const { view } = useMoney();
   const [open, setOpen] = useState(false);
-  const [what, setWhat] = useState<"spending" | "account">("spending");
+  const [what, setWhat] = useState<What>("spending");
   const close = () => setOpen(false);
+  const options: (readonly [What, string])[] = [
+    ["spending", "Spending"],
+    ["income", "Income"],
+    ...(places(view.accounts, "transfer").length && view.accounts.length > 1 ? [["transfer", "Transfer"] as const] : []),
+    ["account", "Account"],
+  ];
   return (
     <>
       <Button
@@ -24,42 +32,55 @@ export const AddMoney = () => {
       </Button>
       <Dialog title="Add" open={open} onClose={close}>
         <div className="mb-4">
-          <Segments
-            name="What to add"
-            value={what}
-            onChange={setWhat}
-            options={[
-              ["spending", "Spending"],
-              ["account", "Account"],
-            ]}
-          />
+          <Segments name="What to add" value={what} onChange={setWhat} options={options} />
         </div>
-        {what === "spending" ? <Spending close={close} /> : <AccountForm close={close} />}
+        {what === "account" ? <AccountForm close={close} /> : <Entry key={what} what={what} close={close} />}
       </Dialog>
     </>
   );
 };
 
-const Spending = ({ close }: { close: () => void }) => {
+/** Where money can be spent from, come in, or be moved from. */
+const places = (all: Account[], what: What) => all.filter((a) => a.kind !== "loan" && (what === "spending" || a.kind !== "card"));
+
+const Entry = ({ what, close }: { what: Exclude<What, "account">; close: () => void }) => {
   const { view, act } = useMoney();
   const { now } = usePlanner();
   const [cents, setCents] = useState<number | null>(0);
   const [name, setName] = useState("");
   const [category, setCategory] = useState(view.lines[0]?.name ?? "Bills");
   const [day, setDay] = useState(now.day);
-  const from = view.accounts.filter((a) => a.kind !== "loan");
+  const from = places(view.accounts, what);
   // Without an account it is taken for chequing until a bank says otherwise.
   const chequing = from.find((a) => a.kind === "chequing")?.id ?? null;
-  const [account, setAccount] = useState(chequing);
+  const [account, setAccount] = useState(chequing ?? (what === "transfer" ? from[0].id : null));
+  const others = view.accounts.filter((a) => a.id !== account);
+  const [other, setOther] = useState<number | null>(null);
+  const to = others.find((a) => a.id === other) ?? others[0];
+  const save = () => {
+    const into = account === chequing ? null : account;
+    if (what === "transfer")
+      return act({ move: { from: account!, to: to.id, cents: cents!, day } }, `${exact(cents!)} moved to ${to.name}`);
+    if (what === "income") return act({ receive: { name, cents: cents!, day, account: into } }, `${exact(cents!)} added`);
+    return act({ spend: { name, cents: cents!, category, day, account: into } }, `${exact(cents!)} added`);
+  };
+  const pick = (label: string, value: number | null, list: Account[], choose: (id: number | null) => void) => (
+    <Field label={label}>
+      <Select value={value ?? ""} onChange={(e) => choose(+e.target.value || null)}>
+        {list.length === 0 && <option value="">None</option>}
+        {list.map((a) => (
+          <option key={a.id} value={a.id}>
+            {a.name}
+          </option>
+        ))}
+      </Select>
+    </Field>
+  );
   return (
     <form
       onSubmit={async (e) => {
         e.preventDefault();
-        if (
-          cents &&
-          (await act({ spend: { name, cents, category, day, account: account === chequing ? null : account } }, `${exact(cents)} added`))
-        )
-          close();
+        if (cents && (await save())) close();
       }}
     >
       <div className="grid grid-cols-2 gap-4">
@@ -69,28 +90,25 @@ const Spending = ({ close }: { close: () => void }) => {
         <Field label="Date">
           <Input type="date" value={day} max={now.day} onChange={(e) => setDay(e.target.value)} />
         </Field>
-        <Field label="Category">
-          <Select value={category} onChange={(e) => setCategory(e.target.value)}>
-            {view.categories.map((c) => (
-              <option key={c}>{c}</option>
-            ))}
-          </Select>
-        </Field>
-        <Field label="Account">
-          <Select value={account ?? ""} onChange={(e) => setAccount(+e.target.value || null)}>
-            {from.length === 0 && <option value="">None</option>}
-            {from.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <div className="col-span-2">
-          <Field label="Name">
-            <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} />
+        {what === "spending" && (
+          <Field label="Category">
+            <Select value={category} onChange={(e) => setCategory(e.target.value)}>
+              {view.categories.map((c) => (
+                <option key={c}>{c}</option>
+              ))}
+            </Select>
           </Field>
-        </div>
+        )}
+        {pick(what === "transfer" ? "From" : "Account", account, from, setAccount)}
+        {what === "transfer" ? (
+          pick("To", to.id, others, setOther)
+        ) : (
+          <div className={what === "spending" ? "col-span-2" : ""}>
+            <Field label="Name">
+              <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} />
+            </Field>
+          </div>
+        )}
       </div>
       <div className="mt-6 flex justify-end">
         <Button type="submit" variant="solid" disabled={!cents || !day}>

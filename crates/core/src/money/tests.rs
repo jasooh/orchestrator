@@ -536,3 +536,146 @@ fn quick_buttons_have_no_made_up_amounts_and_can_be_changed() {
     quick_spend(&db, "Coffee", 425, "Food", d("02-04"), at(2)).unwrap();
     assert_eq!(all::<Entry>(&db).unwrap()[0].name, "Coffee");
 }
+
+#[test]
+fn money_moves_between_accounts_without_being_spent() {
+    let db = db();
+    let [chequing, savings, card] = [
+        ("Chequing", Kind::Chequing, 100_000),
+        ("Savings", Kind::Savings, 50_000),
+        ("Visa", Kind::Card, 80_000),
+    ]
+    .map(|(name, kind, balance)| account(&db, name, kind, balance));
+    let send = |to, cents| Act::Move {
+        from: chequing,
+        to,
+        cents,
+        day: d("02-04"),
+    };
+    let there = || [chequing, savings, card].map(|a| balance(&db, a));
+    act(&db, send(savings, 20_000), d("02-04"), at(5)).unwrap();
+    assert_eq!(there(), [80_000, 70_000, -80_000]);
+    let step = act(&db, send(card, 30_000), d("02-04"), at(6)).unwrap();
+    assert_eq!(there(), [50_000, 70_000, -50_000]);
+    let all_of_it = all::<Entry>(&db).unwrap();
+    assert!(all_of_it.iter().all(|e| !spent(e)));
+    let said: Vec<_> = all_of_it
+        .iter()
+        .map(|e| (e.name.as_str(), e.category.as_deref()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("Savings", Some(TRANSFER)),
+            ("Chequing", Some(TRANSFER)),
+            ("Visa", Some(PAYMENT)),
+            ("Chequing", Some(PAYMENT)),
+        ]
+    );
+    assert!(undo(&db, step, at(7)).unwrap());
+    assert_eq!(there(), [80_000, 70_000, -80_000]);
+    // Each bank finds its own half again.
+    bring(&db, chequing, &[row("02-05", "WWW TRANSFER 1234", -20_000)]);
+    bring(&db, savings, &[row("02-05", "WWW TRANSFER 1234", 20_000)]);
+    assert_eq!(there(), [80_000, 70_000, -80_000]);
+    // Nowhere, or to itself, is no move.
+    let before = all::<Entry>(&db).unwrap();
+    for (from, to) in [(chequing, chequing), (chequing, 99), (99, savings)] {
+        let day = d("02-04");
+        act(
+            &db,
+            Act::Move {
+                from,
+                to,
+                cents: 100,
+                day,
+            },
+            day,
+            at(8),
+        )
+        .unwrap();
+    }
+    assert_eq!(all::<Entry>(&db).unwrap(), before);
+}
+
+#[test]
+fn both_halves_of_a_payment_are_deleted_together() {
+    let db = db();
+    let (chequing, card) = (
+        account(&db, "Chequing", Kind::Chequing, 100_000),
+        account(&db, "Visa", Kind::Card, 80_000),
+    );
+    let there = || (balance(&db, chequing), balance(&db, card));
+    let pay = Act::Pay {
+        what: format!("card {card}"),
+        due: d("02-12"),
+        cents: 7000,
+    };
+    let send = Act::Move {
+        from: chequing,
+        to: card,
+        cents: 7000,
+        day: d("02-04"),
+    };
+    for a in [pay, send] {
+        act(&db, a, d("02-04"), at(5)).unwrap();
+        assert_eq!(there(), (93_000, -73_000));
+        let last = all::<Entry>(&db).unwrap().last().unwrap().id;
+        act(&db, Act::RemoveEntry(last), d("02-04"), at(6)).unwrap();
+        assert_eq!(there(), (100_000, -80_000));
+    }
+}
+
+#[test]
+fn only_one_is_deleted_of_two_that_were_ticked() {
+    let db = db();
+    let chequing = account(&db, "Chequing", Kind::Chequing, 100_000);
+    let card = account(&db, "Visa", Kind::Card, 80_000);
+    let new = Act::Bill {
+        id: None,
+        text: "Phone $45 14th".into(),
+    };
+    act(&db, new, d("02-04"), at(2)).unwrap();
+    let phone = all::<Bill>(&db).unwrap()[0].id;
+    // As two devices do that haven't heard of each other.
+    for (what, cents) in [(format!("bill {phone}"), 4500), (format!("card {card}"), 7000)] {
+        let before = (balance(&db, chequing), balance(&db, card));
+        let tick = Act::Pay {
+            what,
+            due: d("02-14"),
+            cents,
+        };
+        act(&db, tick.clone(), d("02-04"), at(5)).unwrap();
+        let once = (balance(&db, chequing), balance(&db, card));
+        act(&db, tick, d("02-04"), at(6)).unwrap();
+        let last = all::<Entry>(&db).unwrap().last().unwrap().id;
+        act(&db, Act::RemoveEntry(last), d("02-04"), at(7)).unwrap();
+        assert_eq!((balance(&db, chequing), balance(&db, card)), once);
+        assert_ne!(once, before);
+    }
+}
+
+#[test]
+fn income_can_be_written_by_hand() {
+    let db = db();
+    let (chequing, savings) = (
+        account(&db, "Chequing", Kind::Chequing, 100_000),
+        account(&db, "Savings", Kind::Savings, 0),
+    );
+    let get = |name: &str, account| Act::Receive {
+        name: name.into(),
+        cents: 25_000,
+        day: d("02-04"),
+        account,
+    };
+    act(&db, get("OSAP", None), d("02-04"), at(5)).unwrap();
+    act(&db, get("", Some(savings)), d("02-04"), at(6)).unwrap();
+    assert_eq!((balance(&db, chequing), balance(&db, savings)), (125_000, 25_000));
+    let said: Vec<_> = all::<Entry>(&db)
+        .unwrap()
+        .into_iter()
+        .map(|e| (e.name, e.category))
+        .collect();
+    let income = Some(INCOME.to_owned());
+    assert_eq!(said, [("OSAP".into(), income.clone()), (INCOME.into(), income)]);
+}

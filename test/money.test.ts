@@ -118,6 +118,43 @@ test("left to spend is chequing without the bills, and a purchase is tried on it
   assert.deepEqual(wrong, []);
 });
 
+test("money that comes in or moves is written down", async () => {
+  const { page, wrong } = await filled();
+  const dialog = page.getByRole("dialog");
+  const accounts = box(page, "Accounts");
+  const add = async (what: string, fields: () => Promise<unknown>) => {
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await dialog.getByRole("group", { name: "What to add" }).getByRole("button", { name: what }).click();
+    await fields();
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await dialog.waitFor({ state: "detached" });
+  };
+  const type = (label: string, text: string) => dialog.getByLabel(label, { exact: true }).fill(text);
+  const list = (name: string) => dialog.getByRole("combobox", { name, exact: true });
+  const pick = (label: string, name: string) => list(label).selectOption({ label: name });
+  await add("Income", async () => {
+    await type("Amount", "200");
+    await type("Name", "Birthday");
+  });
+  assert.match(await flat(accounts), /Chequing Chequing .*?\$1,440 /);
+  await add("Transfer", async () => {
+    await type("Amount", "300");
+    await pick("To", "Savings");
+  });
+  assert.match(await flat(accounts), /Chequing Chequing .*?\$1,140 Savings Savings \$2,900 /);
+  await add("Transfer", async () => {
+    await type("Amount", "120");
+    await pick("From", "Savings");
+    // Not to where it comes from.
+    assert.deepEqual(await list("To").locator("option").allInnerTexts(), ["Chequing", "Card A", "Card B"]);
+    await pick("To", "Card B");
+  });
+  assert.match(await flat(accounts), /Savings Savings \$2,780 Card A Credit card −\$4,120 Card B Credit card −\$2,760/);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await accounts.getByText("−$2,880").waitFor();
+  assert.deepEqual(wrong, []);
+});
+
 test("a bill is ticked, and a trial is to be cancelled", async () => {
   const { page } = await filled();
   const bills = box(page, "Bills and income");
