@@ -35,7 +35,7 @@ export type Sites = {
   failing?: Record<string, Trouble[]>;
   newer?: string;
   grades?: Partial<Grade>[];
-  posts?: Record<string, { text: string; from: string }[]>;
+  posts?: Record<string, { text: string; from: string; posted?: string }[]>;
   files?: Record<string, { id: number; title: string; changed: null; lines: string[]; unreadable: boolean }[]>;
   meetings?: Record<
     string,
@@ -49,6 +49,9 @@ export function on(text: string): When {
     [time, until] = times.split("-");
   return { day: `2027-${day}`, ...(time && { time }), ...(until && { until }) };
 }
+
+/** Something announced on February 2. */
+export const post = (text: string) => ({ text, from: "Announcement, Feb 2", posted: "2027-02-02" });
 
 export async function startBench() {
   const child = spawn("cargo", ["test", "--quiet", "-p", "planner", "--lib", "bench::bench", "--", "--ignored", "--nocapture"], {

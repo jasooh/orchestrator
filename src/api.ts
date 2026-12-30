@@ -4,7 +4,9 @@ import type { When } from "./dates.ts";
 import { troubles, type Trouble } from "./sync.ts";
 
 export type Said = { from: string; when: When };
-export type Need = { says: string | null; days: { day: string; time: string | null }[]; later: boolean; line: boolean; noted: string[] };
+export type Need = { says: string | null; days: When[]; later: boolean; line: boolean; noted: string[] };
+/** What was announced about something and the calendar doesn't have. */
+export type Told = { from: string; says: string; days: When[]; room: string | null; cancelled: boolean };
 export type Entry = {
   id: string;
   mark: string;
@@ -29,6 +31,9 @@ export type Entry = {
   submitted: boolean;
   unlisted: boolean;
   need: Need | null;
+  told: Told[];
+  /** Every sentence about it. */
+  words: { from: string; text: string }[];
 };
 export type Problem = "SignedOut" | "Offline" | "Down" | "Refused" | "Unreadable" | "Blocked";
 export type Part =

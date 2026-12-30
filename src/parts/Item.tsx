@@ -1,13 +1,12 @@
 import { useState } from "react";
-import { api, siteNames, type Action, type Entry, type Site } from "../api.ts";
+import { api, type Action, type Entry } from "../api.ts";
 import { Button } from "../components/ui/button.tsx";
 import { Checkbox } from "../components/ui/checkbox.tsx";
 import { Dialog } from "../components/ui/dialog.tsx";
 import { full, type When } from "../dates.ts";
 import { usePlanner } from "../state.tsx";
+import { choices, siteName, told } from "../words.ts";
 import { Field, Input } from "./fields.tsx";
-
-export const siteName = (from: string) => siteNames[from as Site] ?? from;
 
 /** Everything about one thing, to read or change. */
 export const Item = () => {
@@ -48,7 +47,12 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
   const one = async (action: Action, text: string) => {
     if (await change(e, action, text)) close();
   };
-  const choices = e.clash.length ? e.clash : e.open ? e.two : [];
+  const open = told(e, now);
+  const says = [{ says: e.need?.says, from: "" }, ...open].filter((t) => t.says);
+  // Without another day, only what it has now can be kept.
+  const offers = choices(e, now);
+  if (!offers.length && open.length && e.when)
+    offers.push({ from: siteName(e.from ?? "Yours"), text: full(e.when, now.day), action: "keep" });
   const details = [
     e.worth && ["Worth", e.worth],
     e.from && ["Source", siteName(e.from)],
@@ -56,6 +60,7 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
     e.unlisted && ["Status", "No longer listed"],
     e.ext && ["Before extension", full(e.ext, now.day)],
     e.was?.when && ["Original", full(e.was.when, now.day)],
+    ...e.words.filter((w) => !says.some((t) => t.says === w.text)).map((w) => [siteName(w.from), w.text]),
   ].filter((x): x is string[] => !!x);
   const range = { min: saved.span?.first, max: saved.span?.last };
 
@@ -66,35 +71,23 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
         if (!actions.length || (await save())) close();
       }}
     >
-      {e.need?.says && <p className="words mb-4 rounded bg-row px-3 py-2.5">{e.need.says}</p>}
-      {choices.length > 0 && (
-        <div className="mb-5">
-          {choices.map((c) => (
-            <div key={c.from} className="flex min-h-12 items-center gap-4 border-t border-line">
-              <span className="w-28 font-semibold">{siteName(c.from)}</span>
-              <span className="flex-1">{full(c.when, now.day)}</span>
-              <Button
-                size="small"
-                onClick={() =>
-                  void one(
-                    e.clash.length ? { use: c.when } : { date: { when: c.when, settle: true } },
-                    `${e.title}: ${full(c.when, now.day)}`,
-                  )
-                }
-              >
-                Use
+      {says.map((t) => (
+        <p key={t.says} className="words mb-4 rounded bg-row px-3 py-2.5">
+          {t.says}
+          {t.from && <span className="block text-[14px] text-mid">{t.from}</span>}
+        </p>
+      ))}
+      {offers.length > 0 && (
+        <div className="mb-5 border-b border-line">
+          {offers.map((c) => (
+            <div key={`${c.from} ${c.text}`} className="flex min-h-12 items-center gap-4 border-t border-line">
+              <span className="w-28 shrink-0 font-semibold">{c.from}</span>
+              <span className="flex-1">{c.text}</span>
+              <Button size="small" onClick={() => void one(c.action, `${e.title}: ${c.text}`)}>
+                {c.action === "keep" ? "Keep" : "Use"}
               </Button>
             </div>
           ))}
-          {e.clash.length > 0 && e.when && (
-            <div className="flex min-h-12 items-center gap-4 border-y border-line">
-              <span className="w-28 font-semibold">Yours</span>
-              <span className="flex-1">{full(e.when, now.day)}</span>
-              <Button size="small" onClick={() => void one("keep", `${e.title}: ${full(e.when!, now.day)}`)}>
-                Keep
-              </Button>
-            </div>
-          )}
         </div>
       )}
       <div className="grid grid-cols-2 gap-4">

@@ -1,5 +1,5 @@
-import type { Entry, Update } from "./api.ts";
-import { over, short } from "./dates.ts";
+import { siteNames, type Action, type Entry, type Site, type Told, type Update } from "./api.ts";
+import { full, over, short, type When } from "./dates.ts";
 
 const lower = (s: string) => (/^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
 
@@ -47,5 +47,38 @@ export const needsDate = (e: Entry, now: Now) => {
   // A sentence about something that is over.
   return !(n.line && n.days.length > 0 && n.days.every((d) => over(d, now)));
 };
-/** The sites disagree, or one now gives another date than the one kept. */
-export const twoDates = (e: Entry) => !e.gone && !e.done && (e.open || e.clash.length > 0);
+export const siteName = (from: string) => siteNames[from as Site] ?? from;
+
+/** What was announced about it and may still matter. */
+export const told = (e: Entry, now: Now): Told[] => {
+  const past = (t: Told) => !!e.when && over(e.when, now) && (t.cancelled || (t.days.length > 0 && t.days.every((d) => over(d, now))));
+  return e.gone || e.done ? [] : e.told.filter((t) => !past(t));
+};
+/** The sites disagree, one now gives another date than the one kept, or another was announced. */
+export const twoDates = (e: Entry, now: Now) =>
+  !e.gone && !e.done && !!e.when && (e.open || e.clash.length > 0 || told(e, now).some((t) => t.days.length > 0));
+/** It is said to change or to be cancelled, without another day. */
+export const changes = (e: Entry, now: Now) => !!e.when && !twoDates(e, now) && told(e, now).length > 0;
+/** What is in doubt about it, in two words. */
+export const doubt = (e: Entry, now: Now) =>
+  !e.when ? "" : told(e, now).some((t) => t.cancelled) ? "Cancelled?" : twoDates(e, now) ? "Two dates" : changes(e, now) ? "Changed?" : "";
+
+export type Choice = { from: string; text: string; action: Action };
+/** The dates to choose between. */
+export const choices = (e: Entry, now: Now): Choice[] => {
+  const one = (from: string, when: When, action: Action, room?: string | null): Choice => ({
+    from: siteName(from),
+    text: [full(when, now.day), room].filter(Boolean).join(", "),
+    action,
+  });
+  const settle = (when: When): Action => ({ date: { when, settle: true } });
+  const sites = e.clash.length
+    ? e.clash.map((c) => one(c.from, c.when, { use: c.when }))
+    : e.open
+      ? e.two.map((c) => one(c.from, c.when, settle(c.when)))
+      : [];
+  const announced = told(e, now).flatMap((t) => t.days.map((d) => one(t.from, d, settle(d), t.room)));
+  if (!e.when || e.open || !(sites.length + announced.length)) return [...sites, ...announced];
+  const yours = e.clash.length > 0 || e.added || !!e.ext || e.picked || !!e.was?.when;
+  return [one(yours || !e.from ? "Yours" : e.from, e.when, "keep"), ...sites, ...announced];
+};

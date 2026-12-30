@@ -11,7 +11,7 @@ import { Name, Tick } from "../parts/Tick.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { phone } from "../phone.ts";
 import { useDays, useEntries, usePlanner } from "../state.tsx";
-import { examName, needsDate, place, updateText, worth } from "../words.ts";
+import { doubt, examName, needsDate, place, told, updateText, worth } from "../words.ts";
 
 const FEW = 5;
 
@@ -30,7 +30,14 @@ export const Today = () => {
   const soon = [...doneToday, ...open.filter((e) => e.when!.day <= tomorrow)].sort((a, b) =>
     `${a.when!.day} ${a.when!.time ?? "99"}`.localeCompare(`${b.when!.day} ${b.when!.time ?? "99"}`),
   );
-  const next = open.filter((e) => e.when!.day > tomorrow && e.when!.day <= week);
+  // An announcement may have it sooner than the calendar.
+  const sooner = open.flatMap((e) => {
+    const days = told(e, now).flatMap((t) => t.days.map((when) => ({ ...e, when, room: t.room, seat: null })));
+    return days.filter(({ when }) => when.day < e.when!.day && when.day <= week && !over(when, now)).slice(0, 1);
+  });
+  const next = [...open.filter((e) => e.when!.day > tomorrow && e.when!.day <= week), ...sooner].sort((a, b) =>
+    a.when!.day.localeCompare(b.when!.day),
+  );
   const later = open.filter((e) => e.when!.day > week);
   const mustDo = dated.filter((e) => !e.test && (e.when!.day === now.day || (e.when!.day < now.day && (!e.done || ticked.includes(e.id)))));
   const left = mustDo.filter((e) => !e.done).length;
@@ -95,7 +102,10 @@ export const Today = () => {
                 <Tick entry={e} onTick={keep(e.id)} />
                 <div className="ml-[5px] min-w-0 flex-1">
                   <Name entry={e} className="block" />
-                  <span className="block truncate text-[14px] text-mid">{[e.course, worth(e), place(e)].filter(Boolean).join(", ")}</span>
+                  <span className="block truncate text-[14px] text-mid">
+                    <Doubt entry={e} />
+                    {[e.course, worth(e), place(e)].filter(Boolean).join(", ")}
+                  </span>
                 </div>
                 <span className={`ml-4 whitespace-nowrap ${red ? "font-semibold text-alert" : "text-mid"}`}>{near(e.when!, now.day)}</span>
               </div>
@@ -143,6 +153,7 @@ export const Today = () => {
             <span className="block truncate text-[14px] text-mid">
               {[full(exam.when!, now.day), place(exam)].filter(Boolean).join(", ")}
             </span>
+            {doubt(exam, now) && <span className="mb-1.5 block text-[14px] font-semibold text-alert">{doubt(exam, now)}</span>}
           </div>
           <span className="shrink-0 font-semibold">{examIn(exam, now.day)}</span>
         </section>
@@ -176,6 +187,19 @@ const examIn = (e: Entry, today: string) => {
   return days === 0 ? "Today" : days === 1 ? "1 day" : `${days} days`;
 };
 
+/** That its date may be wrong, before the rest of the line. */
+const Doubt = ({ entry: e }: { entry: Entry }) => {
+  const { now } = usePlanner();
+  const text = doubt(e, now);
+  return (
+    text && (
+      <>
+        <span className="font-semibold text-alert">{text}</span>,{" "}
+      </>
+    )
+  );
+};
+
 const Rows = ({ entries, keep }: { entries: Entry[]; keep: (id: string) => () => void }) => {
   const { now } = usePlanner();
   if (!entries.length) return <p className="flex h-[41px] items-center border-t border-line text-mid">Nothing due</p>;
@@ -183,13 +207,16 @@ const Rows = ({ entries, keep }: { entries: Entry[]; keep: (id: string) => () =>
     return (
       <ul>
         {entries.map((e) => (
-          <li key={e.id} className="flex min-h-[52px] items-center border-t border-line">
+          <li key={`${e.id} ${e.when!.day}`} className="flex min-h-[52px] items-center border-t border-line">
             <div className="-ml-[13px] shrink-0">
               <Tick entry={e} onTick={keep(e.id)} />
             </div>
             <div className="ml-0.5 min-w-0 flex-1">
               <Name entry={e} className="block" />
-              <span className="block truncate text-[14px] text-mid">{[e.course, worth(e)].filter(Boolean).join(", ")}</span>
+              <span className="block truncate text-[14px] text-mid">
+                <Doubt entry={e} />
+                {[e.course, worth(e)].filter(Boolean).join(", ")}
+              </span>
             </div>
             <span className="ml-4 whitespace-nowrap text-mid">{short(e.when!.day, now.day)}</span>
           </li>
@@ -199,12 +226,13 @@ const Rows = ({ entries, keep }: { entries: Entry[]; keep: (id: string) => () =>
   return (
     <ul>
       {entries.map((e) => (
-        <li key={e.id} className="flex h-[41px] items-center border-t border-line">
+        <li key={`${e.id} ${e.when!.day}`} className={`flex ${doubt(e, now) ? "h-[52px]" : "h-[41px]"} items-center border-t border-line`}>
           <div className="-ml-[11px] shrink-0">
             <Tick entry={e} onTick={keep(e.id)} />
           </div>
-          <div className="ml-[3px] flex w-[156px] min-w-[90px] shrink pr-3">
+          <div className="ml-[3px] flex w-[156px] min-w-[90px] shrink flex-col items-start pr-3">
             <Name entry={e} />
+            {doubt(e, now) && <span className="text-[14px] font-semibold text-alert">{doubt(e, now)}</span>}
           </div>
           <span className="w-[106px] shrink-0 truncate pr-2">{e.course}</span>
           <span className="w-[60px] shrink-0">{worth(e)}</span>
@@ -217,7 +245,7 @@ const Rows = ({ entries, keep }: { entries: Entry[]; keep: (id: string) => () =>
 };
 
 const Panel = () => {
-  const { saved, now, go } = usePlanner();
+  const { saved, now, go, edit } = usePlanner();
   const { dated, undated } = useEntries();
   const exam = dated.find((e) => e.test && !over(e.when!, now));
   const missing = undated.filter((e) => needsDate(e, now));
@@ -230,6 +258,11 @@ const Panel = () => {
         <Figure label="Next exam" big={examIn(exam, now.day)}>
           <strong className="block truncate font-semibold">{examName(exam)}</strong>
           <span className="block text-mid">{[full(exam.when!, now.day), place(exam)].filter(Boolean).join(", ")}</span>
+          {doubt(exam, now) && (
+            <button type="button" className="link reach font-semibold text-alert" onClick={() => edit(exam.id)}>
+              {doubt(exam, now)}
+            </button>
+          )}
         </Figure>
       )}
       <h2 className="head">Updates</h2>

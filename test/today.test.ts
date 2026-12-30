@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { dayBefore, on, semester, startBench, type Bench } from "./bench.ts";
+import { dayBefore, on, post, semester, startBench, type Bench } from "./bench.ts";
 
 let bench: Bench;
 before(async () => void (bench = await startBench()));
@@ -79,6 +79,38 @@ test("the next exam", async () => {
   none.items = none.items.filter((i) => !i.test);
   await bench.seed(none);
   assert.ok(!/next exam/i.test(await panel()));
+});
+
+test("a date in doubt is marked where it stands", async () => {
+  const sites = semester();
+  sites.items.find((i) => i.title === "Midterm" && i.course === "STAT 231")!.when = on("02-25 19:00-20:30");
+  sites.posts = {
+    "MATH 239": [post("The midterm is cancelled.")],
+    "CS 241": [post("A3 is now due February 8.")],
+    "STAT 231": [post("The midterm is moved up to February 9 at 7 pm.")],
+  };
+  await bench.seed(sites);
+  for (const phone of [false, true]) {
+    const { page, wrong } = await bench.open({ phone });
+    const region = (name: string) => page.getByRole("region", { name });
+    const mark = region("To do").locator("div.bg-row", { hasText: "A3" }).getByText("Two dates");
+    assert.equal(await mark.evaluate((e) => getComputedStyle(e).color), "rgb(176, 13, 38)");
+    const row = (text: string) => region("Next 7 days").getByRole("listitem").filter({ hasText: text });
+    await row("MATH 239").getByText("Cancelled?").waitFor();
+    // It may be on the 9th, so it stands there too.
+    await row("STAT 231").getByText("Two dates").waitFor();
+    assert.match((await row("STAT 231").textContent())!, /Tue 9/);
+    await region("Later").getByRole("listitem").filter({ hasText: "Thu 25" }).getByText("Two dates").waitFor();
+    const exam = phone ? region("Next exam") : page.getByRole("complementary");
+    await (phone ? exam.getByRole("button") : exam.getByText("Cancelled?")).click();
+    await page.getByRole("dialog", { name: "MATH 239" }).getByText("The midterm is cancelled.").waitFor();
+    await page.getByRole("button", { name: "Keep" }).click();
+    await exam.getByText("Cancelled?").waitFor({ state: "detached" });
+    await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+    await exam.getByText("Cancelled?").waitFor();
+    assert.deepEqual(wrong, []);
+    await page.context().close();
+  }
 });
 
 test("updates since the last check", async () => {

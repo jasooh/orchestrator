@@ -4,13 +4,12 @@ import { api } from "../api.ts";
 import { Button } from "../components/ui/button.tsx";
 import { Slider } from "../components/ui/slider.tsx";
 import { full, monthDay, near, over, short, since } from "../dates.ts";
-import { siteName } from "../parts/Item.tsx";
 import { Add } from "../parts/Add.tsx";
 import { phone } from "../phone.ts";
 import { Figure, Heading, Screen, ToCalendar, ToSettings } from "../parts/Shell.tsx";
 import { Name } from "../parts/Tick.tsx";
 import { useEntries, usePlanner } from "../state.tsx";
-import { needsDate, percent, twoDates, updateText, weight, worth } from "../words.ts";
+import { changes, choices, needsDate, percent, siteName, told, twoDates, updateText, weight, worth } from "../words.ts";
 
 const partNames: Partial<Record<Part, string>> = {
   Submissions: "Submissions",
@@ -141,7 +140,8 @@ const Questions = () => {
   const { now, change, edit } = usePlanner();
   const { dated, undated } = useEntries();
   const missing = undated.filter((e) => needsDate(e, now)),
-    two = dated.filter(twoDates);
+    two = dated.filter((e) => twoDates(e, now)),
+    changed = dated.filter((e) => changes(e, now));
   return (
     <>
       {missing.length > 0 && (
@@ -156,6 +156,7 @@ const Questions = () => {
                 <span className="font-semibold">{e.title || e.course}</span>{" "}
                 <span className="text-mid">{[e.title && e.course, siteName(e.from ?? "Outline")].filter(Boolean).join(", ")}</span>
                 {e.need!.says && <p className="words text-[14px] text-mid">{e.need!.says}</p>}
+                <Announced entry={e} />
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   {e.need!.days.slice(0, 5).map((d) => (
                     <button
@@ -163,7 +164,7 @@ const Questions = () => {
                       type="button"
                       className="h-8 rounded border border-edge px-2.5 phone:h-11 text-[14px] font-semibold hover:border-ink"
                       onClick={() => {
-                        const when = { day: d.day, time: d.time };
+                        const when = { day: d.day, time: d.time, until: d.until };
                         // A sentence needs a name first.
                         if (!e.title) return edit(e.id, when);
                         void change(e, { date: { when, ...(e.need!.line && { title: e.title }) } }, `${e.title}: ${full(d, now.day)}`);
@@ -196,39 +197,75 @@ const Questions = () => {
           ))}
         </section>
       )}
+      {changed.length > 0 && (
+        <section aria-label="Changes" className="mt-6">
+          <h2 className="head mb-2">Changes</h2>
+          {changed.map((e) => (
+            <Changed key={e.id} entry={e} />
+          ))}
+        </section>
+      )}
     </>
   );
 };
 
+/** The words of what was announced about it. */
+const Announced = ({ entry: e, from = true }: { entry: Entry; from?: boolean }) => {
+  const { now } = usePlanner();
+  return told(e, now).map((t) => (
+    <p key={t.says} className="words text-[14px] text-mid">
+      {t.says}
+      {from && <span className="block">{t.from}</span>}
+    </p>
+  ));
+};
+
 const Two = ({ entry: e }: { entry: Entry }) => {
   const { now, change } = usePlanner();
-  const clash = e.clash.length > 0;
-  const button = "min-h-11 rounded border border-edge px-3 py-1 text-left leading-[1.3] hover:border-ink phone:flex-1";
   return (
     <div className="flex items-center gap-4 border-t border-line py-2.5 phone:flex-wrap phone:gap-2">
       <div className="min-w-0 flex-1 leading-[1.4] phone:basis-full">
         <Name entry={e} className="block" />
         <span className="text-[14px] text-mid">{e.course}</span>
+        <Announced entry={e} from={false} />
       </div>
-      {clash && (
-        <button type="button" className={button} onClick={() => void change(e, "keep", `${e.title}: ${full(e.when!, now.day)}`)}>
-          <span className="block font-semibold">{full(e.when!, now.day)}</span>
-          <span className="text-[14px] text-mid">Yours</span>
-        </button>
-      )}
-      {(clash ? e.clash : e.two).map((s) => (
+      {choices(e, now).map((c) => (
         <button
-          key={s.from}
+          key={`${c.from} ${c.text}`}
           type="button"
-          className={button}
-          onClick={() =>
-            void change(e, clash ? { use: s.when } : { date: { when: s.when, settle: true } }, `${e.title}: ${full(s.when, now.day)}`)
-          }
+          className="min-h-11 rounded border border-edge px-3 py-1 text-left leading-[1.3] hover:border-ink phone:flex-1"
+          onClick={() => void change(e, c.action, `${e.title}: ${c.text}`)}
         >
-          <span className="block font-semibold">{full(s.when, now.day)}</span>
-          <span className="text-[14px] text-mid">{siteName(s.from)}</span>
+          <span className="block font-semibold">{c.text}</span>
+          <span className="text-[14px] text-mid">{c.from}</span>
         </button>
       ))}
+    </div>
+  );
+};
+
+const Changed = ({ entry: e }: { entry: Entry }) => {
+  const { now, change, edit } = usePlanner();
+  const cancelled = told(e, now).some((t) => t.cancelled);
+  return (
+    <div className="flex items-center gap-4 border-t border-line py-2.5 phone:flex-wrap phone:gap-2 phone:pb-4">
+      <div className="min-w-0 flex-1 leading-[1.4] phone:mb-1 phone:basis-full">
+        <Name entry={e} className="block" />
+        <span className="text-[14px] text-mid">{[e.course, full(e.when!, now.day)].join(", ")}</span>
+        <Announced entry={e} />
+      </div>
+      <Button size="small" onClick={() => void change(e, "keep", `${e.title}: ${full(e.when!, now.day)}`)}>
+        Keep
+      </Button>
+      {cancelled ? (
+        <Button size="small" onClick={() => void change(e, "delete", `${e.title} deleted`)}>
+          Delete
+        </Button>
+      ) : (
+        <Button size="small" onClick={() => edit(e.id)}>
+          Other date
+        </Button>
+      )}
     </div>
   );
 };

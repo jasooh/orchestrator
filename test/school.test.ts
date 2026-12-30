@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { dayBefore, on, semester, startBench, type Bench, type Sites } from "./bench.ts";
+import { dayBefore, on, post, semester, startBench, type Bench, type Sites } from "./bench.ts";
 
 let bench: Bench;
 before(async () => void (bench = await startBench()));
@@ -73,6 +73,52 @@ test("two dates", async () => {
   await two.waitFor({ state: "detached" });
   const saved = await bench.call("saved");
   assert.equal(saved.entries.find((e) => e.title === "Quiz 4")!.when!.day, "2027-02-17");
+});
+
+test("a date that is announced waits on what it is about", async () => {
+  const sites = semester();
+  const SAYS = "The midterm is moved to Tuesday, February 9 at 7 pm in RCH 101.";
+  sites.posts = { "MATH 239": [post(SAYS)] };
+  const { page, wrong } = await school(sites);
+  const midterm = async () => (await bench.call("saved")).entries.filter((e) => e.when && e.title === "Midterm" && e.course === "MATH 239");
+  const two = page.getByRole("region", { name: "Two dates" });
+  await two.getByText(SAYS).waitFor();
+  assert.equal(await page.getByRole("region", { name: "Needs a date" }).getByText(SAYS).count(), 0);
+  // Keeping what Odyssey says answers it too.
+  await two.getByRole("button", { name: "Wed 10, 7:00 pm Odyssey" }).click();
+  await two.waitFor({ state: "detached" });
+  assert.equal((await midterm())[0].when!.day, "2027-02-10");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await two.getByRole("button", { name: "Tue 9, 7:00 pm, RCH 101 Announcement, Feb 2" }).click();
+  await two.waitFor({ state: "detached" });
+  const [m, second] = await midterm();
+  assert.deepEqual([m.when!.day, m.when!.time, m.room, second], ["2027-02-09", "19:00", "RCH 101", undefined]);
+  // Where it is from can still be read.
+  await page.getByRole("button", { name: /^MATH 239/ }).click();
+  await page.getByRole("complementary").getByRole("button", { name: "Midterm" }).click();
+  await page.getByRole("dialog").getByText(SAYS).waitFor();
+  assert.deepEqual(wrong, []);
+});
+
+test("something cancelled or changed is kept until you say otherwise", async () => {
+  const sites = semester();
+  sites.posts = { "MATH 239": [post("The midterm is cancelled.")], "CS 241": [post("Everyone gets 48 more hours for A3.")] };
+  const { page } = await school(sites);
+  const changes = page.getByRole("region", { name: "Changes" });
+  const row = (text: string) => changes.locator("div.border-t", { hasText: text });
+  await row("The midterm is cancelled.").getByText("Announcement, Feb 2").waitFor();
+  await row("48 more hours").getByRole("button", { name: "Other date" }).click();
+  await page.getByLabel("Date", { exact: true }).fill("2027-02-07");
+  await page.getByRole("button", { name: "Save" }).click();
+  await row("48 more hours").waitFor({ state: "detached" });
+  await row("The midterm is cancelled.").getByRole("button", { name: "Keep" }).click();
+  await changes.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Undo" }).click();
+  await changes.getByRole("button", { name: "Delete" }).click();
+  await changes.waitFor({ state: "detached" });
+  const { entries } = await bench.call("saved");
+  assert.equal(entries.find((e) => e.title === "Midterm" && e.course === "MATH 239")!.gone, true);
+  assert.equal(entries.find((e) => e.title === "A3")!.when!.day, "2027-02-07");
 });
 
 test("an edit stays when the site changes its date", async () => {
