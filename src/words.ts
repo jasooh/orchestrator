@@ -82,6 +82,21 @@ export const changes = (e: Entry, now: Now) => !!e.when && !twoDates(e, now) && 
 export const doubt = (e: Entry, now: Now) =>
   !e.when ? "" : told(e, now).some((t) => t.cancelled) ? "Cancelled?" : twoDates(e, now) ? "Two dates" : changes(e, now) ? "Changed?" : "";
 
+/** The days to choose from: when it closes, if its site says no more, and those in its words. */
+export const offered = (e: Entry, last?: string): When[] => {
+  const closes = e.closing && e.closes && (!last || e.closes.day <= last) ? [e.closes] : [];
+  const same = (d: When) => closes.some((c) => c.day === d.day && (!d.time || d.time === c.time));
+  return [...closes, ...e.need!.days.filter((d) => !same(d))];
+};
+/** Whether its site still takes it, if that matters now: it only closes, it is late, or your date comes after. */
+export const closes = (e: Entry, now: Now): string => {
+  if (!e.closes || !e.when || e.done || (e.test && !e.closing)) return "";
+  if (over(e.closes, now)) return "Closed";
+  if (e.closing) return "Closes";
+  const early = `${e.closes.day} ${e.closes.time}` < `${e.when.day} ${e.when.time ?? "23:59"}`;
+  return early || over(e.when, now) ? `Closes ${full(e.closes, now.day)}` : "";
+};
+
 /** For what its site has dropped. */
 export const NOT_LISTED = "Not listed";
 

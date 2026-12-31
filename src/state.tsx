@@ -227,10 +227,16 @@ export const useEntries = () => {
   const { saved } = usePlanner();
   return useMemo(() => {
     const at = (e: Entry) => `${e.when!.day} ${e.when!.time ?? "99"}`;
+    const inOrder = (a: Entry, b: Entry) => (at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0);
     const here = saved.entries.filter((e) => !e.gone);
     return {
-      dated: here.filter((e) => e.when).sort((a, b) => (at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0)),
+      dated: here.filter((e) => e.when).sort(inOrder),
       undated: here.filter((e) => !e.when && !e.done),
+      /** Everything at the time that counts, which may be when it closes. */
+      timed: here
+        .map((e) => (e.closing ? { ...e, when: e.closes } : e))
+        .filter((e) => e.when)
+        .sort(inOrder),
     };
   }, [saved]);
 };

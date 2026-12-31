@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { dayBefore, doubtful, on, post, outlined, semester, startBench, type Bench } from "./bench.ts";
+import { closing, dayBefore, doubtful, on, post, outlined, semester, startBench, type Bench } from "./bench.ts";
 
 let bench: Bench;
 before(async () => void (bench = await startBench()));
@@ -149,6 +149,33 @@ test("pages with the dates of last year are told in one line", async () => {
   await panel.getByText("No date: 4").waitFor();
   const phone = (await bench.open({ phone: true })).page;
   await phone.getByText("Old dates: PHYS 121").waitFor();
+});
+
+test("what closes stands on that day, and late work says how long it is taken", async () => {
+  for (const phone of [false, true]) {
+    await bench.seed(closing());
+    const { page, wrong } = await bench.open({ phone });
+    const region = (name: string) => page.getByRole("region", { name });
+    const row = (title: string) => region("To do").locator("div.bg-row", { hasText: title });
+    await row("Reflection").getByText("Closes, PHYS 121, 5%").waitFor();
+    await row("Reflection").getByText("Tomorrow").waitFor();
+    await row("Response").getByText("Closes Sat 6, 5:00 pm, STAT 231").waitFor();
+    // It can be finished, although it has no date.
+    await row("Reflection").getByRole("checkbox").click();
+    await row("Reflection").getByRole("checkbox", { checked: true }).waitFor();
+    await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+    await row("Reflection").getByRole("checkbox", { checked: false }).waitFor();
+    assert.deepEqual(wrong, []);
+    await page.context().close();
+
+    const friday = (await bench.open({ phone, now: "2027-02-05T12:00:00-05:00" })).page;
+    await friday.locator("section").first().getByText("Reflection closes").waitFor();
+    await friday.context().close();
+    const sunday = (await bench.open({ phone, now: "2027-02-07T12:00:00-05:00" })).page;
+    for (const title of ["Reflection", "Response"])
+      await sunday.getByRole("region", { name: "To do" }).locator("div.bg-row", { hasText: title }).getByText("Closed").waitFor();
+    await sunday.context().close();
+  }
 });
 
 test("what its site has dropped stays, and is marked", async () => {

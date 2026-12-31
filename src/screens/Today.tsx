@@ -12,13 +12,13 @@ import { Name, Tick } from "../parts/Tick.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { phone } from "../phone.ts";
 import { useDays, useEntries, usePlanner } from "../state.tsx";
-import { doubt, examName, needsDate, NOT_LISTED, oldNotes, outlineNotes, place, told, updateText, worth } from "../words.ts";
+import { closes, doubt, examName, needsDate, NOT_LISTED, oldNotes, outlineNotes, place, told, updateText, worth } from "../words.ts";
 
 const FEW = 5;
 
 export const Today = () => {
   const { saved, now, signIn, signingIn, nextTerm, setup } = usePlanner();
-  const { dated } = useEntries();
+  const { timed: dated } = useEntries();
   const [all, setAll] = useState(false);
   const [choosing, choose] = useState<string | null>(null);
   // What was ticked just now stays where it is, to be seen and taken back.
@@ -47,7 +47,7 @@ export const Today = () => {
   const unsure = saved.outlines.filter((o) => o.state === "several");
   const notes = [...outlineNotes(saved), ...oldNotes(saved)];
 
-  const exam = dated.find((e) => e.test && !over(e.when!, now));
+  const exam = dated.find((e) => e.test && !e.closing && !over(e.when!, now));
   const today = useDays(now.day, now.day)?.[0].items ?? [];
   const ahead = today.filter(
     (i) => !i.done && (i.start ? (i.end ?? i.start) > now.time : i.kind === "event" || i.kind === "date" || i.kind === "money"),
@@ -106,7 +106,7 @@ export const Today = () => {
                 <Tick entry={e} onTick={keep(e.id)} />
                 <div className="ml-[5px] min-w-0 flex-1">
                   <Name entry={e} className="block" />
-                  <span className="block truncate text-[14px] text-mid">
+                  <span className="block truncate phone:whitespace-normal text-[14px] text-mid">
                     <Marks entry={e} more={[e.course, worth(e), place(e)]} />
                   </span>
                 </div>
@@ -215,11 +215,11 @@ const examIn = (e: Entry, today: string) => {
   return days === 0 ? "Today" : days === 1 ? "1 day" : `${days} days`;
 };
 
-/** That its date may be wrong or that its site has dropped it, before the rest of the line. */
+/** That its date may be wrong, that its site has dropped it or until when it is taken, before the rest of the line. */
 const Marks = ({ entry: e, more = [] }: { entry: Entry; more?: (string | null)[] }) => {
   const { now } = usePlanner();
   const text = doubt(e, now);
-  const rest = [e.unlisted && NOT_LISTED, ...more].filter(Boolean).join(", ");
+  const rest = [e.unlisted && NOT_LISTED, closes(e, now), ...more].filter(Boolean).join(", ");
   return (
     <>
       {text && <span className="font-semibold text-alert">{text}</span>}
@@ -242,7 +242,7 @@ const Rows = ({ entries, keep }: { entries: Entry[]; keep: (id: string) => () =>
             </div>
             <div className="ml-0.5 min-w-0 flex-1">
               <Name entry={e} className="block" />
-              <span className="block truncate text-[14px] text-mid">
+              <span className="block truncate phone:whitespace-normal text-[14px] text-mid">
                 <Marks entry={e} more={[e.course, worth(e)]} />
               </span>
             </div>
@@ -251,7 +251,7 @@ const Rows = ({ entries, keep }: { entries: Entry[]; keep: (id: string) => () =>
         ))}
       </ul>
     );
-  const marked = (e: Entry) => !!doubt(e, now) || e.unlisted;
+  const marked = (e: Entry) => !!doubt(e, now) || e.unlisted || !!closes(e, now);
   return (
     <ul>
       {entries.map((e) => (

@@ -98,7 +98,7 @@ pub fn unlisted(
             .any(|f| f.deadline.course == d.course && f.sources.iter().any(|s| m.sources.contains(s)));
         let course = d.course.as_str();
         let known = read.contains(&course) && !m.sources.iter().any(|(s, _)| failed(*s, course));
-        let ahead = d.due_at.is_none_or(|due| due > now);
+        let ahead = d.due_at.or(d.closes_at).is_none_or(|t| t > now);
         !listed && ahead && (known || before.contains(&id_of(d)))
     });
     gone.map(|m| id_of(&m.deadline)).collect()
@@ -140,7 +140,7 @@ pub fn happened(
                 e.two.last().map(|s| s.when.clone()),
             ),
             Kind::Clash => (e.when.clone(), e.clash.first().map(|s| s.when.clone())),
-            _ => (n.was.clone(), e.when.clone()),
+            _ => (n.was.clone(), e.when.as_ref().or(e.by()).cloned()),
         };
         let place = [e.room.clone(), e.seat.as_ref().map(|s| format!("Seat {s}"))];
         let place = place.into_iter().flatten().collect::<Vec<_>>().join(", ");
@@ -151,8 +151,8 @@ pub fn happened(
             kind: n.kind,
             was,
             now,
-            detail: match n.detail {
-                Some(changed) => Some(changed.into()),
+            detail: match &n.detail {
+                Some(changed) => Some(changed.clone()),
                 None => (matches!(n.kind, Kind::Place | Kind::Differs) && !place.is_empty()).then_some(place),
             },
         })

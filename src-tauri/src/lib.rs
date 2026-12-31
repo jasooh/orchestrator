@@ -2326,6 +2326,11 @@ mod tests {
             result(vec![
                 learn("1", "A3", FEB5_LATE),
                 learn("2", "A2", "2027-01-20T12:00:00Z"),
+                types::Deadline {
+                    due_at: None,
+                    closes_at: at("2027-01-20T12:00:00Z"),
+                    ..learn("3", "A1", FEB5_LATE)
+                },
             ]),
         );
         let unlisted = |db: &Connection| -> Vec<String> {

@@ -3,7 +3,8 @@ import { bare, length, minutes } from "../dates.ts";
 import { usePlanner } from "../state.tsx";
 import { examName } from "../words.ts";
 
-const name = (i: DayItem) => (i.kind === "due" ? `${i.title} due` : i.kind === "exam" ? examName(i) : i.kind === "free" ? "Free" : i.title);
+const name = (i: DayItem) =>
+  i.kind === "due" ? `${i.title} ${i.closes ? "closes" : "due"}` : i.kind === "exam" ? examName(i) : i.kind === "free" ? "Free" : i.title;
 const side = (i: DayItem) => {
   if (i.kind === "free") return length(minutes(i.end!) - minutes(i.start!));
   if (i.kind === "due") return i.course;

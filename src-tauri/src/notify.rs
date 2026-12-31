@@ -74,6 +74,7 @@ fn changes(found: &[Happened]) -> Option<(String, String)> {
                 (Kind::New, Some(day)) => format!("{name} added, {day}"),
                 (Kind::New, None) => format!("{name} added"),
                 (Kind::Graded, _) => format!("{name} graded"),
+                (Kind::Needs, Some(day)) => format!("{name} closes {day}"),
                 (Kind::Two | Kind::Clash, _) => format!("{name} has two dates"),
                 (Kind::Place | Kind::Differs, _) => match &one.detail {
                     Some(place) => format!("{name}: {place}"),
@@ -316,6 +317,9 @@ mod tests {
             told(std::slice::from_ref(&new)),
             Some(("A4 added, Fri Feb 12".into(), "CS 136".into()))
         );
+        let needs = |now| changes(&[of(Kind::Needs, "Reflection", None, now, None)]).unwrap().0;
+        assert_eq!(needs(None), "Date needed");
+        assert_eq!(needs(day("2027-02-05")), "Reflection closes Fri Feb 5");
         assert_eq!(
             told(&[moved, graded, new]),
             Some(("3 updates".into(), "A3, Quiz 2, A4".into()))

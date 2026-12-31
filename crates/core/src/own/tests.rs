@@ -1005,6 +1005,87 @@ fn only_work_with_a_date_can_be_done() {
     assert_eq!(app.try_to(&e, Action::Done(true)), Err(Refused::Changed));
 }
 
+/// LEARN takes it until then. It may say a due date, too.
+fn open_until(title: &str, closes: &str, due: Option<&str>) -> Deadline {
+    Deadline {
+        closes_at: Some(At::read(&when(closes), winter()).unwrap().due_at),
+        ..from(Source::LearnDropbox, title, due)
+    }
+}
+
+/// When it counts for, and whether that is when it closes.
+fn by(app: &App) -> String {
+    let e = app.entry("A3");
+    format!(
+        "{}{}",
+        e.by().map_or("?".into(), show),
+        if e.closing { " closes" } else { "" }
+    )
+}
+
+#[test]
+fn what_only_closes_counts_for_that_time() {
+    let mut app = App::new(vec![open_until("A3", "02-05 23:59", None)]);
+    assert_eq!(by(&app), "02-05 23:59 closes");
+    let e = app.entry("A3");
+    assert!(e.when.is_none() && e.need.is_some(), "that is no due date");
+    app.act("A3", Action::Done(true));
+    assert!(app.view()[0].done);
+    app.act("A3", Action::Done(false));
+    // Taking it as the date is an answer.
+    app.act("A3", settle("02-05 23:59"));
+    assert_eq!((by(&app), app.entry("A3").need), ("02-05 23:59".into(), None));
+}
+
+#[test]
+fn what_closes_before_it_is_due_counts_for_that_time() {
+    let mut app = App::new(vec![open_until("A3", "02-08 23:59", Some("02-05 23:59"))]);
+    assert_eq!(by(&app), "02-05 23:59");
+    let mut outline = outline("02-05");
+    outline.weight = Some("5%".into());
+    app.saved = merge(vec![open_until("A3", "02-05 23:59", None)], vec![outline.clone()]);
+    assert_eq!(by(&app), "02-05");
+    // The outline only says the day, and then LEARN closes in the afternoon.
+    app.saved = merge(vec![open_until("A3", "02-05 17:00", None)], vec![outline.clone()]);
+    assert_eq!(by(&app), "02-05 17:00 closes");
+    app.saved = merge(vec![open_until("A3", "02-04 23:59", None)], vec![outline]);
+    assert_eq!(by(&app), "02-04 23:59 closes");
+    // You have a date of your own, such as an extension.
+    app.act("A3", Action::Extend(day("02-09")));
+    assert_eq!(by(&app), "02-09");
+    // A test is written when it is.
+    let mut quiz = open_until("Midterm", "02-04 23:59", None);
+    quiz.source = Source::LearnQuiz;
+    let app = App::new(vec![quiz, exam("02-08 19:00-20:50", None, None)]);
+    let e = app.entry("Midterm");
+    assert_eq!((e.closing, show(e.by().unwrap())), (false, "02-08 19:00-20:50".into()));
+}
+
+#[test]
+fn another_closing_time_is_news_if_it_counts() {
+    let only = |closes: &str| vec![open_until("A3", closes, None)];
+    let mut app = App::new(vec![]);
+    assert_eq!(app.check(only("02-05 23:59")), ["Needs A3"]);
+    assert_eq!(app.check(only("02-05 23:59")), Vec::<String>::new());
+    let before = app.view();
+    app.saved = merge(only("02-03 17:00"), vec![]);
+    let found = news(&before, &app.view());
+    let said: Vec<_> = found.iter().map(|n| (n.kind, n.detail.as_deref())).collect();
+    assert_eq!(said, [(Kind::Place, Some("Closes Wed Feb 3, 5:00 pm"))]);
+    // With a date that comes first it only matters once it is late.
+    let both = |closes: &str| vec![open_until("A3", closes, Some("02-05 23:59"))];
+    let mut app = App::new(both("02-07 23:59"));
+    assert_eq!(app.check(both("02-08 23:59")), Vec::<String>::new());
+    assert_eq!(app.check(both("02-04 23:59")), ["Place A3"]);
+    // Also if the date is yours.
+    let mut app = App::new(only("02-05 23:59"));
+    app.act("A3", settle("02-05 23:59"));
+    assert_eq!(app.check(only("02-07 23:59")), Vec::<String>::new());
+    assert_eq!(app.check(only("02-03 17:00")), ["Place A3"]);
+    app.act("A3", Action::Done(true));
+    assert_eq!(app.check(only("02-02 17:00")), Vec::<String>::new());
+}
+
 #[test]
 fn work_that_turns_out_to_be_a_test_is_never_hidden_as_done() {
     let mut app = App::new(vec![Deadline {
@@ -1998,18 +2079,18 @@ fn what_is_announced_is_news_once() {
         let after = app.view();
         news(&before, &after)
             .iter()
-            .map(|n| (n.kind, n.detail))
+            .map(|n| (n.kind, n.detail.clone()))
             .collect::<Vec<_>>()
     };
     assert_eq!(news_of(&["The midterm is moved to February 17."]), [(Kind::Two, None)]);
     assert_eq!(news_of(&["The midterm is moved to February 17."]), []);
     assert_eq!(
         news_of(&["The midterm is cancelled."]),
-        [(Kind::Place, Some("Cancelled?"))]
+        [(Kind::Place, Some("Cancelled?".into()))]
     );
     assert_eq!(
         news_of(&["A3 is extended by two days."]),
-        [(Kind::Place, Some("Changed"))]
+        [(Kind::Place, Some("Changed".into()))]
     );
     assert_eq!(news_of(&["The midterm is on February 10."]), []);
 }

@@ -3,7 +3,7 @@ import { api, type Action, type Entry } from "../api.ts";
 import { Button } from "../components/ui/button.tsx";
 import { Checkbox } from "../components/ui/checkbox.tsx";
 import { Dialog } from "../components/ui/dialog.tsx";
-import { full, type When } from "../dates.ts";
+import { full, over, type When } from "../dates.ts";
 import { usePlanner } from "../state.tsx";
 import { choices, NOT_LISTED, siteName, told } from "../words.ts";
 import { Field, Input } from "./fields.tsx";
@@ -55,6 +55,7 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
     offers.push({ from: siteName(e.from ?? "Yours"), text: full(e.when, now.day), action: "keep" });
   const details = [
     e.worth && ["Worth", e.worth],
+    e.closes && [over(e.closes, now) ? "Closed" : "Closes", full(e.closes, now.day)],
     e.from && ["Source", siteName(e.from)],
     e.submitted && ["LEARN", "Submitted"],
     e.unlisted && ["Status", NOT_LISTED],

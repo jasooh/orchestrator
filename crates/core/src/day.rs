@@ -34,6 +34,8 @@ pub struct Item {
     /// The entry or event it is.
     pub id: Option<String>,
     pub done: bool,
+    /// Its site stops taking it then.
+    pub closes: bool,
     pub weekly: bool,
 }
 
@@ -61,7 +63,7 @@ pub fn items(day: NaiveDate, entries: &[Entry], lessons: &[Lesson], events: &[Ev
         });
     }
     for e in entries.iter().filter(|e| !e.gone) {
-        let Some(when) = e.when.as_ref().filter(|w| w.day == day) else {
+        let Some(when) = e.by().filter(|w| w.day == day) else {
             continue;
         };
         all.push(Item {
@@ -72,7 +74,8 @@ pub fn items(day: NaiveDate, entries: &[Entry], lessons: &[Lesson], events: &[Ev
             place: e.room.clone(),
             id: Some(e.id.clone()),
             done: e.done,
-            ..Item::new(if e.test { Kind::Exam } else { Kind::Due })
+            closes: e.closing,
+            ..Item::new(if e.test && !e.closing { Kind::Exam } else { Kind::Due })
         });
     }
     for e in events.iter().filter(|e| e.on(day)) {
@@ -130,6 +133,7 @@ impl Item {
             place: None,
             id: None,
             done: false,
+            closes: false,
             weekly: false,
         }
     }
@@ -254,6 +258,23 @@ mod tests {
                 "23:59- A3"
             ]
         );
+    }
+
+    #[test]
+    fn what_only_closes_is_on_that_day() {
+        let mut e = entry("Reflection 2", "02-04", Some("23:59"), false);
+        e.closes = e.when.take();
+        e.closing = true;
+        let found = items(d("02-04"), &[e.clone()], &[], &[], &[]);
+        let item = found.iter().find(|i| i.kind == Kind::Due).unwrap();
+        assert_eq!((item.start.as_deref(), item.closes), (Some("23:59"), true));
+        // It closes before the day that another site has.
+        e.when = Some(When {
+            day: d("02-06"),
+            time: None,
+            until: None,
+        });
+        assert_eq!(items(d("02-06"), &[e], &[], &[], &[]), []);
     }
 
     #[test]

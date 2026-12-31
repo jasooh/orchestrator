@@ -14,7 +14,9 @@ import {
   changes,
   choices,
   needsDate,
+  closes,
   NOT_LISTED,
+  offered,
   oldNotes,
   outlineNotes,
   percent,
@@ -111,9 +113,9 @@ export const School = () => {
 
 const GradeRow = ({ course, on, press }: { course: string; on: boolean; press: () => void }) => {
   const { saved, now } = usePlanner();
-  const { dated } = useEntries();
+  const { timed } = useEntries();
   const aim = saved.standings[course];
-  const next = dated.find((e) => e.course === course && !e.done && !over(e.when!, now));
+  const next = timed.find((e) => e.course === course && !e.done && !over(e.when!, now));
   const day = next && (next.when!.day === now.day ? "today" : short(next.when!.day, now.day));
   if (phone)
     return (
@@ -159,11 +161,12 @@ const from = (e: Entry) => {
 
 /** What has no date, and what has two. */
 const Questions = () => {
-  const { now, change, edit } = usePlanner();
+  const { saved, now, change, edit } = usePlanner();
   const { dated, undated } = useEntries();
   const missing = undated.filter((e) => needsDate(e, now)),
     two = dated.filter((e) => twoDates(e, now)),
     changed = dated.filter((e) => changes(e, now));
+  const days = (e: Entry) => offered(e, saved.span?.last).slice(0, 5);
   return (
     <>
       {missing.length > 0 && (
@@ -177,12 +180,17 @@ const Questions = () => {
               <div className="min-w-0 flex-1 leading-[1.4]">
                 <span className="font-semibold">{e.title || e.course}</span>{" "}
                 <span className="text-mid">{[e.title && e.course, from(e), e.unlisted && NOT_LISTED].filter(Boolean).join(", ")}</span>
+                {e.closes && (
+                  <p className="words text-[14px] text-mid">
+                    {over(e.closes, now) ? "Closed" : "Closes"} {full(e.closes, now.day)}
+                  </p>
+                )}
                 {e.need!.says && <p className="words text-[14px] text-mid">{e.need!.says}</p>}
                 <Announced entry={e} />
                 <div className="mt-2 flex flex-wrap items-center gap-2">
-                  {e.need!.days.slice(0, 5).map((d) => (
+                  {days(e).map((d) => (
                     <button
-                      key={d.day}
+                      key={full(d, now.day)}
                       type="button"
                       className="h-8 rounded border border-edge px-2.5 phone:h-11 text-[14px] font-semibold hover:border-ink"
                       onClick={() => {
@@ -196,7 +204,7 @@ const Questions = () => {
                     </button>
                   ))}
                   <button type="button" className="link reach mr-1 text-[14px]" onClick={() => edit(e.id)}>
-                    {e.need!.days.length ? "Other date" : "Add date"}
+                    {days(e).length ? "Other date" : "Add date"}
                   </button>
                 </div>
               </div>
@@ -387,14 +395,14 @@ const Outlines = () => {
 
 const Course = ({ course }: { course: string }) => {
   const { saved, now, attempt } = usePlanner();
-  const { dated, undated } = useEntries();
+  const { timed, undated } = useEntries();
   const aim = saved.standings[course];
   const [target, setTarget] = useState(aim?.target ?? 80);
   useEffect(() => setTarget(aim?.target ?? 80), [course, aim?.target]);
 
   const left = [
-    ...dated.filter((e) => e.course === course && !e.done && !(e.test && over(e.when!, now))),
-    ...undated.filter((e) => e.course === course && !e.need?.line && !e.need?.noted.length),
+    ...timed.filter((e) => e.course === course && !e.done && !(e.test && over(e.when!, now))),
+    ...undated.filter((e) => e.course === course && !e.closing && !e.need?.line && !e.need?.noted.length),
   ];
   const marks = saved.grades.filter((g) => g.course === course);
   // As the Rust side works it out, to follow the handle while it moves.
@@ -441,6 +449,7 @@ const Course = ({ course }: { course: string }) => {
                   <Name entry={e} className="block" />
                 </div>
                 {e.unlisted && <span className="ml-3 text-mid">{NOT_LISTED}</span>}
+                {e.closing && <span className="ml-3 text-mid">{closes(e, now)}</span>}
                 <span className={`ml-3 shrink-0 ${e.when && e.when.day <= now.day ? "text-alert" : "text-mid"}`}>
                   {e.when ? (e.when.day <= now.day ? near({ day: e.when.day }, now.day) : monthDay(e.when.day)) : "No date"}
                 </span>

@@ -32,6 +32,21 @@ pub struct When {
     pub until: Option<String>,
 }
 
+impl When {
+    /// Without a time it is the end of the day.
+    fn is_before(&self, other: &When) -> bool {
+        let at = |w: &When| (w.day, w.time.clone().unwrap_or_else(|| "23:59".into()));
+        at(self) < at(other)
+    }
+
+    /// "Wed Feb 3, 5:00 pm"
+    fn text(&self) -> String {
+        let time = self.time.as_deref().map(|t| NaiveTime::parse_from_str(t, "%H:%M"));
+        let time = time.and_then(Result::ok).map(|t| t.format(", %-I:%M %P").to_string());
+        format!("{}{}", self.day.format("%a %b %-d"), time.unwrap_or_default())
+    }
+}
+
 /// The same date as it is stored.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct At {
@@ -400,7 +415,11 @@ pub struct Entry {
     pub submitted: bool,
     /// Its site doesn't list it any more.
     pub unlisted: bool,
+    /// When its site stops taking it.
     pub closes: Option<When>,
+    /// That is all its site says, or it comes before the date. So it is what
+    /// counts.
+    pub closing: bool,
     pub need: Option<Need>,
     pub told: Vec<Told>,
     /// Every sentence about it, so that you can see where a date is from.
@@ -417,6 +436,17 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// When it is due, or when it closes if that is what counts.
+    pub fn by(&self) -> Option<&When> {
+        if self.closing { &self.closes } else { &self.when }.as_ref()
+    }
+
+    /// Its site stops taking it before the date that it has here.
+    fn closes_early(&self) -> bool {
+        let both = self.closes.as_ref().zip(self.when.as_ref());
+        both.is_some_and(|(closes, when)| closes.is_before(when))
+    }
+
     /// Whether this is what one of your records is about.
     pub fn is_record(&self, id: i64) -> bool {
         self.record == Some(id)
@@ -735,9 +765,21 @@ fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
         (None, mine) => format!("own/{}", mine.map_or(0, |r| r.id)),
     };
     let words = deadline.and_then(|d| d.date_text.as_deref()).filter(|_| when.is_some());
-    let closes = deadline
-        .and_then(|d| d.closes_at)
-        .filter(|t| day_of(*t) >= term.first());
+    let closes = deadline.and_then(|d| d.closes_at);
+    let closes = closes.filter(|t| day_of(*t) >= term.first()).map(|t| {
+        At {
+            due_at: t,
+            all_day: false,
+            ends_at: None,
+        }
+        .show()
+    });
+    // A date of yours may be later than for everyone else.
+    let yours = mine.is_some_and(|r| r.date.is_some() || r.ext.is_some());
+    let closing = closes.as_ref().is_some_and(|c| {
+        let first = |w: &When| !yours && !published.test && c.is_before(w);
+        when.as_ref().is_none_or(first)
+    });
     Entry {
         mark: mark(&(&when, &two, &clash, &ext, &ask, &need.as_ref().map(|n| &n.says))),
         id,
@@ -769,14 +811,8 @@ fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
         done: !published.test && mine.and_then(|r| r.done).unwrap_or(submitted),
         submitted,
         unlisted: false,
-        closes: closes.map(|t| {
-            At {
-                due_at: t,
-                all_day: false,
-                ends_at: None,
-            }
-            .show()
-        }),
+        closes,
+        closing,
         need,
         told: vec![],
         words: words.map(beside).unwrap_or_default(),
@@ -1459,7 +1495,7 @@ pub fn change(
         Action::PutBack => r.gone = false,
         Action::Done(yes) => {
             // Without a date it is a question first.
-            if *yes && (e.test || e.when.is_none()) {
+            if *yes && (e.test || e.by().is_none()) {
                 return Err(Refused::Changed);
             }
             // Going back to what LEARN says leaves nothing of yours.
@@ -1703,7 +1739,7 @@ pub struct News {
     /// The date it had, if it moved.
     pub was: Option<When>,
     /// What has changed, if it is no date, room or seat.
-    pub detail: Option<&'static str>,
+    pub detail: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1751,7 +1787,7 @@ pub fn news(before: &[Entry], after: &[Entry]) -> Vec<News> {
                 id: e.id.clone(),
                 kind,
                 was: None,
-                detail,
+                detail: detail.map(Into::into),
             })
         };
         // Its main site may have changed, or it was two things before.
@@ -1817,6 +1853,15 @@ pub fn news(before: &[Entry], after: &[Entry]) -> Vec<News> {
         }
         if !e.differs.is_empty() && e.differs != was.differs {
             return news(Kind::Differs);
+        }
+        let closes = e.closes.as_ref().filter(|_| e.when.is_none() || e.closes_early());
+        if let Some(closes) = closes.filter(|c| !e.done && Some(*c) != was.closes.as_ref()) {
+            return Some(News {
+                id: e.id.clone(),
+                kind: Kind::Place,
+                was: None,
+                detail: Some(format!("Closes {}", closes.text())),
+            });
         }
         let place = |e: &Entry| (e.room.clone(), e.seat.clone(), e.directions.clone());
         (place(e) != place(was) && place(e) != Default::default()).then(|| News {

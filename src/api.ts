@@ -31,6 +31,9 @@ export type Entry = {
   done: boolean;
   submitted: boolean;
   unlisted: boolean;
+  closes: When | null;
+  /** What counts is when it closes: there is no date, or a later one. */
+  closing: boolean;
   need: Need | null;
   told: Told[];
   /** Every sentence about it. */
@@ -113,6 +116,7 @@ export type DayItem = {
   place: string | null;
   id: string | null;
   done: boolean;
+  closes: boolean;
   weekly: boolean;
 };
 export type Day = { day: string; items: DayItem[] };

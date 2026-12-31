@@ -79,7 +79,7 @@ pub fn plan(entries: &[Entry], dates: &[Line], prefs: &Prefs, now: DateTime<Utc>
     let mut all: Vec<Alert> = vec![];
     let open = |e: &&Entry| !e.gone && !e.done;
     for e in entries.iter().filter(open) {
-        let Some((when, due, until)) = e.when.clone().and_then(ahead(now)) else {
+        let Some((when, due, until)) = e.by().cloned().and_then(ahead(now)) else {
             continue;
         };
         let heavy = e.worth.as_deref().and_then(grades::weight).is_some_and(|w| w >= HEAVY);
@@ -111,7 +111,9 @@ pub fn plan(entries: &[Entry], dates: &[Line], prefs: &Prefs, now: DateTime<Utc>
                 name: e.title.clone(),
                 at,
                 until,
-                title: if e.test {
+                title: if e.closing {
+                    format!("{} closes", e.title)
+                } else if e.test {
                     e.title.clone()
                 } else {
                     format!("{} due", e.title)
@@ -301,11 +303,11 @@ fn clock(time: NaiveTime) -> String {
 }
 
 fn summary(entries: &[Entry], day: NaiveDate, at: NaiveTime) -> Option<Alert> {
-    let on_day = |e: &&Entry| !e.gone && !e.done && e.when.as_ref().is_some_and(|w| w.day == day);
+    let on_day = |e: &&Entry| !e.gone && !e.done && e.by().is_some_and(|w| w.day == day);
     let mut due: Vec<(&Option<String>, &Entry)> = entries
         .iter()
         .filter(on_day)
-        .map(|e| (&e.when.as_ref().expect("it has a day").time, e))
+        .map(|e| (&e.by().expect("it has a day").time, e))
         .collect();
     due.sort_by(|a, b| (a.0, &a.1.title).cmp(&(b.0, &b.1.title)));
     if due.is_empty() {
@@ -456,6 +458,28 @@ mod tests {
         let mut e = entry("Midterm", "02-10 19:00");
         e.test = true;
         assert_eq!(times(e), ["Wed Feb 3 19:00", "Tue Feb 9 19:00", "Wed Feb 10 17:00"]);
+    }
+
+    #[test]
+    fn what_only_closes_is_told_before_it_does() {
+        let mut e = entry("Reflection 2", "02-05 23:59");
+        e.closes = e.when.take();
+        e.closing = true;
+        assert_eq!(times(e.clone()), ["Thu Feb 4 08:00", "Fri Feb 5 19:59"]);
+        let now = t("02-04 12:00");
+        let all = ready(&plan(&[e.clone()], &[], &only_due(), now), &BTreeSet::new(), now);
+        assert_eq!(
+            together(all),
+            [("Reflection 2 closes tomorrow, 11:59 pm".into(), "CS 241".into())]
+        );
+        let morning = plan(&[e], &[], &Prefs::default(), now);
+        let body = morning
+            .iter()
+            .find(|a| a.id == "summary/2027-02-05")
+            .unwrap()
+            .body
+            .clone();
+        assert_eq!(body, "Reflection 2 11:59 pm");
     }
 
     #[test]

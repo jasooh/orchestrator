@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { dayBefore, doubtful, on, outlined, post, semester, startBench, type Bench, type Sites } from "./bench.ts";
+import { closing, dayBefore, doubtful, on, outlined, post, semester, startBench, type Bench, type Sites } from "./bench.ts";
 
 let bench: Bench;
 before(async () => void (bench = await startBench()));
@@ -92,6 +92,32 @@ test("dates in doubt, and of last year", async () => {
   await left.getByRole("button", { name: "Midterm" }).click();
   await page.getByRole("dialog").getByText("Mar 2 at 7:00").waitFor();
   assert.equal(await page.getByLabel("From").inputValue(), "");
+  assert.deepEqual(wrong, []);
+});
+
+test("what only closes, and until when late work is taken", async () => {
+  const { page, wrong } = await school(closing());
+  const row = page.getByRole("region", { name: "Needs a date" }).locator("div.border-t", { hasText: "Reflection" });
+  await row.getByText("Closes Fri 5, 11:59 pm").waitFor();
+  await page.getByRole("region", { name: "Grades" }).getByText("Reflection, Fri 5").waitFor();
+  const panel = page.getByRole("complementary");
+  const left = panel.getByRole("listitem");
+  await page
+    .getByRole("region", { name: "Grades" })
+    .getByRole("button", { name: /^PHYS 121/ })
+    .click();
+  assert.match(await left.filter({ hasText: "Reflection" }).innerText(), /Closes\s+Feb 5\s+5%/);
+  await row.getByRole("button", { name: "Fri 5, 11:59 pm" }).click();
+  await row.waitFor({ state: "detached" });
+  assert.match(await left.filter({ hasText: "Reflection" }).innerText(), /^Reflection\s+Feb 5\s+5%/);
+
+  await page
+    .getByRole("region", { name: "Grades" })
+    .getByRole("button", { name: /^STAT 231/ })
+    .click();
+  await left.getByRole("button", { name: "Response" }).click();
+  const closes = page.getByRole("dialog").getByText("Closes", { exact: true });
+  assert.equal(await closes.locator("xpath=following-sibling::*").innerText(), "Sat 6, 5:00 pm");
   assert.deepEqual(wrong, []);
 });
 

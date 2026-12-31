@@ -303,6 +303,16 @@ export const doubtful = (): Sites => {
   };
 };
 
+/** The same one with something that only closes, and something late that is still taken. */
+export const closing = (): Sites => {
+  const s = semester();
+  const items: Item[] = [
+    { source: "LearnDropbox", course: "PHYS 121", title: "Reflection", closes: on("02-05 23:59"), worth: "5%" },
+    { source: "LearnDropbox", course: "STAT 231", title: "Response", when: on("02-03 23:59"), closes: on("02-06 17:00") },
+  ];
+  return { ...s, items: [...s.items, ...items] };
+};
+
 /** The same one a day before: a date, a room and a mark are still to come. */
 export const dayBefore = (): Sites => {
   const s = semester();
