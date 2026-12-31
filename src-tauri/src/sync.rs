@@ -5,7 +5,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::Duration;
 
 use base64::prelude::{Engine, BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use planner_core::changes::{self, Change};
 use planner_core::seal::{self, Recovery, Secret, Unreadable};
 use planner_core::sync::{joining, note_down, outgoing, take};
@@ -53,6 +53,22 @@ pub enum Trouble {
 
 type Result<T, E = Failure> = std::result::Result<T, E>;
 
+impl Trouble {
+    pub fn words(self) -> &'static str {
+        match self {
+            Trouble::Offline => "No connection",
+            Trouble::Address => "No planner at that address",
+            Trouble::InUse => "In use already",
+            Trouble::Invitation => "Code used or too old",
+            Trouble::Code => "Wrong code",
+            Trouble::Removed => "Removed on another device",
+            Trouble::Damaged => "Couldn't be read",
+            Trouble::Newer => "Update needed",
+            Trouble::TooBig => "Too large to send",
+        }
+    }
+}
+
 impl From<Trouble> for Failure {
     fn from(t: Trouble) -> Self {
         Failure::Sync(t)
@@ -75,6 +91,9 @@ struct Link {
     /// wrote when there was sync here before.
     #[serde(default)]
     new: bool,
+    /// When it last worked, or was set up.
+    #[serde(default)]
+    last: Option<DateTime<Utc>>,
 }
 
 impl Link {
@@ -120,6 +139,13 @@ pub struct How {
     /// When everything was the same.
     pub last: Option<DateTime<Utc>>,
     pub trouble: Option<Trouble>,
+    /// How often in a row.
+    #[serde(skip)]
+    pub failed: u32,
+}
+
+pub fn how() -> How {
+    *SYNCING.how.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -128,6 +154,7 @@ pub struct State {
     pub url: Option<String>,
     #[serde(flatten)]
     pub how: How,
+    pub stopped: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
@@ -253,11 +280,15 @@ impl<D: Fn() -> Result<Connection>, N: Fn() -> DateTime<Utc>> Sync<'_, D, N> {
     }
 
     pub fn state(&self) -> Result<State> {
-        let link = Link::of(&(self.open)()?)?;
+        let db = (self.open)()?;
+        let (link, stopped) = (Link::of(&db)?, stopped(&db, (self.now)())?);
+        let mut how = *self.how();
+        how.last = how.last.or(stopped);
         Ok(State {
             on: link.is_some(),
             url: link.map(|l| l.url),
-            how: *self.how(),
+            how,
+            stopped,
         })
     }
 
@@ -302,6 +333,7 @@ impl<D: Fn() -> Result<Connection>, N: Fn() -> DateTime<Utc>> Sync<'_, D, N> {
             sent: 0,
             start: 0,
             new: true,
+            last: Some((self.now)()),
         };
         *self.how() = How::default();
         store::atomically(&db, || {
@@ -369,8 +401,13 @@ impl<D: Fn() -> Result<Connection>, N: Fn() -> DateTime<Utc>> Sync<'_, D, N> {
 
     /// Only while nothing else runs.
     async fn run(&self) -> Result<bool> {
-        if Link::of(&(self.open)()?)?.is_none() {
+        let Some(mut link) = Link::of(&(self.open)()?)? else {
             return Ok(false);
+        };
+        if link.last.is_none() {
+            // From an app that didn't keep it. It counts from now.
+            link.last = Some((self.now)());
+            link.update(&(self.open)()?)?;
         }
         let done = self.once().await;
         let mut how = self.how();
@@ -378,11 +415,15 @@ impl<D: Fn() -> Result<Connection>, N: Fn() -> DateTime<Utc>> Sync<'_, D, N> {
             Ok(_) => {
                 *how = How {
                     last: Some((self.now)()),
-                    trouble: None,
+                    ..How::default()
                 }
             }
-            Err(Failure::Sync(t)) => how.trouble = Some(*t),
-            Err(_) => {}
+            Err(e) => {
+                how.failed += 1;
+                if let Failure::Sync(t) = e {
+                    how.trouble = Some(*t);
+                }
+            }
         }
         done
     }
@@ -426,6 +467,9 @@ impl<D: Fn() -> Result<Connection>, N: Fn() -> DateTime<Utc>> Sync<'_, D, N> {
                     Unreadable::Newer => Trouble::Newer,
                 })?);
                 link.read = row.n;
+            }
+            if !part.more {
+                link.last = Some((self.now)());
             }
             let db = (self.open)()?;
             different |= store::atomically(&db, || {
@@ -580,6 +624,12 @@ fn last(db: &Connection) -> Result<i64> {
     Ok(db.query_row("SELECT ifnull(max(seq), 0) FROM changes", [], |r| r.get(0))?)
 }
 
+/// When it last worked, if that is more than two days ago.
+pub fn stopped(db: &Connection, now: DateTime<Utc>) -> Result<Option<DateTime<Utc>>> {
+    let last = Link::of(db)?.and_then(|l| l.last);
+    Ok(last.filter(|at| now - *at > TimeDelta::days(2)))
+}
+
 /// Stops without telling the service.
 pub fn forget(db: &Connection) -> Result<()> {
     Ok(store::forget_setting(db, LINK)?)
@@ -621,7 +671,7 @@ mod tests {
     #[test]
     fn an_edit_is_sent_at_once_and_a_dead_network_is_left_alone() {
         let now: DateTime<Utc> = "2027-02-04T19:10:00Z".parse().unwrap();
-        let after = |r: &Rhythm, s, edited, seen| r.is_due(now + chrono::TimeDelta::seconds(s), edited, seen);
+        let after = |r: &Rhythm, s, edited, seen| r.is_due(now + TimeDelta::seconds(s), edited, seen);
         let mut r = Rhythm::default();
         assert!(after(&r, 0, false, false));
         r.tried(now, true);

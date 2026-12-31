@@ -185,6 +185,25 @@ test("without a network nothing is lost", async () => {
   cloud = await startCloud();
 });
 
+test("sync that has stopped is said on Today", async () => {
+  await pair();
+  await cloud.stop();
+  for (const d of [laptop, phone]) {
+    const { page } = await d.open({ now: "2027-02-06T18:00:00Z", phone: d === phone });
+    const row = page.getByRole("region", { name: "To do" }).locator("div", { hasText: /^Not synced since/ });
+    await page.getByText("Add", { exact: true }).first().waitFor();
+    assert.equal(await row.count(), 0, "not two days yet");
+    await d.call("bench_now", "2027-02-07T19:10:00Z" as any);
+    await reason(d, "sync_now");
+    await page.evaluate(() => (window as any).fake.tell("synced"));
+    await page.getByText("Not synced since Thu 4").waitFor();
+    await page.getByText("No connection", { exact: true }).waitFor();
+    // The phone's dates are old for the same reason.
+    assert.equal(await page.getByText("last checked").count(), d === phone ? 0 : 1);
+    await page.context().close();
+  }
+});
+
 test("one service is for one person, and it can be emptied", async () => {
   await start();
   assert.deepEqual(await reason(phone, "sync_start", { url: cloud.url }), { reason: "Sync", detail: "InUse" });

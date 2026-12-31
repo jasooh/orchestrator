@@ -3,7 +3,14 @@ import { listen } from "@tauri-apps/api/event";
 import { over, phone } from "./phone.ts";
 
 export type Trouble = "Offline" | "Address" | "InUse" | "Invitation" | "Code" | "Removed" | "Damaged" | "Newer" | "TooBig";
-export type State = { on: boolean; url: string | null; last: string | null; trouble: Trouble | null };
+export type State = {
+  on: boolean;
+  url: string | null;
+  last: string | null;
+  trouble: Trouble | null;
+  /** When it last worked, if that is more than two days ago. */
+  stopped: string | null;
+};
 export type Device = { name: string; seen: number; me: boolean };
 
 export const thisOne = phone ? "phone" : "laptop";
