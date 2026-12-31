@@ -81,6 +81,11 @@ const cut = (page: Page) =>
         if (hides && e.scrollWidth > e.clientWidth + 1 && e.clientWidth < 38) bad.push(`too short: ${e.textContent} (${e.clientWidth})`);
       }
     }
+    // The words of a scale.
+    for (const scale of document.querySelectorAll("[data-scale]")) {
+      const words = [...scale.children].map((e) => ({ text: e.textContent, ...e.getBoundingClientRect().toJSON() }));
+      words.slice(1).forEach((w, n) => w.left < words[n].right + 4 && bad.push(`touching: ${words[n].text} ${w.text}`));
+    }
     return bad;
   });
 

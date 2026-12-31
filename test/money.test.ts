@@ -66,6 +66,32 @@ test("the day of a card's minimum is asked for, never guessed", async () => {
   assert.deepEqual(wrong, []);
 });
 
+test("a card payment that is late stands on Today", async () => {
+  await fill(bench);
+  await bench.call("shut_money");
+  const now = "2027-02-13T17:00:00Z";
+  await bench.call("bench_now", now);
+  for (const phone of [false, true]) {
+    const { page, wrong } = await bench.open({ phone, now });
+    const row = page.getByRole("region", { name: "To do" }).locator("div.bg-row", { hasText: "Card payment" });
+    assert.ok(await red(row.getByText("Late", { exact: true })));
+    // Only there, and neither with a name nor with an amount.
+    assert.equal(await page.getByText(/card payment/i).count(), 1);
+    await row.getByRole("button", { name: "Money" }).click();
+    await page.getByLabel("PIN", { exact: true }).waitFor();
+    await nav(page, "Calendar");
+    const late = box(page, "Day").getByRole("button", { name: /Card payment late/ });
+    const bar = late.locator("span").nth(1);
+    assert.equal(await bar.evaluate((e) => getComputedStyle(e).backgroundColor), "rgb(176, 13, 38)");
+    if (!phone) {
+      await page.locator('[data-day="2027-02-20"]').click();
+      await page.getByRole("complementary").locator("strong", { hasText: "Card payment due" }).waitFor();
+    }
+    assert.deepEqual(wrong, []);
+    await page.context().close();
+  }
+});
+
 test("a wrong PIN shows nothing, and five of them make it wait", async () => {
   await fill(bench);
   await bench.call("shut_money");

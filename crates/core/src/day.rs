@@ -20,6 +20,8 @@ pub enum Kind {
     Date,
     /// Something of the Money screen. Never says what.
     Money,
+    /// The same, if it should have been paid before.
+    Late,
     /// Something that a site may mean this day for. You haven't confirmed it.
     Maybe,
     Free,
@@ -137,7 +139,11 @@ pub fn add_money(all: &mut Vec<Item>, money: impl Iterator<Item = (&'static str,
     all.extend(money.map(|(title, done)| Item {
         title: title.into(),
         done,
-        ..Item::new(Kind::Money)
+        ..Item::new(if title.ends_with(" late") {
+            Kind::Late
+        } else {
+            Kind::Money
+        })
     }));
     sort(all);
 }

@@ -14,7 +14,7 @@ import { count, unknown } from "../words.ts";
 const kinds = ["school", "relationship", "money", "events"] as const;
 type Kind = (typeof kinds)[number];
 const kindOf = (i: DayItem): Kind =>
-  i.kind === "event" ? "events" : i.kind === "date" ? "relationship" : i.kind === "money" ? "money" : "school";
+  i.kind === "event" ? "events" : i.kind === "date" ? "relationship" : i.kind === "money" || i.kind === "late" ? "money" : "school";
 const MOST = 3;
 
 /** Exams first, then what is due, and the rest as in the day. */
@@ -188,11 +188,13 @@ const Panel = ({ day, items, all }: { day: string; items: DayItem[]; all: DayIte
     count(many("event"), "event"),
     count(many("maybe"), "not confirmed", "not confirmed"),
   ].filter(Boolean);
+  // Such as a payday, if there is nothing to count.
+  const names = new Set(items.filter((i) => i.kind !== "free").map((i) => i.title));
   return (
     <>
       {!phone && (
         <Figure label={weekday(day).slice(0, 3)} big={monthDay(day)}>
-          <strong className="font-semibold">{say.join(", ") || missing || "Nothing planned"}</strong>
+          <strong className="font-semibold">{say.join(", ") || [...names].join(", ") || missing || "Nothing planned"}</strong>
           {say.length > 0 && missing && <span className="block text-mid">{missing}</span>}
         </Figure>
       )}

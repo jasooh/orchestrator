@@ -139,7 +139,7 @@ export type Dated = {
   remind: boolean;
 };
 export type DayItem = {
-  kind: "class" | "due" | "exam" | "event" | "date" | "money" | "maybe" | "free";
+  kind: "class" | "due" | "exam" | "event" | "date" | "money" | "late" | "maybe" | "free";
   start: string | null;
   end: string | null;
   title: string;
@@ -175,6 +175,11 @@ export type Prefs = {
   exam: Before[];
   dates: Before[];
   bills: Before[];
+  cards: Before[];
+  tuition: Before[];
+  /** On Sundays. */
+  check_in: string | null;
+  tax: boolean;
   summary: string | null;
   quiet: [string, string] | null;
   changes: boolean;

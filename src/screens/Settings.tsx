@@ -41,33 +41,63 @@ const stops: [string, Before][] = [
   ["15 min", { minutes: 15 }],
 ];
 const EVENING = 10;
-const ticks: [number, string][] = [
-  [0, "3 wk"],
-  [3, "1 wk"],
-  [9, "1 day"],
-  [14, "4 h"],
-  [19, "15 min"],
-];
+/** Where the times of a slider stand, and those that are written above it. */
+type Scale = { stops: [string, Before][]; ticks: [number, string][] };
+const hours: Scale = {
+  stops,
+  ticks: [
+    [0, "3 wk"],
+    [3, "1 wk"],
+    [9, "1 day"],
+    [14, "4 h"],
+    [19, "15 min"],
+  ],
+};
+/** For what is due on a day, at no time. */
+const days: Scale = {
+  stops: [...stops.slice(0, EVENING + 1), ["On the day", { minutes: 0 }]],
+  ticks: [
+    [0, "3 wk"],
+    [3, "1 wk"],
+    [7, "3 days"],
+    [11, "On the day"],
+  ],
+};
 const MOST = 4;
-const stopOf = (b: Before) => {
+const stopOf = (b: Before, { stops }: Scale) => {
   if (b === "evening") return EVENING;
   const exact = stops.findIndex(([, s]) => s !== "evening" && s.minutes === b.minutes);
   return exact >= 0 ? exact : stops.findIndex(([, s]) => s !== "evening" && s.minutes <= b.minutes);
 };
 
-const Ticks = ({ className = "" }: { className?: string }) => (
-  <div aria-hidden className={`relative h-4 text-[12px] text-mid ${className}`}>
-    {ticks.map(([i, t]) => (
-      <span
-        key={i}
-        className="absolute whitespace-nowrap"
-        style={
-          i === 0 ? { left: 0 } : i === 19 ? { right: 0 } : { left: `calc(8px + (100% - 16px) * ${i / 19})`, transform: "translateX(-50%)" }
-        }
-      >
-        {t}
-      </span>
-    ))}
+const Ticks = ({ of: { ticks, stops }, className = "" }: { of: Scale; className?: string }) => {
+  const last = stops.length - 1;
+  return (
+    <div aria-hidden data-scale="" className={`relative h-4 text-[12px] text-mid ${className}`}>
+      {ticks.map(([i, t]) => (
+        <span
+          key={i}
+          className="absolute whitespace-nowrap"
+          style={
+            i === 0
+              ? { left: 0 }
+              : i === last
+                ? { right: 0 }
+                : { left: `calc(8px + (100% - 16px) * ${i / last})`, transform: "translateX(-50%)" }
+          }
+        >
+          {t}
+        </span>
+      ))}
+    </div>
+  );
+};
+
+/** The heading of some alerts, with the scale of their sliders. */
+const Alerts = ({ name, of, className = "" }: { name: string; of: Scale; className?: string }) => (
+  <div className={`flex shrink-0 items-end gap-6 pb-2 ${className}`}>
+    <h2 className="head w-[318px] shrink-0 max-[1300px]:w-[210px]">{name}</h2>
+    {!phone && <Ticks of={of} className="flex-1" />}
   </div>
 );
 
@@ -120,15 +150,11 @@ export const Settings = () => {
     <Screen title="Settings" panel={<Panel login={login} setLogin={setLogin} />} close={() => go("today")}>
       {now && (
         <>
-          <div className="flex shrink-0 items-end gap-6 pb-2">
-            <h2 className="head w-[318px] shrink-0 max-[1300px]:w-[210px]">Alerts</h2>
-            {!phone && <Ticks className="flex-1" />}
-          </div>
+          <Alerts name="Alerts" of={hours} />
           <Times name="Assignments" value={now.assignment.map((minutes) => ({ minutes }))} set={(v) => put({ assignment: v.map(plain) })} />
           <Times name="Worth 15% or more" value={now.heavy.map((minutes) => ({ minutes }))} set={(v) => put({ heavy: v.map(plain) })} />
           <Times name="Exams" evening value={now.exam} set={(exam) => put({ exam })} />
           <Times name="Relationship dates" evening value={now.dates} set={(dates) => put({ dates })} />
-          <Times name="Bills" evening value={now.bills} set={(bills) => put({ bills })} />
           <Clock
             name="Daily summary"
             on={now.summary !== null}
@@ -167,6 +193,29 @@ export const Settings = () => {
           </Clock>
           <Toggle name="Date changes" on={now.changes} turn={(changes) => put({ changes })} />
           <Toggle name="Sign-in expired" on={now.signed_out} turn={(signed_out) => put({ signed_out })} />
+          <Alerts name="Money" of={days} className="mt-9" />
+          <Times name="Card payments" of={days} evening value={now.cards} set={(cards) => put({ cards })} />
+          <Times name="Tuition" of={days} evening value={now.tuition} set={(tuition) => put({ tuition })} />
+          <Times name="Bills" of={days} evening value={now.bills} set={(bills) => put({ bills })} />
+          <Clock
+            name="Money check-in"
+            on={now.check_in !== null}
+            turn={(on) => put({ check_in: on ? (base?.check_in ?? "18:00:00") : null })}
+            text={now.check_in ? `Sundays, ${clock(now.check_in)}` : "Off"}
+          >
+            <Slider
+              names={["Money check-in"]}
+              say={(n) => clock(time(n))}
+              filled
+              min={8 * 60}
+              max={22 * 60}
+              step={30}
+              disabled={!now.check_in}
+              value={[count(now.check_in ?? "18:00:00")]}
+              onValueChange={([n]) => put({ check_in: time(n) })}
+            />
+          </Clock>
+          <Toggle name="Tax return" on={now.tax} turn={(tax) => put({ tax })} />
           <div
             data-bar="low"
             className="sticky -bottom-6 -mb-6 phone:-bottom-16 flex h-[69px] shrink-0 items-center gap-3 border-t border-ink bg-white"
@@ -194,10 +243,11 @@ export const Settings = () => {
 
 const plain = (b: Before) => (b === "evening" ? 720 : b.minutes);
 
-type TimesProps = { name: string; value: Before[]; evening?: boolean; set: (v: Before[]) => void };
+type TimesProps = { name: string; value: Before[]; evening?: boolean; of?: Scale; set: (v: Before[]) => void };
 /** Any number of times before, each with a handle of its own. */
-const Times = ({ name, value, evening, set }: TimesProps) => {
-  const at = value.map(stopOf).sort((a, b) => a - b);
+const Times = ({ name, value, evening, of = hours, set }: TimesProps) => {
+  const { stops } = of;
+  const at = [...new Set(value.map((b) => stopOf(b, of)))].sort((a, b) => a - b);
   const put = (to: number[]) => set(to.map((i) => stops[i][1]));
   const slide = (to: number[]) => {
     // There is no evening before for assignments: go past it.
@@ -205,7 +255,7 @@ const Times = ({ name, value, evening, set }: TimesProps) => {
     const next = to.map((v) => (v === EVENING && !evening ? (from < EVENING ? EVENING + 1 : EVENING - 1) : v));
     if (new Set(next).size === next.length) put(next);
   };
-  const free = [8, 14, 3, 9, 16, 5].find((i) => !at.includes(i));
+  const free = (of === days ? [9, 11, 5, 3, 7] : [8, 14, 3, 9, 16, 5]).find((i) => !at.includes(i));
   return (
     <div
       role="group"
@@ -246,15 +296,15 @@ const Times = ({ name, value, evening, set }: TimesProps) => {
         <Slider
           key={at.length}
           names={at.map((_, i) => `${name}, time ${i + 1}`)}
-          say={(i) => (i === EVENING ? "Evening before" : `${stops[i][0]} before`)}
-          ticks={ticks.map(([i]) => i)}
+          say={(i) => (/^\d/.test(stops[i][0]) ? `${stops[i][0]} before` : stops[i][0])}
+          ticks={of.ticks.map(([i]) => i)}
           min={0}
-          max={19}
+          max={stops.length - 1}
           step={1}
           value={at}
           onValueChange={slide}
         />
-        {phone && <Ticks />}
+        {phone && <Ticks of={of} />}
       </div>
     </div>
   );

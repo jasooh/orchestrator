@@ -26,7 +26,8 @@ export const DayList = ({ items, day, wide }: { items: DayItem[]; day: string; w
       {items.map((i, n) => {
         const free = i.kind === "free",
           maybe = i.kind === "maybe";
-        const now = day === today.day && i.kind === "due" && !i.done;
+        const now = i.kind === "late" || (day === today.day && i.kind === "due" && !i.done);
+        const money = i.kind === "money" || i.kind === "late";
         const inside = (
           <>
             <span className={`${wide ? "w-[52px]" : "w-[77px]"} shrink-0 whitespace-nowrap text-left text-mid`}>
@@ -45,7 +46,7 @@ export const DayList = ({ items, day, wide }: { items: DayItem[]; day: string; w
           </>
         );
         const row = `flex items-center ${wide ? "min-h-[34px]" : "min-h-10"} ${now ? "-mx-2 w-[calc(100%+16px)] rounded bg-row px-2" : "w-full"}`;
-        const opens = ((i.kind === "due" || i.kind === "exam" || i.kind === "date" || maybe) && i.id) || i.kind === "money";
+        const opens = ((i.kind === "due" || i.kind === "exam" || i.kind === "date" || maybe) && i.id) || money;
         return (
           <li key={`${i.kind} ${i.id} ${n}`}>
             {opens ? (
@@ -53,11 +54,7 @@ export const DayList = ({ items, day, wide }: { items: DayItem[]; day: string; w
                 type="button"
                 className={`${row} phone:min-h-11 hover:[&>span:nth-child(3)]:underline`}
                 onClick={() =>
-                  i.kind === "date"
-                    ? go("relationship")
-                    : i.kind === "money"
-                      ? go("money")
-                      : edit(i.id, maybe ? { day, time: i.start } : undefined)
+                  i.kind === "date" ? go("relationship") : money ? go("money") : edit(i.id, maybe ? { day, time: i.start } : undefined)
                 }
               >
                 {inside}

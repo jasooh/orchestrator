@@ -101,6 +101,47 @@ test("times of day and switches", async () => {
   assert.deepEqual([now.quiet, now.summary, now.changes], [["00:30:00", "08:00:00"], null, false]);
 });
 
+test("alerts about money are for whole days", async () => {
+  const { page, wrong } = await settings();
+  const times = (name: string) =>
+    page
+      .getByRole("group", { name, exact: true })
+      .getByRole("slider")
+      .evaluateAll((all) => all.map((e) => e.getAttribute("aria-valuetext")));
+  assert.deepEqual(await times("Bills"), ["5 days before", "1 day before"]);
+  assert.deepEqual(await times("Card payments"), ["5 days before", "1 day before", "On the day"]);
+  assert.deepEqual(await times("Tuition"), ["2 weeks before", "3 days before", "On the day"]);
+
+  await page.getByRole("slider", { name: "Bills, time 2" }).focus();
+  const seen = [];
+  for (let i = 0; i < 3; i++) {
+    await page.keyboard.press("ArrowRight");
+    seen.push((await times("Bills"))[1]);
+  }
+  assert.deepEqual(seen, ["Evening before", "On the day", "On the day"]);
+  const tuition = page.getByRole("group", { name: "Tuition", exact: true });
+  await tuition.getByRole("button", { name: "Remove On the day, Tuition" }).click();
+  await tuition.getByRole("button", { name: "Add a time, Tuition" }).click();
+  assert.equal(new Set(await times("Tuition")).size, 3);
+
+  await page.getByText("Sundays, 6:00 pm").waitFor();
+  await page.getByRole("slider", { name: "Money check-in" }).focus();
+  await page.keyboard.press("ArrowLeft");
+  await page.getByText("Sundays, 5:30 pm").waitFor();
+  await page.getByRole("switch", { name: "Tax return" }).click();
+  await page.getByText("4 unsaved changes").waitFor();
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByText("No changes").waitFor();
+  const now = await alerts();
+  assert.deepEqual(now.bills, [{ minutes: 5 * DAY }, { minutes: 0 }]);
+  assert.deepEqual([now.check_in, now.tax], ["17:30:00", false]);
+  await page.getByRole("switch", { name: "Money check-in" }).click();
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByText("No changes").waitFor();
+  assert.equal((await alerts()).check_in, null);
+  assert.deepEqual(wrong, []);
+});
+
 test("leaving with unsaved changes asks", async () => {
   const { page } = await settings();
   await page.getByRole("switch", { name: "Date changes" }).click();

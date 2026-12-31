@@ -101,6 +101,8 @@ export const Today = () => {
   const rest = first < 0 ? [] : ahead.filter((i, n) => n >= first || i.kind !== "free");
   const missing = unknown(saved, now.day);
   const news = updates(saved);
+  // What it is and how much stands behind the lock.
+  const owed = [...new Set(today.filter((i) => i.kind === "late").map((i) => i.title.replace(/ late$/, "")))];
   // On the phone what is due stands right below, and the time between in the Calendar.
   const seen = phone ? rest.filter((i) => i.kind !== "free" && i.kind !== "due") : rest;
   const further = phone && dated.find((e) => e.test && !e.closing && e.when!.day > now.day);
@@ -199,6 +201,7 @@ export const Today = () => {
       </section>
 
       {(soon.length > 0 ||
+        owed.length > 0 ||
         out.length > 0 ||
         old.length > 0 ||
         (!phone && unused.length > 0) ||
@@ -229,6 +232,13 @@ export const Today = () => {
               </div>
             );
           })}
+          {owed.map((name) => (
+            <Notice key={name} name={name} text="Late" bad>
+              <Button size="small" onClick={() => go("money")}>
+                Money
+              </Button>
+            </Notice>
+          ))}
           {alone && (
             <Notice name="Laptop" text="Not connected">
               <Scan done={() => void api.saved().then(setSaved)} failed={(e) => say({ text: why(e), bad: true })}>
