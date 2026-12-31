@@ -15,18 +15,18 @@ Each with why, and what it costs if it is wrong.
 - `Update` keeps title, detail and new date itself — the entry can be gone later — cost: a little repeated text.
 - `days(from,to)` instead of `day(day)` — the month needs all of them at once — cost: none.
 - alerts for several things at one time are put together — fewer pop-ups — cost: one alert names several items.
-- typed events also read ranges ("7-9 pm") — cost: "7-9" in a title without am/pm stays text.
+- typed events also read ranges ("7-9 pm", "7-9") — cost: "chapters 7-9" without its word would be read as a time.
 - autoplanner's old database upgrades left out — new app, no old data — cost: autoplanner edits are not carried over.
-- event undo sets the old text again under the same id — cost: none.
+- undoing an event brings back the whole event with its day, also one that was moved or skipped — cost: none.
 - "A3", "HW2" count as names of work — cost: a sentence with such a code can be read as that item.
 - sign-ins stand under To do but are not in "left today" — cost: count is 1 lower than the number of rows.
 - exams have no checkbox, they are over when their time is — cost: can't be ticked early.
 - Money and Relationship nav and calendar filters come with their own plans — as the plan says for nav — cost: Calendar shows 2 filters for now.
-- Later shows 5 and "Show all" — cost: one more press.
+- Later is shown by weeks ("Feb 15-21, 2 due, 7%"), with every exam by name — a list of 5 hid a bad week — cost: one press to see a week's items.
 - pressing a school item in Calendar opens it in place instead of going to School — keeps the day in view — cost: differs from the plan.
 - screens were written before their browser tests, against the mockups, then tested — cost: those tests weren't seen failing first; the one fault they found (undo of several edits) was fixed test-first.
 - several fields saved at once are one change (`change_together`) — undo keeps one step — cost: none.
-- a submission seen once counts for good, even if LEARN stops listing it — cost: something taken back shows as done until unticked.
+- a submission seen once counts for good, even if the site stops listing it: LEARN, Crowdmark's hand-in time, a quiz that LEARN calls completed, or a mark — cost: something taken back shows as done until unticked.
 - the probe runs from the development window's console, not from a button — cost: a line to paste.
 - RBC and CIBC columns are from general knowledge, not a real file — anything else is refused — the reader needs a fix if wrong
 - typed lines travel in `saved` and the note has its own command — undo and the calendar already follow `saved`, and typing must not be overwritten by a refresh — small rework if wrong
@@ -99,9 +99,75 @@ Six reviewers tried the app as its user. In Money the figures were right one by 
 - the bank's own words, such as "CONTACTLESS INTERAC PURCHASE", don't count when a category is learned from a name.
 - a late card payment or tuition alerts every day, for up to 30 days. Late bills don't — cost: a bill that really failed is only red in the app.
 
+## School, after the review
+
+What the reviewers found in School, Today, Calendar and the alerts was of one kind: something was dropped or guessed without a word. What was decided:
+
+### What is read
+
+- a sentence about a thing stands on that thing, and changes nothing by itself. Tried on 40 long made-up posts that were written before: 36 right, 4 with a wrong day, none lost — cost: read the words before pressing the day.
+- a sentence counts as known only if the item already has the new date. A cancellation is always asked.
+- "Only midterm" means that no other numbered midterm is in that course.
+- a term in a title is dropped ("Midterm F26" is "Midterm") — cost: a practice exam with a date shows as "Two dates".
+- names are joined in two steps: the exact name first, then without its topic, section or "submission", and that only if each site has it once. Homework 3 and Assignment 3, Test 1 and Midterm 1, or a lab and its report stay apart — cost: some things stand there twice.
+- marks are matched by the exact name only. They tick something off once its due date is over, and a mark of 0 never does — cost: a tick comes later than it could.
+- a weight: yours first, then LEARN's, then the outline's. "Best 4 of 5" and "20% or 30%" count for none.
+- entries typed into LEARN's calendar: names of work are taken, classes and what is given out are left out, the rest is asked. More than five of these in one course are taken for the topics of its classes and stand in Sources — cost: a course whose teacher types much has to be looked at once.
+- up to three old dates in a course are asked singly, more become one line ("Old dates: CS 241").
+- "Not listed" is said only if the site was really read, and not of what is done.
+- if LEARN closes something before the date that another site gives, it stands at the closing time, unless the date is yours or it is a test.
+- a question whose days all lay before the site was first read isn't asked.
+- a course whose outline gives no class times counts as one without classes.
+
+### What is shown
+
+- two dates that read the same are no question, even if the exact minute differs.
+- what is over a week late stands below and no longer counts in the big number; the head still says "n late" — otherwise one lost lab spoils every day.
+- a test without an end counts as an hour, to find two at the same time.
+- an unconfirmed day has no mark in the month, only a row in the list of that day.
+- the topics of classes and what only closes are no second, unconfirmed row on a day.
+- one row names a common cause ("School, No connection") instead of one for each site.
+- a late card payment or tuition stands under To do on Today, in red, without an amount. "Money" opens the lock.
+- an exam of your own needs a time.
+- something deleted within a minute of being typed isn't listed under Deleted.
+
+### What is typed into the Calendar
+
+- "7:30" follows the word beside it: morning words mean am, evening words pm. "07:30" and "19:15" are 24-hour times.
+- what isn't understood ("every 8 hours", "in 2 weeks", "2/12") stays as words on the day that is open, and the message names that day.
+- moving a weekly event moves that one day.
+
+### Alerts and sync
+
+- sign-ins, sites that weren't read and sync that stopped are one alert a day, not in quiet hours, not in the first 6 minutes after waking, and not outside the term.
+- something found at night and due within an hour of the end of quiet hours is said at once.
+- the summary comes at the time you chose, also in quiet hours.
+- on the laptop sync counts as stopped after 2 days and three failed tries in a row, on the phone after 2 days.
+- two records of one item that exist already are not joined; the first one counts.
+- both devices must have the same version. An older one drops what it doesn't know (worth, mark, "Exam") when it changes the same item.
+
+### Setting up, and damaged data
+
+- "Skip" takes the suggested term. "No courses" travels to the other device, "Not used" stays on the laptop.
+- "Open at login" is switched on at the end of setting up — alerts need the app to run.
+- a damaged file is put aside as "planner 2027-02-04.db", never deleted, and only after "Recovery code" or "Start over" has worked.
+- a file without its key counts as damaged, and so does a key without its file — cost: deleting only the app's folder shows that page once.
+
 ## Small faults left
 
 - choosing a file for longer than a minute locks Money, and the file has to be chosen again
 - pressing "Change" for courses in Settings drops unsaved alert settings without asking
 - closing the window to the menu bar was not tried on a real desktop
 - switching a bell on for a date less than 7 days away shows its alert at once
+- a key that Android's key store has lost still ends the phone app at its start; joining again after deleting the app's data brings everything back
+- on the Mac the app can't tell that notifications are switched off
+- the phone gives no alert if its file can't be read; the app says it when opened
+- a file damaged only in Money's part isn't noticed at the start
+- a class schedule that can't be read isn't told apart from none
+- weekly lines of an outline without "due" ("Online quiz every Monday before 11:59 pm") aren't asked about
+- a LEARN quiz that isn't in the course's Content with a date is ticked only by its mark
+- only Courses says that a course is gone, Today doesn't
+- questions from PDFs stay on the laptop
+- both devices show every alert
+- typed events have no alerts
+- a goal's "saved" typed on both devices while apart keeps only the later one

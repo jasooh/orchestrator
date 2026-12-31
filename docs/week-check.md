@@ -42,3 +42,8 @@ Count, against LEARN, the outlines, Crowdmark and Odyssey themselves.
 - [ ] Change a date, and undo it with Command-Z
 - [ ] Quit and reopen: everything is still there
 - [ ] A PDF with a deadline in it: it is under "Needs a date"
+- [ ] A course with several outlines: the choice names the section and the teacher, not "Title 1"
+- [ ] Write a quiz on LEARN: it is done after the next check
+- [ ] Hand something in on Crowdmark: the same
+- [ ] "LEARN calendar" under "Needs a date": how many were nothing to do
+- [ ] Replace the app with a newer build: everything is still there, after "Always Allow"

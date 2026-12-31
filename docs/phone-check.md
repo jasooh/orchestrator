@@ -13,6 +13,9 @@ About a day, most of it waiting. Phone model and Android version:
 | Add 5 more, restart the phone, don't open the app | The same | |
 | Close the app on battery, add a thing on the laptop | Its alert is on the phone within an hour | |
 | Back button | Closes what is open, then goes to Today, then leaves | |
+| Two things of the same name, due at the same time in two courses | Two alerts, each with its course | |
+| Switch Planner's notifications off in Android's settings and come back | Today says "Notifications off". Switched on again, it goes, and what waited comes | |
+| Something that the laptop finds between 11 pm and 8 am | Its alert comes at 8 am | |
 
 For quick alerts: Settings, Assignments, 15 min. Then add things due in 16 to 30 minutes, outside 11 pm to 8 am.
 

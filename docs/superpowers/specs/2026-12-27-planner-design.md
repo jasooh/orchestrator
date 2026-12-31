@@ -96,6 +96,10 @@ LEARN, Crowdmark, Odyssey, outlines        bank CSV files
 - **Recovery code:** shown once at setup, to write down. It restores everything on a new device. Losing both devices and the code loses the data.
 - **Lost phone:** Remove on the laptop. That phone can no longer connect, a new key is made, and the cloud copy is replaced under it. Data already on that phone stays there, behind its own lock.
 - **Never synced:** school sessions, bank files, account numbers.
+- The first sync of a device sends everything it holds. What is switched off is off on every device.
+- An item has the same number on every device, so edits made apart come together.
+- If it stops for 2 days, Today says "Not synced since Thu 4" with the reason, and so does the daily alert.
+- Until sync is set up, Settings says "No copy".
 - **When:** seconds after an edit, on opening, and in the background on the phone. Android allows about every 15 minutes at best.
 
 ## 7. School
@@ -117,17 +121,26 @@ Sign-in windows that never see the password; LEARN courses, assignments, quizzes
 The LEARN addresses for announcements, submissions and grades must be tried on a real account early, since Waterloo can switch any of them off. If one is off, that part says "Not available" and the rest carries on.
 
 ### Rules
-- A date the app isn't sure of goes in the **Needs a date** list with the original wording. It never guesses.
-- When two sources disagree, both dates show until you pick.
+- A date the app isn't sure of is asked about, with the site's own words and the day as a button. That covers "tentative", last year's dates, sentences with a date, and entries in LEARN's calendar that may be nothing to do. It stands in **Needs a date**, and as "Not confirmed" on its day, until you answer. The app never guesses.
+- When two sources disagree about a date or a room, both show until you pick.
 - Your edits win. If a site changes afterwards, you're told, and your value stays.
-- An item missing from its source is marked "No longer listed", never deleted silently.
-- Announcements and PDFs never change a date by themselves. They add a suggestion to confirm (Proposal).
-- You choose your sections once per term, from the ones in the outline.
+- An item or a course missing from its source is marked "Not listed", never deleted silently.
+- Announcements and PDFs never change a date by themselves. What they say stands on the thing it is about ("Changed?", "Cancelled?" or the new day) until you answer.
+- 12:00 am is the end of the day before: "Feb 5, 12:00 am" shows as Feb 4, 11:59 pm.
+- What only closes stands on that day as "Closes".
+- A weight that several share ("20%, Quizzes 1-5") counts for none of them alone. Worth, mark and "Exam" can be typed for anything.
+- Handing in on LEARN or Crowdmark, a completed quiz, or a mark after the due date ticks an item off. Never a test.
+- The same work under two names ("HW 4", "Homework 4") is one item if each site has it once. What may be other work stays apart.
+- What you deleted can be put back. If it had no date, it comes back once a site gives it one.
+- You choose your section once per term, on Today or in Settings. A day whose class times aren't known is never called free.
 
 ### Checks (Proposal)
 - Every 4 hours while the laptop is awake, on opening, and on a Check now button. The app keeps running in the menu bar.
 - Missed checks run when the laptop wakes. With the laptop off, nothing new is collected; alerts already on the phone still fire.
-- An expired sign-in pauses that site, shows it in the app and alerts at most once a day.
+- An expired sign-in pauses that site, shows it in the app and alerts at most once a day. A new sign-in starts a check at once.
+- A site that wasn't read for a day is named on Today with the reason and the day of its last check. Before the first check nothing is called done or free.
+- Setting up can be skipped. A site can be "Not used", and a term can have no courses.
+- The next term's courses are asked for once nothing of this term is ahead.
 - Each source shows when it was last read. One failure never blocks the others or empties their data.
 - Requests are spaced out and limited to uwaterloo sites and Crowdmark.
 
@@ -135,29 +148,41 @@ The LEARN addresses for announcements, submissions and grades must be tried on a
 
 | Alert | When |
 |---|---|
-| Daily summary | 8:30 am, skipped if empty |
+| Daily summary | 8:30 am, skipped if empty. Exams are named |
 | Assignment | 2 days and 4 hours before |
 | Worth 15% or more | Also 7 days before |
 | Exam | 7 days before, the evening before, 2 hours before |
+| Relationship date | 7 days before and the evening before, if its bell is on |
 | Something changed | When the phone learns of it |
-| Sign in again | At most daily |
-| Bills, card payments, relationship dates | Set per item |
+| Sign in again, a site not read for a day, sync stopped for 2 days | At most daily, together |
+| Card payment | 5 days and 1 day before, on the day, then "late" every day for up to 30 days |
+| Tuition | 2 weeks and 3 days before, on the day, then "late" the same way |
+| Bill | 5 days and 1 day before |
+| Trial | 1 day before |
+| Purchase that you put off | On the day |
+| Money check-in | Sundays, 6:00 pm |
+| Tax return | March 1, a week before, and on the day |
 
 - Quiet from 11 pm to 8 am. An alert that falls inside moves to 8 am, or to 10:55 pm the night before if 8 am would be too late (Proposal).
 - Marking something done cancels its alerts.
 - Alerts are scheduled on the phone, so they work offline. Exact times need one Android permission; without it they can run late, and Settings says so.
+- Several at one time become one, with their times. Two of one name have their course.
+- What is found in quiet hours waits for their end, unless it would be too late by then.
+- With notifications switched off, the phone says "Notifications off" on Today, and what waited comes once they are on again.
 - Money alerts read "Bill due", with no name or amount.
 
 ## 9. Screens
 
 The mockups are the reference for layout and wording. Short labels only.
 
-- **Today:** what's left today with progress, the rest of the day in order, next exam, updates, quick spending. No balances.
-- **School:** items, Needs a date, grades, updates.
-- **Calendar:** School, Relationship, Money and Events filters. Type events like "Volleyball 7 pm weekly". Pressing a day shows classes, deadlines, events and free gaps in order.
+- **Today:** what's left today with progress, the rest of the day in order, next exam ("Exam today" on its day), updates, quick spending. Under To do also what needs you: a sign-in, a section to choose, something announced, "Card payment, Late". Then the next 7 days, what is late, and later by weeks with every exam. No balances.
+- **School:** items, Needs a date, grades, updates, sources, done, deleted.
+- **Calendar:** School, Relationship, Money and Events filters. The month names the course, and shows an exam first. Pressing a day shows classes, deadlines, events and free gaps in order. Events are typed: "Volleyball 7 pm weekly", "Yoga Tue/Thu 6-7", "Trip Feb 19-21". What is typed as due becomes an item. The message says the day and time that were read. An event can be moved, skipped once, or deleted.
 - **Money:** Overview, Plan, Savings, Debt, Bills. Locked.
 - **Relationship:** notes, watch-out list, dates with reminders.
 - **Settings:** alert sliders with Save and Discard, devices, sign-ins, sections.
+- Every "Calendar" link opens it on the day of what stands below the link.
+- If the saved data can't be read, a page of its own offers "Try again", "Recovery code" and "Start over". The old file is kept.
 
 **Lock:** fingerprint or Touch ID, PIN as backup. Locks again after 1 minute away (Proposal). Touch ID uses a community add-on, so PIN must work without it. Money is hidden from the phone's recent-apps picture (Proposal).
 

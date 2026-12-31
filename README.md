@@ -2,7 +2,7 @@
 
 A private planner for a University of Waterloo student. It collects school deadlines by itself, keeps a calendar, and holds notes and dates for a relationship. It also plans money by school and work term. An Android app shows the same and stays in sync.
 
-The problem it solves: deadlines are spread over LEARN, Crowdmark, Odyssey and course outlines, and they move. Planner reads all four, puts them in one list, and says when something changed. It only ever reads those sites, and never submits or edits anything.
+The problem it solves: deadlines are spread over LEARN, Crowdmark, Odyssey and course outlines, and they move. Planner reads all four, puts them in one list, and says when something changed. Where a page is unclear it shows the page's own words and asks. It only ever reads those sites, and never submits or edits anything.
 
 ![Today](docs/screens/today-1360.png)
 
@@ -16,9 +16,9 @@ The problem it solves: deadlines are spread over LEARN, Crowdmark, Odyssey and c
 |---|---|---|
 | Today | What is left today, the rest of the day in order, next exam, updates | Built |
 | School | Every item, those that need a date, grades and targets | Built, not yet tried on a real account |
-| Calendar | Month and day, events typed like "Volleyball 7 pm weekly" | Built |
+| Calendar | Month and day, events typed like "Volleyball 7 pm weekly" or "Yoga Tue/Thu 6-7" | Built |
 | Relationship | Notes, a watch-out list, dates typed like "Birthday Sep 23" | Built |
-| Settings | Alert times, quiet hours, accounts, class sections | Built |
+| Settings | Alert times for school, money and dates, quiet hours, accounts, class sections | Built |
 | Money | Left to spend, budget by term, card payoff, savings, bills, RBC and CIBC statement import, behind a PIN | Built, not yet tried on a real statement |
 | Sync | Encrypted changes through a small Cloudflare service of your own | Built, not yet run on Cloudflare |
 | Phone | The same screens on Android, one-tap spending, alerts with the app closed, fingerprint | Built, not yet tried on a real phone |
@@ -81,7 +81,7 @@ Step 7 is a choice worth noticing. The screens never work out the new state them
 
 **Keep what you were told apart from what you decided.** The table `deadlines` holds what the sites say, and `mine` holds your edits. The list on screen is both together. A new check replaces the first and can't touch the second. *See `own.rs`.*
 
-**Say "don't know" instead of guessing.** A line like "due the week of February 22" becomes a question under Needs a date, not a wrong deadline. When two sites disagree, you see both. *See `suggest.rs` and `merge.rs`.*
+**Say "don't know" instead of guessing.** A line like "due the week of February 22" becomes a question under Needs a date, not a wrong deadline. When two sites disagree, you see both. When a site couldn't be read, Today says so instead of looking empty. *See `suggest.rs`, `merge.rs` and `heard.rs`.*
 
 **Keep rules free of the outside world.** Functions get the time as an argument (`now`) instead of asking the clock. A test can then be on any day, such as the one in March when the clocks change. *See `alerts.rs`.*
 
@@ -121,7 +121,7 @@ From easy to harder. Each has a test nearby to copy.
 
 1. **A colour.** Change `--color-alert` in [`src/theme.css`](src/theme.css) with the app running.
 2. **A repeating date.** Birthdays repeat every year. Add "graduation" in `lines::read` in [`crates/core/src/lines.rs`](crates/core/src/lines.rs), after adding a line to the test `a_line_is_a_name_and_maybe_a_date` and seeing it fail.
-3. **A new event word.** Make "Volleyball 7 pm biweekly" work in [`crates/core/src/events.rs`](crates/core/src/events.rs).
+3. **New words for an event.** "Dentist tomorrow 9:15" works. Make "Dentist in 2 weeks 9:15" work in [`crates/core/src/typed.rs`](crates/core/src/typed.rs), starting with a line in the tests of [`events.rs`](crates/core/src/events.rs).
 4. **A whole new command.** Add it in `src-tauri/src/lib.rs`, `src-tauri/build.rs`, `capabilities/main.json` and `src/api.ts`. If you forget one of the Rust lists, the test `the_window_may_use_every_command` says so.
 
 Good first files, shortest first: `grades.rs`, `events.rs`, `day.rs`, then `Today.tsx`.
@@ -145,13 +145,13 @@ Good first files, shortest first: `grades.rs`, `events.rs`, `day.rs`, then `Toda
    ```
 
 3. Move `target/release/bundle/macos/Planner.app` to Applications and open it. It isn't signed, but as it was built on the same Mac it opens without a warning.
-4. macOS asks twice. Both are needed:
-   - **Notifications**: Allow. Later on under System Settings, Notifications, Planner.
-   - **Keychain** ("Planner wants to use your confidential information"): Always Allow. It is the key of the database. After each new build it asks again.
-5. Sign in to LEARN, then to the other sites. The windows are the real sites. The app never sees a password.
+4. Setting up takes four steps: sign-ins, courses, first check, alerts. The sign-in windows are the real sites, and the app never sees a password. Every step can be skipped.
+5. macOS asks for two things. Both are needed:
+   - **Notifications**, at the end of setting up: Allow. Later on under System Settings, Notifications, Planner.
+   - **Keychain** ("Planner wants to use your confidential information"), after each new build: Always Allow. It is the key of the database.
 6. Check what LEARN lets a student read. This comes before you rely on any date.
 
-Closing the window leaves Planner running in the menu bar, where it checks every 4 hours. Quit it from the menu bar.
+Closing the window leaves Planner running in the menu bar, where it checks every 4 hours. It also opens by itself when you sign in to the Mac, which Settings can switch off. Without it there are no alerts. Quit it from the menu bar.
 
 ### Step 6: check LEARN
 
@@ -168,6 +168,17 @@ await __TAURI_INTERNALS__.invoke("probe")
 ```
 
 Every part should say `status: 200`. What to write down: [docs/week-check.md](docs/week-check.md).
+
+## School, the first time
+
+About ten minutes, after the first check:
+
+1. **To do on Today.** It asks for what only you know, such as which section is yours or which of two outlines.
+2. **Needs a date in School.** Each line shows the site's own words. Press the day if it is right, or "Not a deadline".
+3. **Sources in School.** It names courses without an outline, and sites that couldn't be read. Compare one course with LEARN yourself.
+4. **What no site has.** "Add" on Today for an assignment or an exam. Everything else is typed into the Calendar: "Group meeting Tue 3 pm".
+
+After that, look at Today in the morning. "Not confirmed", "Two dates" and "Changed?" mean that Planner isn't sure, and one press settles it.
 
 ## Money, the first time
 
@@ -237,6 +248,8 @@ Needs [Android Studio](https://developer.android.com/studio). In it, under More 
 3. The app is `src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk`. Copy that file to the phone, by cable or your own cloud storage, and open it there. Android asks to allow apps from that source: allow it for this one.
 
 A phone only replaces an app with one signed by the same computer. Otherwise delete the old one first; sync brings everything back.
+
+Update the laptop and the phone together. An older app drops what it doesn't know yet when it changes the same thing.
 
 What to try on a real phone: [docs/phone-check.md](docs/phone-check.md).
 
