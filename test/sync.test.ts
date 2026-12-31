@@ -58,6 +58,35 @@ test("edits go both ways, and made apart they meet", async () => {
   assert.equal((await laptop.call("saved")).entries.find((e) => e.title === "A3")!.done, true);
 });
 
+test("an item that was changed on both while apart keeps both changes", async () => {
+  await pair();
+  const entry = async (d: Bench, title: string) => (await d.call("saved")).entries.find((e) => e.title === title)!;
+  const change = async (d: Bench, title: string, action: object | string) => {
+    const { id, mark } = await entry(d, title);
+    await d.call("change", { id, mark, action });
+  };
+  const moved = { date: { when: { day: "2027-02-11", time: "17:00", until: null }, settle: true } };
+  await change(phone, "A3", moved);
+  await change(laptop, "A3", { done: true });
+  // One that was ticked by accident takes nothing with it.
+  await change(phone, "Lab 2", moved);
+  await change(laptop, "Lab 2", { done: true });
+  await change(laptop, "Lab 2", { done: false });
+  await change(phone, "Quiz 4", "delete");
+  await change(laptop, "Quiz 4", { done: true });
+  await both();
+  for (const d of [laptop, phone]) {
+    assert.equal((await entry(d, "Quiz 4")).gone, true);
+    for (const [title, done] of [
+      ["A3", true],
+      ["Lab 2", false],
+    ] as const) {
+      const e = await entry(d, title);
+      assert.deepEqual([title, e.when!.day, e.done], [title, "2027-02-11", done]);
+    }
+  }
+});
+
 test("a check on the laptop reaches the phone", async () => {
   await pair();
   const sites = semester();

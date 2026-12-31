@@ -9,7 +9,7 @@ use serde::{de::DeserializeOwned, Serialize};
 use crate::merge::{self, reconcile, Merged, Update};
 use crate::own::{self, Mine};
 use crate::types::{Deadline, Source};
-use crate::{changes, events, lines, money, updates};
+use crate::{changes, events, lines, money, sync, updates};
 
 type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -103,6 +103,11 @@ fn recorded<T>(db: &Connection, term: &str, id: i64, change: impl FnOnce() -> Re
         let before = written(db, term, id)?;
         let done = change()?;
         let after = written(db, term, id)?;
+        // What you didn't decide here you may have on another device.
+        let after = match &before {
+            Some(before) => after.or_else(|| own::bare(before)),
+            None => after.map(sync::tidied),
+        };
         changes::record(
             db,
             "mine",

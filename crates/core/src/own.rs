@@ -11,6 +11,8 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, NaiveDate, NaiveTime, TimeDelta, Utc};
 use chrono_tz::America::Toronto;
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
 
 use crate::exam::alike;
 use crate::merge::{self, agree, Merged, SourceDate};
@@ -149,6 +151,18 @@ pub enum About {
     Added,
 }
 
+impl About {
+    /// The number of an item's record. Every device works out the same one, so
+    /// that edits made apart meet.
+    fn number(&self, course: &str) -> Option<i64> {
+        let About::Item(ids) = self else { return None };
+        let text = serde_json::to_string(&(course, ids.first()?)).ok()?;
+        let start = Sha256::digest(text)[..8].try_into().ok()?;
+        // As large as those of `store::next_id`.
+        Some((u64::from_be_bytes(start) % 9_007_199_254_740_991) as i64 + 1)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Facts {
@@ -211,6 +225,23 @@ pub struct Mine {
     /// You don't know the date yet. Holds what the outline said then.
     #[serde(default)]
     pub later: Option<String>,
+}
+
+/// What an item's record holds besides your decisions.
+const BARE: [&str; 4] = ["id", "course", "about", "facts"];
+
+/// Whether no decision is in the record of an item. That is the same as none.
+pub(crate) fn is_bare(record: &Map<String, Value>) -> bool {
+    let item = record.get("about").is_some_and(|a| a.get("Item").is_some());
+    item && record.keys().all(|name| BARE.contains(&name.as_str()))
+}
+
+/// The record of an item once nothing is decided. Its removal is written down
+/// like this, and not as such, since another device may have decided something.
+pub(crate) fn bare(record: &Value) -> Option<Value> {
+    let mut fields = record.as_object()?.clone();
+    fields.retain(|name, _| BARE.contains(&name.as_str()));
+    is_bare(&fields).then_some(Value::Object(fields))
 }
 
 impl Mine {
@@ -922,7 +953,9 @@ pub fn change(
             (None, Some(m)) => About::Item(ids(m)),
             (None, None) => About::Added,
         };
-        Mine::new(next_id, &e.course, about, m.map(facts).unwrap_or_default())
+        let free = |id: &i64| mine.iter().all(|r| r.id != *id);
+        let id = about.number(&e.course).filter(free).unwrap_or(next_id);
+        Mine::new(id, &e.course, about, m.map(facts).unwrap_or_default())
     });
     let item = r.is_item();
     if let Some(line) = &e.line {

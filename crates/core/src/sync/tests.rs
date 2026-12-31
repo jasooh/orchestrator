@@ -290,6 +290,25 @@ fn an_undo_never_takes_back_what_another_device_wrote() {
 }
 
 #[test]
+fn an_item_with_nothing_decided_is_not_sent() {
+    let db = db();
+    let mut bare = record(5, "A3");
+    bare.about = About::Item(vec![(crate::types::Source::LearnDropbox, "1".into())]);
+    // As an older version may have left it.
+    let data = serde_json::to_string(&bare).unwrap();
+    db.execute(
+        "INSERT INTO mine (term, id, rev, data) VALUES (?1, 5, 1, ?2)",
+        (T, data),
+    )
+    .unwrap();
+    note_down(&db, at(1)).unwrap();
+    assert_eq!(outgoing(&db, 0).unwrap(), []);
+    bare.done = Some(true);
+    store::set_mine(&db, T, 5, Some(&bare)).unwrap();
+    assert!(all(&db).contains_key(&("mine".into(), format!("{T}/5"))));
+}
+
+#[test]
 fn both_versions_of_a_note_can_be_had() {
     let (a, b) = (db(), db());
     lines::set_note(&a, "<p>Laptop</p>", at(1)).unwrap();
