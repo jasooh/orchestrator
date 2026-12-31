@@ -12,7 +12,7 @@ import { Name, Tick } from "../parts/Tick.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { phone } from "../phone.ts";
 import { useDays, useEntries, usePlanner } from "../state.tsx";
-import { doubt, examName, needsDate, NOT_LISTED, outlineNotes, place, told, updateText, worth } from "../words.ts";
+import { doubt, examName, needsDate, NOT_LISTED, oldNotes, outlineNotes, place, told, updateText, worth } from "../words.ts";
 
 const FEW = 5;
 
@@ -45,7 +45,7 @@ export const Today = () => {
   const left = mustDo.filter((e) => !e.done).length;
   const out = saved.sources.filter((s) => s.problem === "SignedOut");
   const unsure = saved.outlines.filter((o) => o.state === "several");
-  const notes = outlineNotes(saved);
+  const notes = [...outlineNotes(saved), ...oldNotes(saved)];
 
   const exam = dated.find((e) => e.test && !over(e.when!, now));
   const today = useDays(now.day, now.day)?.[0].items ?? [];
@@ -277,7 +277,7 @@ const Rows = ({ entries, keep }: { entries: Entry[]; keep: (id: string) => () =>
   );
 };
 
-/** What is wrong with the outlines. */
+/** What is wrong with the outlines and the pages. */
 const Notes = ({ texts }: { texts: string[] }) =>
   texts.map((text) => (
     <li key={text} className="flex min-h-11 items-center border-t border-rule py-2 font-semibold phone:border-line">
@@ -293,7 +293,7 @@ const Panel = () => {
   const names = missing.map((e) => e.title || e.course).slice(0, 3);
   // Questions have a line of their own.
   const updates = saved.updates.filter((u) => u.kind !== "needs").slice(0, missing.length ? 4 : 5);
-  const notes = outlineNotes(saved);
+  const notes = [...outlineNotes(saved), ...oldNotes(saved)];
   return (
     <>
       {exam && (

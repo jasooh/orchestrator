@@ -4,6 +4,7 @@
 //! Enrolled Courses". With a course code, the same request finds every
 //! outline of that course at Waterloo. It is not documented and may change.
 
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -12,7 +13,7 @@ use serde_json::Value;
 use tauri::Url;
 
 use crate::access::Access;
-use crate::outline::{parse_outline, Outline, OutlineProblem};
+use crate::outline::{parse_outline_for, Outline, OutlineProblem};
 use crate::session::{get_json, get_page, join, log, Problem, JSON};
 use crate::term::Term;
 use crate::types::course_codes;
@@ -159,9 +160,16 @@ pub async fn page(access: &Access, base: &Url, path: &str) -> Result<String, Pro
     get_page(access, join(base, path)?).await
 }
 
-/// Reads one outline. `Ok(None)` means it gives no dates or marks.
-pub async fn read(access: &Access, base: &Url, path: &str, term: Term) -> Result<Option<Outline>, Problem> {
-    match parse_outline(&page(access, base, path).await?) {
+/// Reads one outline, with the sections that you are in, by kind. `Ok(None)`
+/// means it gives no dates or marks.
+pub async fn read(
+    access: &Access,
+    base: &Url,
+    path: &str,
+    term: Term,
+    sections: &BTreeMap<String, String>,
+) -> Result<Option<Outline>, Problem> {
+    match parse_outline_for(&page(access, base, path).await?, sections) {
         Ok(outline) if outline.term == term.name() => Ok(Some(outline)),
         Err(OutlineProblem::NoDates) => Ok(None),
         // Another semester's dates would be wrong without looking wrong.
@@ -275,7 +283,7 @@ mod tests {
         let (access, base) = client(&server);
         assert_eq!(list(&access, &base).await, Err(Problem::SignedOut));
         assert_eq!(
-            read(&access, &base, "/viewer/view/a", term("1269")).await,
+            read(&access, &base, "/viewer/view/a", term("1269"), &BTreeMap::new()).await,
             Err(Problem::SignedOut)
         );
     }
@@ -328,7 +336,7 @@ mod tests {
         let (access, base) = client(&server);
         assert_eq!(list(&access, &base).await, Err(Problem::SignedOut));
         assert_eq!(
-            read(&access, &base, "/viewer/view/a", term("1269")).await,
+            read(&access, &base, "/viewer/view/a", term("1269"), &BTreeMap::new()).await,
             Err(Problem::SignedOut)
         );
     }
@@ -342,7 +350,8 @@ mod tests {
             _ => response("200 OK", "", "<html>Something else</html>"),
         });
         let (access, base) = client(&server);
-        let read = |path, code| read(&access, &base, path, term(code));
+        let any = BTreeMap::new();
+        let read = |path, code| read(&access, &base, path, term(code), &any);
         assert_eq!(read("/viewer/view/a1", "1269").await.unwrap().unwrap().items.len(), 8);
         assert_eq!(read("/viewer/view/b2", "1269").await, Ok(None));
         assert_eq!(read("/viewer/view/c3", "1269").await, Err(Problem::Unreadable));

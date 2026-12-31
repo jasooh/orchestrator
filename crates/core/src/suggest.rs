@@ -36,6 +36,20 @@ pub fn dates(text: &str, term: Term) -> Vec<Vec<Suggestion>> {
         text.replace_range(range.clone(), &" ".repeat(range.len()));
     }
     // With several dates or times, nothing says which belong together.
+    if text.contains("midnight") && !text.contains("11:59") && found.len() == 1 {
+        // The night before, or the end of the day?
+        let nights = found
+            .iter()
+            .flat_map(|(_, days)| days)
+            .flat_map(|d| [*d - Days::new(1), *d]);
+        let nights = nights.filter(|d| term.contains(*d)).map(|day| Suggestion {
+            day,
+            time: Some("23:59".into()),
+            until: None,
+        });
+        return vec![nights.collect()];
+    }
+    text = text.replace("midnight", " ");
     let mut time = take_time(&mut text).filter(|_| found.len() == 1).flatten();
     if take_time(&mut text).is_some() {
         time = None;
@@ -50,6 +64,13 @@ pub fn dates(text: &str, term: Term) -> Vec<Vec<Suggestion>> {
         .into_iter()
         .map(|(_, days)| days.into_iter().map(offer).collect())
         .collect()
+}
+
+/// The same for a line with the year of another semester, as if it were this
+/// one. Outlines are used again, and the year is forgotten.
+pub fn of_another_year(text: &str, term: Term) -> Vec<Vec<Suggestion>> {
+    static YEAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b20\d\d\b").unwrap());
+    dates(&YEAR.replace_all(text, term.year().to_string()), term)
 }
 
 type Found = Vec<(Range<usize>, Vec<NaiveDate>)>;
@@ -283,6 +304,12 @@ mod tests {
             ("Report due 10/11", "Oct 11 | Nov 10"),
             // Morning or evening?
             ("Test on Oct 5 at 7:00", "Oct 5"),
+            // The night before, or the end of the day?
+            ("Report due Oct 5 at midnight", "Oct 4 23:59 | Oct 5 23:59"),
+            ("Report due Oct 5, 12:00 midnight", "Oct 4 23:59 | Oct 5 23:59"),
+            ("Reports due Oct 5 and Nov 9 at midnight", "Oct 5 / Nov 9"),
+            ("Report due Sept 1 at midnight", "Sep 1 23:59"),
+            ("Report due Oct 5, 11:59 pm (midnight)", "Oct 5 23:59"),
             // Which date is the time for?
             ("Tests on Oct 5 and Nov 9 at 7 pm", "Oct 5 / Nov 9"),
             ("Two tests on Oct 5, 9 am and 7 pm", "Oct 5"),
@@ -333,6 +360,21 @@ mod tests {
         assert_eq!(offered("Quiz on Oct 5 - 10%"), "Oct 5");
         assert_eq!(offered("Test on Oct 5 - 7:00 pm"), "Oct 5 19:00");
         assert_eq!(offered("Test on Oct 5 - 7 pm"), "Oct 5 19:00");
+    }
+
+    #[test]
+    fn a_day_of_another_year_is_offered_in_this_one() {
+        let term = Term::from_code("1269").unwrap();
+        let days = |text: &str| -> Vec<String> {
+            let found = of_another_year(text, term).concat();
+            found
+                .iter()
+                .map(|s| format!("{} {}", s.day, s.time.as_deref().unwrap_or("-")))
+                .collect()
+        };
+        assert_eq!(days("Tuesday, October 6, 2025"), ["2026-10-06 -"]);
+        assert_eq!(days("Due 2025-10-06 at 6 pm"), ["2026-10-06 18:00"]);
+        assert_eq!(days("January 6, 2027"), Vec::<String>::new());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { dayBefore, on, outlined, post, semester, startBench, type Bench, type Sites } from "./bench.ts";
+import { dayBefore, doubtful, on, outlined, post, semester, startBench, type Bench, type Sites } from "./bench.ts";
 
 let bench: Bench;
 before(async () => void (bench = await startBench()));
@@ -61,6 +61,38 @@ test("what needs a date", async () => {
   await needs.getByRole("button", { name: "Add date" }).click();
   await page.getByRole("button", { name: "No date yet" }).click();
   await needs.waitFor({ state: "detached" });
+});
+
+test("dates in doubt, and of last year", async () => {
+  const { page, wrong } = await school(doubtful());
+  const needs = page.getByRole("region", { name: "Needs a date" });
+  const row = (title: string) => needs.locator("div.border-t", { hasText: title });
+  // LEARN still has last year's date. It is no day to choose.
+  const old = row("Assignment 4");
+  assert.equal((await old.locator("p, span").allInnerTexts()).join(" | "), "Assignment 4 | CS 241 | LEARN: Feb 9, 2026");
+  assert.deepEqual(await old.getByRole("button").allInnerTexts(), ["Add date", "Remove"]);
+  // Two sections, each on a line with its own day.
+  const both = row("Project");
+  assert.equal(await both.locator("p").innerText(), "Section 001 due: Mar 2, 5 pm\nSection 002 due: Mar 4, 5 pm");
+  await both.getByRole("button", { name: "Tue Mar 2, 5:00 pm" }).waitFor();
+  await both.getByRole("button", { name: "Thu Mar 4, 5:00 pm" }).click();
+  await both.waitFor({ state: "detached" });
+
+  // Most of a course from last year is one thing to know, and nothing to ask.
+  assert.equal(await needs.getByText("Lab").count(), 0);
+  await page.getByRole("region", { name: "Sources" }).getByText("Old dates: PHYS 121").waitFor();
+  await page
+    .getByRole("region", { name: "Grades" })
+    .getByRole("button", { name: /^PHYS 121/ })
+    .click();
+  const left = page.getByRole("complementary").getByRole("listitem");
+  await left.filter({ hasText: "Lab 3" }).getByText("No date").waitFor();
+  // The day is clear and the time isn't, so the window has the words.
+  await left.filter({ hasText: "Midterm" }).getByText("Mar 2").waitFor();
+  await left.getByRole("button", { name: "Midterm" }).click();
+  await page.getByRole("dialog").getByText("Mar 2 at 7:00").waitFor();
+  assert.equal(await page.getByLabel("From").inputValue(), "");
+  assert.deepEqual(wrong, []);
 });
 
 test("two dates", async () => {

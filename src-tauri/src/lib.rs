@@ -652,6 +652,7 @@ fn known(db: &Connection, term: Term, already: Vec<String>) -> Result<check::Kno
         submitted: handed_in.collect(),
         files: json_setting(db, &of(term, FILES))?,
         outlines: json_setting(db, &of(term, OUTLINES))?,
+        sections: json_setting(db, &of(term, SECTIONS))?,
     })
 }
 

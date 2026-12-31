@@ -51,11 +51,18 @@ export const outlineNotes = ({ outlines }: Saved, missing = "No outline", unread
   return [...note(missing, "missing"), ...note("No dates in outline", "empty"), ...note(unread, "unread")];
 };
 
+/** "Old dates: CS 241", for courses whose page still has those of another semester. */
+export const oldNotes = ({ entries }: Saved, site?: Site): string[] => {
+  const left = entries.filter((e) => e.need?.old && !e.need.later && !e.gone && !e.done && !e.when && (!site || e.from === site));
+  const those = [...new Set(left.map((e) => whole(e.course)))];
+  return those.length ? [`Old dates: ${those.join(", ")}`] : [];
+};
+
 type Now = { day: string; time: string };
 /** Without a date, and still worth asking about. */
 export const needsDate = (e: Entry, now: Now) => {
   const n = e.need;
-  if (!n || e.gone || e.done || e.when || n.later || n.noted.length) return false;
+  if (!n || e.gone || e.done || e.when || n.later || n.old || n.noted.length) return false;
   // A sentence about something that is over.
   return !(n.line && n.days.length > 0 && n.days.every((d) => over(d, now)));
 };

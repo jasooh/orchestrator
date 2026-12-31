@@ -56,8 +56,9 @@ struct Item {
 impl Item {
     fn deadline(&self) -> Deadline {
         let source: Source = serde_json::from_value(json!(self.source)).expect("a source");
-        let term = Term::from_code("1271").unwrap();
-        let at = |w: &own::When| own::At::read(w, term).expect("a date in the term");
+        // It may still have the date of another semester.
+        let term = |w: &own::When| Term::at(w.day.and_hms_opt(12, 0, 0).unwrap().and_utc());
+        let at = |w: &own::When| own::At::read(w, term(w)).expect("a date");
         let when = self.when.as_ref().map(at);
         let sitting = Sitting {
             ends_at: when.and_then(|a| a.ends_at),
@@ -65,7 +66,7 @@ impl Item {
             seat: self.seat.clone(),
             ..Sitting::default()
         };
-        Deadline {
+        let mut d = Deadline {
             source,
             source_id: format!("{} {}", self.course, self.title),
             course: self.course.clone(),
@@ -77,7 +78,11 @@ impl Item {
             date_text: self.says.clone(),
             sitting: self.test.then_some(sitting),
             submitted: self.submitted,
+        };
+        if matches!(source.site(), "LEARN" | "Crowdmark") {
+            d.take_out_old(Term::from_code("1271").unwrap(), true);
         }
+        d
     }
 }
 

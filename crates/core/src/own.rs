@@ -16,10 +16,11 @@ use crate::exam::alike;
 use crate::heard;
 use crate::merge::{self, agree, Merged, SourceDate};
 use crate::noted;
+use crate::outline::is_start;
 use crate::suggest::{self, Suggestion};
 use crate::term::Term;
 use crate::told::{self, Part};
-use crate::types::{Deadline, Source};
+use crate::types::{old_date, split_old_date, Deadline, Source};
 
 /// A date in Waterloo time, for the main window. Times are like "23:59".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -323,6 +324,9 @@ pub struct Need {
     pub days: Vec<suggest::Suggestion>,
     /// You said that you don't know yet.
     pub later: bool,
+    /// Its site only has the date of another semester, as for most of the
+    /// course. That is one thing to know, not many to ask.
+    pub old: bool,
     /// The app is not sure that this is a deadline at all.
     pub line: bool,
     /// The IDs of what it is on the calendar as. It isn't asked about then.
@@ -348,6 +352,7 @@ pub struct Told {
 pub struct Words {
     pub from: String,
     pub text: String,
+    /// Empty for what stands beside its date on its site.
     #[serde(skip)]
     key: String,
     #[serde(skip)]
@@ -434,7 +439,7 @@ pub struct Agreed {
 pub fn agreed(all: &[Entry], moved: impl Fn(&Entry, NaiveDate) -> bool) -> Vec<Agreed> {
     let mut found = vec![];
     for e in all.iter().filter(|e| !e.gone && e.when.is_some()) {
-        for w in &e.words {
+        for w in e.words.iter().filter(|w| !w.key.is_empty()) {
             let mut open = e.told.iter().filter(|t| {
                 t.keys
                     .iter()
@@ -620,9 +625,42 @@ fn need(text: Option<&str>, mut days: Vec<Suggestion>, used: &[NaiveDate], later
         says: text.map(Into::into),
         days,
         later,
+        old: false,
         line,
         noted: vec![],
     }
+}
+
+/// The days that the words beside something may mean.
+fn offered(words: &str, test: bool, term: Term) -> Vec<Suggestion> {
+    let one = |line: &str| {
+        // What it is given out on is no day to hand it in, but a test is written then.
+        if split_old_date(line).is_some() || (!test && is_start(line)) {
+            return vec![];
+        }
+        let found = suggest::dates(line, term);
+        let found = if found.is_empty() {
+            suggest::of_another_year(line, term)
+        } else {
+            found
+        };
+        found.concat()
+    };
+    words.lines().flat_map(one).collect()
+}
+
+/// The words beside a date, each with where it is from.
+fn beside(words: &str) -> Vec<Words> {
+    let one = |line: &str| {
+        let (from, text) = split_old_date(line).unwrap_or((OUTLINE, line));
+        Words {
+            from: from.into(),
+            text: text.into(),
+            key: String::new(),
+            posted: None,
+        }
+    };
+    words.lines().map(one).collect()
 }
 
 fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
@@ -689,13 +727,17 @@ fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
         let later = mine
             .and_then(|r| r.later.as_deref())
             .is_some_and(|t| t == text.unwrap_or_default());
-        let days = text.map(|t| suggest::dates(t, term)).unwrap_or_default().concat();
+        let days = text.map(|t| offered(t, published.test, term)).unwrap_or_default();
         need(text, days, &[], later, false)
     });
     let id = match (deadline, mine) {
         (Some(d), _) => id_of(d),
         (None, mine) => format!("own/{}", mine.map_or(0, |r| r.id)),
     };
+    let words = deadline.and_then(|d| d.date_text.as_deref()).filter(|_| when.is_some());
+    let closes = deadline
+        .and_then(|d| d.closes_at)
+        .filter(|t| day_of(*t) >= term.first());
     Entry {
         mark: mark(&(&when, &two, &clash, &ext, &ask, &need.as_ref().map(|n| &n.says))),
         id,
@@ -727,7 +769,7 @@ fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
         done: !published.test && mine.and_then(|r| r.done).unwrap_or(submitted),
         submitted,
         unlisted: false,
-        closes: deadline.and_then(|d| d.closes_at).map(|t| {
+        closes: closes.map(|t| {
             At {
                 due_at: t,
                 all_day: false,
@@ -737,7 +779,7 @@ fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
         }),
         need,
         told: vec![],
-        words: vec![],
+        words: words.map(beside).unwrap_or_default(),
         sources: m.map(|m| m.sources.clone()).unwrap_or_default(),
         record: mine.map(|r| r.id),
         line: None,
@@ -826,6 +868,7 @@ pub fn view(saved: &[Merged], mine: &[Mine], lines: &Lines, term: Term) -> Vec<E
             });
         }
     }
+    mark_old(&mut all, saved, term);
     noted::mark(&mut all);
     for (course, lines) in lines {
         let heard = hear(course, lines, &all, mine, term);
@@ -852,6 +895,31 @@ pub fn view(saved: &[Merged], mine: &[Mine], lines: &Lines, term: Term) -> Vec<E
         e.mark = mark(&(&e.mark, &e.told));
     }
     all
+}
+
+/// Marks what is left on its site from another semester, unless it is one of a
+/// few that were forgotten. `all` starts with what is `saved`, in its order.
+fn mark_old(all: &mut [Entry], saved: &[Merged], term: Term) {
+    const FEW: usize = 3;
+    let is_old = |m: &&Merged| {
+        let words = m.deadline.date_text.as_deref();
+        m.deadline.due_at.is_none() && words.is_some_and(|w| split_old_date(w).is_some())
+    };
+    let has_closed = |m: &Merged| m.deadline.closes_at.is_some_and(|t| day_of(t) < term.first());
+    for (e, m) in all.iter_mut().zip(saved).filter(|(_, m)| is_old(m)) {
+        let course = || saved.iter().filter(|o| o.deadline.course == m.deadline.course);
+        let is_new = |o: &Merged| {
+            o.dates
+                .iter()
+                .any(|d| !matches!(d.source.site(), "Outline" | "Odyssey"))
+        };
+        let left = course()
+            .filter(is_old)
+            .filter(|o| !has_closed(o) && !o.deadline.submitted);
+        if let Some(need) = &mut e.need {
+            need.old = has_closed(m) || !course().any(is_new) || left.count() > FEW;
+        }
+    }
 }
 
 /// What a sentence comes to.
@@ -895,7 +963,10 @@ fn hear(course: &str, lines: &[Line], all: &[Entry], mine: &[Mine], term: Term) 
             if about.is_empty() {
                 about = ids(dated.iter().filter(|e| agreed_before(e)).copied().collect());
             }
-            let asked = about.is_empty().then(|| suggest::dates(&line.text, term));
+            let asked = about.is_empty().then(|| match suggest::dates(&line.text, term) {
+                found if found.is_empty() => suggest::of_another_year(&line.text, term),
+                found => found,
+            });
             let parts = vec![];
             found.push(Heard {
                 key,
@@ -1377,7 +1448,8 @@ pub fn change(
                 *known = with(known, m);
             }
             hear_out(&mut r, e, |_| true);
-            let words = e.words.iter().filter(|w| w.from != OUTLINE).map(|w| w.key.clone());
+            let words = e.words.iter().filter(|w| w.from != OUTLINE && !w.key.is_empty());
+            let words = words.map(|w| w.key.clone());
             for key in words {
                 if !r.heard.contains(&key) {
                     r.heard.push(key);
@@ -1696,13 +1768,19 @@ pub fn news(before: &[Entry], after: &[Entry]) -> Vec<News> {
                 detail: None,
             })
         };
-        let waiting = |e: &Entry| !e.done && e.need.as_ref().is_some_and(|n| !n.later && n.noted.is_empty());
+        let old = |e: &Entry| e.need.as_ref().is_some_and(|n| n.old);
+        let waiting = |e: &Entry| {
+            let need = e.need.as_ref().filter(|n| !n.later && !n.old && n.noted.is_empty());
+            !e.done && need.is_some()
+        };
         // It is on the calendar as something else, which is told on its own.
         if e.need.as_ref().is_some_and(|n| !n.noted.is_empty()) {
             return None;
         }
         let Some(was) = was else {
-            return news(if waiting(e) {
+            return news(if old(e) {
+                return None;
+            } else if waiting(e) {
                 Kind::Needs
             } else if e.open {
                 Kind::Two
@@ -1717,7 +1795,13 @@ pub fn news(before: &[Entry], after: &[Entry]) -> Vec<News> {
         if e.open && was.two != e.two {
             return news(Kind::Two);
         }
-        if waiting(e) && !waiting(was) {
+        // A date of another semester that was taken for one of this.
+        let same = |w: &When| {
+            let says = e.need.as_ref().and_then(|n| n.says.as_deref()).unwrap_or_default();
+            says.ends_with(&old_date("", w.day))
+        };
+        let lost = old(e) && !e.done && was.when.is_some();
+        if (lost || waiting(e) && !waiting(was) && !old(was)) && !was.when.as_ref().is_some_and(same) {
             return news(Kind::Needs);
         }
         if e.when != was.when && e.when.is_some() {

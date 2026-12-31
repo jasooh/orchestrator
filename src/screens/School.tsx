@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { problems, siteNames, type Entry, type Part, type Source, type Update } from "../api.ts";
 import { api } from "../api.ts";
 import { Button } from "../components/ui/button.tsx";
@@ -15,6 +15,7 @@ import {
   choices,
   needsDate,
   NOT_LISTED,
+  oldNotes,
   outlineNotes,
   percent,
   siteName,
@@ -150,6 +151,12 @@ const GradeRow = ({ course, on, press }: { course: string; on: boolean; press: (
   );
 };
 
+/** Its site, if its words don't start with that. */
+const from = (e: Entry) => {
+  const site = siteName(e.from ?? "Outline");
+  return !e.need!.says?.startsWith(`${site}: `) && site;
+};
+
 /** What has no date, and what has two. */
 const Questions = () => {
   const { now, change, edit } = usePlanner();
@@ -169,9 +176,7 @@ const Questions = () => {
             >
               <div className="min-w-0 flex-1 leading-[1.4]">
                 <span className="font-semibold">{e.title || e.course}</span>{" "}
-                <span className="text-mid">
-                  {[e.title && e.course, siteName(e.from ?? "Outline"), e.unlisted && NOT_LISTED].filter(Boolean).join(", ")}
-                </span>
+                <span className="text-mid">{[e.title && e.course, from(e), e.unlisted && NOT_LISTED].filter(Boolean).join(", ")}</span>
                 {e.need!.says && <p className="words text-[14px] text-mid">{e.need!.says}</p>}
                 <Announced entry={e} />
                 <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -322,7 +327,7 @@ const Updates = ({ today }: { today: string }) => {
 };
 
 const SourceRow = ({ source: s }: { source: Source }) => {
-  const { now, signIn, signingIn } = usePlanner();
+  const { saved, now, signIn, signingIn } = usePlanner();
   const at = s.checked && since(s.checked, now.day);
   const missing = s.missing.map((p) => partNames[p] ?? p);
   return (
@@ -339,27 +344,34 @@ const SourceRow = ({ source: s }: { source: Source }) => {
           </Button>
         )}
       </div>
-      {s.site === "Outline" && <Outlines />}
+      {s.site === "Outline" ? <Outlines /> : <Notes texts={oldNotes(saved, s.site)} />}
     </div>
   );
 };
+
+const noteRow = "flex min-h-8 items-center gap-4 phone:min-h-11";
+/** What there is to know about a site's pages, under its name. */
+const Notes = ({ texts, children }: { texts: string[]; children?: ReactNode }) => (
+  <div className="pb-1.5 pl-40 empty:hidden phone:pl-[124px]">
+    {texts.map((text) => (
+      <p key={text} className={noteRow}>
+        {text}
+      </p>
+    ))}
+    {children}
+  </div>
+);
 
 /** The courses whose outline isn't there, says nothing or isn't known. */
 const Outlines = () => {
   const { saved } = usePlanner();
   const [choosing, choose] = useState<string | null>(null);
-  const row = "flex min-h-8 items-center gap-4 phone:min-h-11";
   return (
-    <div className="pb-1.5 pl-40 empty:hidden phone:pl-[124px]">
-      {outlineNotes(saved, "Not found", "Not read yet").map((text) => (
-        <p key={text} className={row}>
-          {text}
-        </p>
-      ))}
+    <Notes texts={outlineNotes(saved, "Not found", "Not read yet")}>
       {saved.outlines
         .filter((o) => o.state === "several")
         .map((o) => (
-          <div key={o.course} className={row}>
+          <div key={o.course} className={noteRow}>
             <span className="min-w-0 flex-1">
               {o.choices.length} outlines: {whole(o.course)}
             </span>
@@ -369,7 +381,7 @@ const Outlines = () => {
           </div>
         ))}
       <ChooseOutline course={choosing} close={() => choose(null)} />
-    </div>
+    </Notes>
   );
 };
 

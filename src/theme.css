@@ -50,6 +50,9 @@
     user-select: text;
     -webkit-user-select: text;
   }
+  .words {
+    white-space: pre-line;
+  }
   button:not(:disabled) {
     cursor: pointer;
   }

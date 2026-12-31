@@ -20,7 +20,7 @@ use regex::{Captures, Regex};
 use scraper::{ElementRef, Html, Node, Selector};
 use serde::Serialize;
 
-use crate::lessons::{self, Meeting};
+use crate::lessons::{self, Meeting, Sections};
 use crate::merge::normal_title;
 use crate::types::{course_codes, Deadline, Source};
 
@@ -83,16 +83,35 @@ impl Heading {
             term: &self.term,
             year: self.year,
             months: self.months.clone(),
+            sections: BTreeMap::new(),
         }
     }
 }
 
 pub fn parse_outline(html: &str) -> Result<Outline, OutlineProblem> {
+    parse_outline_for(html, &BTreeMap::new())
+}
+
+/// The same for someone in these sections, by kind: "LEC", "002".
+pub fn parse_outline_for(html: &str, chosen: &BTreeMap<String, String>) -> Result<Outline, OutlineProblem> {
     let page = Html::parse_document(html);
     let heading = Heading::new(&page).ok_or(OutlineProblem::NotAnOutline)?;
-    let reader = heading.reader();
+    let mut reader = heading.reader();
 
     let tables: Vec<Table> = page.select(&selector("table")).map(Table::new).collect();
+    let schedule = tables.iter().filter(|t| t.kind == Kind::Schedule);
+    let meetings: Vec<Meeting> = schedule
+        .flat_map(|t| lessons::read(t.rows.iter().map(|r| row_cells(r)), heading.year, &heading.months))
+        .collect();
+    let of = |all: Vec<Meeting>| BTreeMap::from([(String::new(), all)]);
+    let yours = Sections::from([(String::new(), chosen.clone())]);
+    for m in &meetings {
+        // Yours alone: it is the only one of its kind, or the one you have chosen.
+        let (lessons, _) = lessons::yours(&of(meetings.clone()), &yours);
+        let mine = lessons.iter().any(|l| l.meeting.section == m.section);
+        let number = m.section.trim_start_matches('0').to_owned();
+        *reader.sections.entry(number).or_default() |= mine;
+    }
     let mut items = vec![];
     // The marks tables first: their names and weights are the best.
     for kind in [Kind::Marks, Kind::Due] {
@@ -141,10 +160,6 @@ pub fn parse_outline(html: &str) -> Result<Outline, OutlineProblem> {
         }
     }
 
-    let schedule = tables.iter().filter(|t| t.kind == Kind::Schedule);
-    let meetings: Vec<Meeting> = schedule
-        .flat_map(|t| lessons::read(t.rows.iter().map(|r| row_cells(r)), heading.year, &heading.months))
-        .collect();
     if meetings.is_empty() && items.is_empty() && mentions.is_empty() && !tables.iter().any(|t| t.kind == Kind::Marks) {
         return Err(OutlineProblem::NoDates);
     }
@@ -369,6 +384,10 @@ struct Table {
     /// Which columns to read. Meaningless in `Schedule` and `Other`.
     name: usize,
     date: usize,
+    /// Every column with due dates: there may be one for each section.
+    dues: Vec<usize>,
+    /// The date column only says when something is given out.
+    opens: bool,
     weight: Option<usize>,
     /// The date column is only headed "Date", so not every row is a deadline.
     mixed: bool,
@@ -387,15 +406,40 @@ impl Table {
         } else {
             header
         };
+        let mut header = header;
+        if rows.first().is_some_and(|r| is_second_heading(&header, r)) {
+            for (above, below) in header.iter_mut().zip(rows.remove(0)) {
+                if *above != below {
+                    above.extend(below);
+                }
+            }
+        }
         let names: Vec<String> = header.iter().map(|c| c.join(" ").to_lowercase()).collect();
         // A long heading is a sentence that happens to use the word.
-        let column = |words: &[&str]| {
-            names
-                .iter()
-                .position(|h| h.len() <= 40 && words.iter().any(|w| h.contains(w)))
+        let columns = |words: &[&str]| -> Vec<usize> {
+            let named = |h: &String| h.len() <= 40 && words.iter().any(|w| h.contains(w));
+            (0..names.len()).filter(|i| named(&names[*i])).collect()
         };
-        let due = column(&["due", "deadline"]);
-        let date = due.or_else(|| column(&["date"]));
+        let column = |words: &[&str]| columns(words).first().copied();
+        let has_date = |i: &usize| {
+            let cells = rows.iter().filter_map(|r| r.get(*i));
+            cells
+                .into_iter()
+                .any(|c| ANY_DATE.is_match(&c.join(" ").to_lowercase()))
+        };
+        let mut dues = columns(&["due", "deadline"]);
+        // "Due time" and "Late due date" only stand beside the due date.
+        let is_plain = |i: &usize| !AFTER_DUE.is_match(&names[*i]);
+        for best in [&has_date as &dyn Fn(&usize) -> bool, &is_plain] {
+            if dues.iter().any(best) {
+                dues.retain(best);
+            }
+        }
+        let due = dues.first().copied();
+        let starts = |i: &usize| STARTS.is_match(&names[*i]);
+        let dates = columns(&["date"]);
+        let date = due.or(dates.iter().find(|i| !starts(i)).or(dates.first()).copied());
+        let opens = due.is_none() && date.is_some_and(|d| starts(&d));
         let marks = column(&["weight"]);
         let titles = [
             "component",
@@ -422,10 +466,7 @@ impl Table {
                     .iter()
                     .any(|w| h.starts_with(w))
         });
-        let has_dates = rows
-            .iter()
-            .filter_map(|r| r.get(date?))
-            .any(|c| ANY_DATE.is_match(&c.join(" ").to_lowercase()));
+        let has_dates = date.is_some_and(|d| has_date(&d));
         let plan = match due {
             Some(_) => !has_dates || (by_time && named.is_none()),
             None => named.is_none_or(|(n, _)| n > 5),
@@ -443,11 +484,45 @@ impl Table {
             date,
             weight: marks.or_else(|| column(&["value", "worth"])),
             mixed: due.is_none() && marks.is_none(),
+            opens,
             due,
+            dues,
             header,
             rows,
         }
     }
+}
+
+/// Headings of dates that come after the due date.
+static AFTER_DUE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b(?:late|extended|extension|grace|penalty|cut-?off)\b").unwrap());
+
+/// Headings of the days on which something is given out.
+static STARTS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"\b(?:releas\w*|post(?:ed|ing)?|availab\w*|open(?:s|ing)?|start\w*|begin\w*|assigned|issued?|out|publish\w*)\b",
+    )
+    .unwrap()
+});
+
+/// Whether these words only say when something is given out: "Release Date: Oct 6".
+pub fn is_start(words: &str) -> bool {
+    let heading = words.split(": ").next().unwrap_or_default().to_lowercase();
+    heading.len() < words.len() && heading.len() <= 40 && !heading.contains("due") && STARTS.is_match(&heading)
+}
+
+/// Whether a row goes on with the heading: "Section 001" and "Section 002"
+/// under one "Due date".
+fn is_second_heading(header: &[Cell], row: &[Cell]) -> bool {
+    let joined = |i: usize| {
+        let same = |j: usize| header.get(j) == Some(&header[i]);
+        !header[i].is_empty() && (same(i + 1) || (i > 0 && same(i - 1)))
+    };
+    let all = || 0..row.len();
+    header.len() == row.len()
+        && all().all(|i| joined(i) || row[i].is_empty() || row[i] == header[i])
+        && all().any(|i| joined(i) && !row[i].is_empty() && row[i] != header[i])
+        && !ANY_DATE.is_match(&row_text(row).to_lowercase())
 }
 
 /// The cells of a table. A joined cell is repeated in every place it covers.
@@ -498,9 +573,17 @@ fn add(items: &mut Vec<Deadline>, new: Vec<Deadline>) {
             items.push(d);
             continue;
         };
-        if item.due_at.is_none() || (item.all_day && d.due_at.is_some() && !d.all_day) {
-            item.date_text = d.date_text.or(item.date_text.take().filter(|_| d.due_at.is_none()));
+        let has_day = |t: &String| ANY_DATE.is_match(&t.to_lowercase());
+        if item.due_at.is_none() && d.due_at.is_none() {
+            item.date_text = match (item.date_text.take(), d.date_text) {
+                (Some(a), Some(b)) if a != b && has_day(&a) && has_day(&b) => Some(format!("{a}\n{b}")),
+                (a, b) => b.or(a),
+            };
+        } else if item.due_at.is_none() || (item.all_day && d.due_at.is_some() && !d.all_day) {
+            item.date_text = d.date_text;
             (item.due_at, item.all_day) = (d.due_at, d.all_day);
+        } else {
+            item.date_text = item.date_text.take().or(d.date_text.filter(has_day));
         }
         // Two marks tables are two ways to work out the grade.
         item.weight = match (item.weight.take(), d.weight) {
@@ -511,7 +594,7 @@ fn add(items: &mut Vec<Deadline>, new: Vec<Deadline>) {
 }
 
 /// Replaces a row such as "Assignments 1-5" that has no date by its parts, if
-/// each of them was found elsewhere with a date.
+/// each of them was found elsewhere with a date, or at least words about one.
 fn share_weights(items: &mut Vec<Deadline>) {
     static NAME: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^([A-Za-z]+)\s*#?(?:(\d+)(?:\s*(?:-|–|to)\s*#?(\d+))?)?$").unwrap());
@@ -528,7 +611,7 @@ fn share_weights(items: &mut Vec<Deadline>) {
             let dated = |title: &str| {
                 items
                     .iter()
-                    .position(|d| d.due_at.is_some() && normal_title(&d.title) == title)
+                    .position(|d| (d.due_at.is_some() || d.date_text.is_some()) && normal_title(&d.title) == title)
             };
             match (number(2), number(3)) {
                 (Some(from), to) => (from..=to.unwrap_or(from).min(from + 50))
@@ -719,6 +802,8 @@ struct Reader<'a> {
     year: i32,
     /// Months that belong to the term. In others the year would be a guess.
     months: RangeInclusive<u32>,
+    /// Every section in the class schedule, such as "1", and whether it is yours.
+    sections: BTreeMap<String, bool>,
 }
 
 struct When {
@@ -727,9 +812,70 @@ struct When {
     /// The words say more than `due_at` does, such as a time that could mean
     /// morning or evening.
     partly: bool,
+    /// Only to be offered: a day of another year, or "midnight".
+    doubtful: bool,
+}
+
+/// What says of a day that it may change.
+const UNSURE: &str =
+    r"\b(?:tentative(?:ly)?|provisional(?:ly)?|tbc|to be confirmed|(?:is )?subject to change|may change)\b";
+
+fn is_unsure(text: &str) -> bool {
+    static WORDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("(?i){UNSURE}")).unwrap());
+    WORDS.is_match(text)
+}
+
+/// Splits "Midterm (date TBC)" into the name and what is in doubt.
+fn unsure_name(name: &str) -> Option<(&str, &str)> {
+    static NOTE: LazyLock<Regex> = LazyLock::new(|| {
+        let note = format!(r"(?:(?:due )?dates? (?:is |are )?)?{UNSURE}(?: dates?)?");
+        Regex::new(&format!(
+            r"(?i)^(?P<name>.*\w\W*?)\s*(?:[(\[](?P<a>{note})[)\]]|[-–—:,]\s*(?P<b>{note}))\s*$"
+        ))
+        .unwrap()
+    });
+    let found = NOTE.captures(name)?;
+    let note = found.name("a").or(found.name("b"))?.as_str();
+    Some((found.name("name")?.as_str(), note))
+}
+
+/// Whether a note beside a day says that the day may change, not the room.
+fn is_about_day(note: &str) -> bool {
+    static DAY: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\b(?:dates?|days?|due|deadlines?|schedule)\b").unwrap());
+    static WORDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!("(?i){UNSURE}")).unwrap());
+    let alone = || !WORDS.replace_all(note, "").contains(char::is_alphanumeric);
+    is_unsure(note) && (DAY.is_match(note) || alone())
 }
 
 impl Reader<'_> {
+    /// The column that has the due date for you. `None` if you may be in any of
+    /// the sections, or if each is for something else.
+    fn due_column(&self, table: &Table, cells: &[Cell]) -> Option<usize> {
+        static SECTION: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(
+                r"(?i)\b(?:sec(?:tion|t)?s?\.?|lec(?:ture)?s?|tut(?:orial)?s?)\s*#?\s*0*(\d{1,3})\b|\b0*(\d{3})\b",
+            )
+            .unwrap()
+        });
+        let first = cells.get(table.date);
+        if table.dues.iter().all(|i| cells.get(*i) == first) {
+            return Some(table.date);
+        }
+        let mut mine = vec![];
+        for &i in &table.dues {
+            let heading = table.header[i].join(" ");
+            let numbers = SECTION.captures_iter(&heading).filter_map(|c| c.get(1).or(c.get(2)));
+            let known: Option<Vec<bool>> = numbers
+                .map(|n| self.sections.get(n.as_str().trim_start_matches('0')).copied())
+                .collect();
+            if known.filter(|k| !k.is_empty())?.contains(&true) {
+                mine.push(i);
+            }
+        }
+        (mine.len() == 1).then(|| mine[0])
+    }
+
     fn row(&self, table: &Table, cells: &[Cell]) -> Vec<Deadline> {
         let text = |column: usize| cells.get(column).map(|c| c.join(" ")).unwrap_or_default();
         let mut name = text(table.name);
@@ -751,7 +897,31 @@ impl Reader<'_> {
             return vec![self.item(name, None, Some(rest), None)];
         }
         let weight = table.weight.and_then(|w| weight_text(&text(w)));
-        let mut items = self.dates(name, &cells[table.date], weight);
+        let heading = |column: usize| table.header[column].join(" ");
+        let said = |column: usize| format!("{}: {}", heading(column), text(column));
+        let Some(column) = self.due_column(table, cells) else {
+            let given = table.dues.iter().filter(|i| !cells[**i].is_empty());
+            let words = given.map(|i| said(*i)).collect::<Vec<_>>().join("\n");
+            return vec![self.item(name, None, Some(words), weight)];
+        };
+        if table.opens && !cells[column].is_empty() {
+            return vec![self.item(name, None, Some(said(column)), weight)];
+        }
+        let (name, note) = match unsure_name(&name) {
+            Some((name, note)) => (name.to_owned(), Some(format!(" ({note})"))),
+            None => (name, None),
+        };
+        let beside = || {
+            static PLACE: LazyLock<Regex> =
+                LazyLock::new(|| Regex::new(r"(?i)location|room|where|place|venue|building|time|topic").unwrap());
+            let others = (0..cells.len()).filter(|i| ![column, table.name].contains(i) && Some(*i) != table.weight);
+            let others = others.filter(|i| !PLACE.is_match(&heading(*i)));
+            let mut notes = others.map(text).filter(|t| is_about_day(t));
+            notes.next().map(|t| format!(", {t}"))
+        };
+        let note = note.or_else(beside);
+        let tentative = is_unsure(&heading(column));
+        let mut items = self.dates(name, &cells[column], weight, tentative || note.is_some());
         if table.kind == Kind::Due {
             // The marks table already has whatever is not scheduled yet.
             items.retain(|d| {
@@ -759,11 +929,11 @@ impl Reader<'_> {
                 d.due_at.is_some() || text.contains(|c: char| c.is_ascii_digit())
             });
         }
-        let heading = table.header[table.date].join(" ");
-        if heading.to_lowercase().contains("tentative") {
-            for d in items.iter_mut().filter(|d| d.due_at.is_some()) {
-                d.date_text = Some(format!("{heading}: {}", text(table.date)));
+        for words in items.iter_mut().filter_map(|d| d.date_text.as_mut()) {
+            if tentative {
+                *words = format!("{}: {words}", heading(column));
             }
+            words.push_str(note.as_deref().unwrap_or_default());
         }
         items
     }
@@ -788,8 +958,8 @@ impl Reader<'_> {
         found
     }
 
-    /// The deadlines in one date cell.
-    fn dates(&self, name: String, cell: &[String], weight: Option<String>) -> Vec<Deadline> {
+    /// The deadlines in one date cell. If they are `unsure`, only its words.
+    fn dates(&self, name: String, cell: &[String], weight: Option<String>, unsure: bool) -> Vec<Deadline> {
         let (mut dated, mut other) = (vec![], vec![]);
         let mut opens = vec![];
         for line in cell {
@@ -835,7 +1005,9 @@ impl Reader<'_> {
         let mut items: Vec<_> = dated
             .into_iter()
             .enumerate()
-            .map(|(i, (label, when, line))| {
+            .map(|(i, (label, mut when, line))| {
+                when.doubtful |= unsure;
+                when.partly |= unsure;
                 let title = match label {
                     Some(label) => labelled(&name, label),
                     None if count > 1 => format!("{name} ({} of {count})", i + 1),
@@ -856,6 +1028,7 @@ impl Reader<'_> {
     }
 
     fn item(&self, title: String, when: Option<When>, date_text: Option<String>, weight: Option<String>) -> Deadline {
+        let when = when.filter(|w| !w.doubtful);
         Deadline {
             source: Source::Outline,
             // Not the date, so that a moved date is still the same item.
@@ -924,14 +1097,16 @@ impl Reader<'_> {
         }
         let day = texts.iter().enumerate().find_map(|(i, t)| {
             let when = self.when(&WEEK.replace(t, "")).filter(|_| table.due != Some(i))?;
-            Some((i, when.due_at.with_timezone(&Toronto).date_naive()))
+            Some((i, when.due_at.with_timezone(&Toronto).date_naive(), when.doubtful))
         });
         let on_day = || {
-            let start = day?.1.and_time(NaiveTime::MIN).and_local_timezone(Toronto).single()?;
+            let (_, day, doubtful) = day?;
+            let start = day.and_time(NaiveTime::MIN).and_local_timezone(Toronto).single()?;
             Some(When {
                 due_at: start.with_timezone(&Utc),
                 all_day: true,
                 partly: true,
+                doubtful,
             })
         };
 
@@ -947,7 +1122,11 @@ impl Reader<'_> {
                 found.push(item);
             }
         };
-        for (i, cell) in row.iter().enumerate().filter(|(i, _)| day.is_none_or(|(d, _)| d != *i)) {
+        for (i, cell) in row
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| day.is_none_or(|(d, ..)| d != *i))
+        {
             if table.due == Some(i) {
                 for task in cell.iter().flat_map(|l| l.split(';')).map(str::trim) {
                     let dated = task.match_indices(' ').find_map(|(at, _)| {
@@ -1060,6 +1239,7 @@ impl Reader<'_> {
                     due_at: due_at.with_timezone(&Utc),
                     all_day: true,
                     partly: true,
+                    doubtful: false,
                 };
                 let text: Vec<_> = tests.into_iter().map(|(_, t)| t).collect();
                 Some(self.item(title.into(), Some(when), Some(text.join("; ")), None))
@@ -1067,20 +1247,30 @@ impl Reader<'_> {
             .collect()
     }
 
+    /// Every day in a lower-case text, of any year.
+    fn days(&self, lower: &str) -> Vec<NaiveDate> {
+        let days = ANY_DATE.find_iter(lower).filter_map(|date| self.when(date.as_str()));
+        days.map(|w| w.due_at.with_timezone(&Toronto).date_naive()).collect()
+    }
+
     /// Whether a lower-case line has a day that no item about the same thing
-    /// is on. `None` if it has no day in the term.
+    /// is on. `None` if it has no day.
     fn uncovered_day(&self, lower: &str, items: &[Deadline]) -> Option<bool> {
-        let days: Vec<_> = ANY_DATE
-            .find_iter(lower)
-            .filter_map(|date| self.when(date.as_str()))
-            .map(|w| w.due_at.with_timezone(&Toronto).date_naive())
-            .collect();
-        let covered = |day| {
-            items
-                .iter()
-                .any(|d| day_of(d) == Some(day) && is_about(lower, &d.title))
+        let days = self.days(lower);
+        // An item isn't on a day of another year, but may have it in its words.
+        let has_words = |d: &Deadline, day: &NaiveDate| {
+            let words = d.date_text.as_ref().filter(|_| !self.is_in_term(*day));
+            words.is_some_and(|t| self.days(&t.to_lowercase()).contains(day))
         };
-        (!days.is_empty()).then(|| days.iter().any(|&day| !covered(day)))
+        let covered = |day: &NaiveDate| {
+            let on_it = |d: &&Deadline| day_of(d) == Some(*day) || has_words(d, day);
+            items.iter().filter(on_it).any(|d| is_about(lower, &d.title))
+        };
+        (!days.is_empty()).then(|| days.iter().any(|day| !covered(day)))
+    }
+
+    fn is_in_term(&self, day: NaiveDate) -> bool {
+        day.year() == self.year && self.months.contains(&day.month())
     }
 
     /// Whether a line seems to say when something is due, but no item says so.
@@ -1132,8 +1322,12 @@ impl Reader<'_> {
         static ASIDE: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"\bno late\b|\blast day of class(?:es)?\b|\b\d+[ -]?min(?:ute)?s?\b").unwrap()
         });
+        static MIDNIGHT: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"\b(?:12(?::00)?\s*(?:am\s*)?)?midnight\b").unwrap());
         let line = line.to_lowercase().replace("a.m.", "am").replace("p.m.", "pm");
         let line = ASIDE.replace_all(&line, " ");
+        let midnight = MIDNIGHT.is_match(&line) && !line.contains("11:59");
+        let line = MIDNIGHT.replace_all(&line, if midnight { "midnight" } else { " " });
         let mut line = line.replace(['–', '—'], "-").replace(['(', ')'], " ");
         let found = DATES.iter().find_map(|r| r.captures(&line))?;
         let day = named_day(&found, self.year, &self.months)?;
@@ -1166,10 +1360,12 @@ impl Reader<'_> {
         }
         let clock = time.flatten();
         let local = day.and_time(clock.unwrap_or(NaiveTime::MIN));
+        let doubtful = midnight || !self.is_in_term(day);
         Some(When {
             due_at: local.and_local_timezone(Toronto).single()?.with_timezone(&Utc),
             all_day: clock.is_none(),
-            partly: time == Some(None),
+            partly: time == Some(None) || doubtful,
+            doubtful,
         })
     }
 }
@@ -1415,18 +1611,184 @@ mod tests {
 
     #[test]
     fn a_clear_day_with_an_unclear_time_is_a_day() {
-        for cell in [
-            "Oct 6",
-            "Oct 6, in class",
-            "Oct 6 at 7:00",
-            "Oct 6 at midnight",
-            "Oct 6, 11:30-1pm",
-        ] {
+        for cell in ["Oct 6", "Oct 6, in class", "Oct 6 at 7:00", "Oct 6, 11:30-1pm"] {
             let d = dated(cell);
             assert_eq!((d.due_at, d.all_day), (at("2026-10-06T04:00:00Z"), true), "{cell}");
         }
         assert_eq!(dated("Oct 6 at 7:00").date_text.as_deref(), Some("Oct 6 at 7:00"));
         assert_eq!(dated("Oct 6").date_text, None);
+        let d = dated("Oct 6, 11:59 pm (midnight)");
+        assert_eq!((d.due_at, d.all_day), (at("2026-10-07T03:59:00Z"), false));
+    }
+
+    #[test]
+    fn a_doubtful_day_is_only_words() {
+        for cell in [
+            // The night before, or the end of the day?
+            "Oct 6 at midnight",
+            "Tue Oct 6, 12:00 midnight",
+            "Oct 6 (tentative)",
+            "approximately Oct 6",
+            "Oct 6, TBC",
+            "Oct 6 (subject to change)",
+            // Last year's.
+            "October 6, 2025",
+            "2025-10-06 18:00",
+            "Mon Oct 6, 2025 at 6 pm",
+            // After the semester.
+            "January 6, 2027",
+        ] {
+            let d = dated(cell);
+            assert_eq!((d.due_at, d.all_day, d.date_text.as_deref()), (None, false, Some(cell)));
+        }
+        let marks = |row: &str| {
+            let all = parse_outline(&page(&table(&format!(
+                "Component | Due Date | Notes | Weight\n{row} | 20"
+            ))))
+            .unwrap();
+            let d = all.items[0].clone();
+            (d.title, d.due_at.is_some(), d.date_text.unwrap_or_default())
+        };
+        for (row, title, words) in [
+            ("Midterm | Oct 6 | Date tentative", "Midterm", "Oct 6, Date tentative"),
+            ("Midterm | Oct 6 | Tentative", "Midterm", "Oct 6, Tentative"),
+            ("Midterm (tentative) | Oct 6 |", "Midterm", "Oct 6 (tentative)"),
+            ("Midterm - date TBC | Oct 6 |", "Midterm", "Oct 6 (date TBC)"),
+        ] {
+            assert_eq!(marks(row), (title.into(), false, words.into()), "{row}");
+        }
+        assert!(
+            marks("Midterm | Oct 6 | Room TBC").1,
+            "the room is in doubt, not the day"
+        );
+        assert!(marks("Tentative list of topics | Oct 6 |").1);
+        let place = table(&format!("{MARKS}Midterm | Oct 6 | TBC | 20"));
+        assert_eq!(read(&place), ["Midterm = Oct 6"]);
+    }
+
+    #[test]
+    fn each_part_keeps_its_own_doubtful_words() {
+        let rows = "Assignments 1-2 | A1: Sep 16 / A2: Sep 30 | 20";
+        let words = |heading: &str, rows: &str| -> Vec<(String, Option<String>)> {
+            let body = table(&format!("Component | {heading} | Weight\n{rows}"));
+            let items = parse_outline(&page(&body)).unwrap().items;
+            items
+                .into_iter()
+                .inspect(|d| assert_eq!(d.due_at, None))
+                .map(|d| (d.title, d.date_text))
+                .collect()
+        };
+        let own = |a: &str, b: &str| {
+            [("Assignment 1", a), ("Assignment 2", b)].map(|(t, w)| (t.to_owned(), Some(w.to_owned())))
+        };
+        assert_eq!(
+            words("Tentative Due Date", rows),
+            own("Tentative Due Date: A1: Sep 16", "Tentative Due Date: A2: Sep 30")
+        );
+        assert_eq!(
+            words(
+                "Due Date",
+                &rows.replace("Sep 16", "Sep 16, 2025").replace("Sep 30", "Sep 30, 2025")
+            ),
+            own("A1: Sep 16, 2025", "A2: Sep 30, 2025")
+        );
+    }
+
+    #[test]
+    fn a_day_of_another_year_is_asked_about_once() {
+        let marks = table(&format!("{MARKS}Midterm | October 28, 2025 | | 30"));
+        let body = marks
+            + "<p>The midterm is on October 28, 2025.</p><p>Essay due November 3, 2025</p>\
+               <p>Hand in the lab 1 report on October 5, 2025.</p>";
+        let found = parse_outline(&page(&body)).unwrap();
+        let items: Vec<_> = found
+            .items
+            .iter()
+            .map(|d| (d.title.as_str(), d.due_at, d.date_text.as_deref().unwrap()))
+            .collect();
+        assert_eq!(
+            items,
+            [
+                ("Midterm", None, "October 28, 2025"),
+                ("Essay", None, "Essay due November 3, 2025")
+            ]
+        );
+        assert_eq!(found.mentions, ["Hand in the lab 1 report on October 5, 2025."]);
+        let plan = table("Week | Date | Topic\n1 | September 9, 2025 | Quiz 1\n2 | September 16, 2025 | Sets");
+        assert_eq!(read(&plan), ["Quiz 1 = ?"]);
+    }
+
+    #[test]
+    fn a_column_that_says_when_it_starts_is_no_due_date() {
+        for heading in [
+            "Release Date",
+            "Date Posted",
+            "Start Date",
+            "Date available",
+            "Date Assigned",
+        ] {
+            let body = table(&format!("Component | {heading} | Weight\nEssay | Oct 6 | 20"));
+            let d = &parse_outline(&page(&body)).unwrap().items[0];
+            assert_eq!(
+                (d.title.as_str(), d.due_at, d.weight.as_deref()),
+                ("Essay", None, Some("20%"))
+            );
+            assert_eq!(d.date_text, Some(format!("{heading}: Oct 6")));
+            let alone = table(&format!("Assignment | {heading}\nAssignment 1 | Oct 6"));
+            assert_eq!(read(&alone), ["Assignment 1 = ?"], "{heading}");
+        }
+        for headings in ["Start Date | End Date", "Date Posted | Due Date", "Release Date | Date"] {
+            let body = table(&format!("Component | {headings} | Weight\nEssay | Oct 6 | Oct 9 | 20"));
+            assert_eq!(read(&body), ["Essay = Oct 9"], "{headings}");
+        }
+    }
+
+    #[test]
+    fn a_day_for_each_section() {
+        let schedule = table(
+            "Course | Meet Days | Meet Time\n\
+             CS 136 001 [LEC] | Tue, Thu Sep 9 - Dec 8 | 09:30AM - 10:20AM\n\
+             CS 136 002 [LEC] | Tue, Thu Sep 9 - Dec 8 | 11:30AM - 12:20PM",
+        );
+        let of = |heading: &str, chosen: &[(&str, &str)]| -> (Option<NaiveDate>, String) {
+            let body = schedule.clone() + heading;
+            let chosen = chosen.iter().map(|(k, s)| (k.to_string(), s.to_string())).collect();
+            let d = parse_outline_for(&page(&body), &chosen).unwrap().items.remove(0);
+            assert_eq!((d.title.as_str(), d.weight.as_deref()), ("Quiz 1", Some("10%")));
+            (day_of(&d), d.date_text.unwrap_or_default())
+        };
+        let day = |d: u32| NaiveDate::from_ymd_opt(2026, 10, d);
+        let two_rows = "<table><tr><th rowspan=2>Component<th colspan=2>Due date<th rowspan=2>Weight</tr>
+            <tr><th>Section 001<th>Section 002</tr><tr><td>Quiz 1<td>Oct 6<td>Oct 8<td>10</tr></table>";
+        let columns = |rows: &str| table(rows);
+        for (heading, words) in [
+            (
+                columns("Component | Section 001 due | Section 002 due | Weight\nQuiz 1 | Oct 6 | Oct 8 | 10"),
+                "Section 001 due: Oct 6\nSection 002 due: Oct 8",
+            ),
+            (
+                columns("Component | Due (Sec. 1) | Due (Sec. 2) | Weight\nQuiz 1 | Oct 6 | Oct 8 | 10"),
+                "Due (Sec. 1): Oct 6\nDue (Sec. 2): Oct 8",
+            ),
+            (
+                two_rows.to_owned(),
+                "Due date Section 001: Oct 6\nDue date Section 002: Oct 8",
+            ),
+        ] {
+            assert_eq!(of(&heading, &[]), (None, words.into()));
+            assert_eq!(of(&heading, &[("LEC", "002")]), (day(8), String::new()));
+            assert_eq!(of(&heading, &[("TUT", "101")]), (None, words.into()));
+        }
+        // The same for both, or something else than a section.
+        let same = columns("Component | Section 001 due | Section 002 due | Weight\nQuiz 1 | Oct 6 | Oct 6 | 10");
+        assert_eq!(of(&same, &[]).0, day(6));
+        let parts = columns("Component | Draft due | Final version due | Weight\nQuiz 1 | Oct 6 | Oct 8 | 10");
+        assert_eq!(
+            of(&parts, &[("LEC", "002")]),
+            (None, "Draft due: Oct 6\nFinal version due: Oct 8".into())
+        );
+        let late = columns("Component | Late due date | Due date | Weight\nQuiz 1 | Oct 8 | Oct 6 | 10");
+        assert_eq!(of(&late, &[]).0, day(6));
     }
 
     #[test]
@@ -1488,13 +1850,14 @@ mod tests {
         assert_eq!(
             read(&body),
             [
-                "Midterm = Oct 28 19:00",
+                "Midterm = ?",
                 "Final = ?",
-                "Assignment 1 = Sep 16",
-                "Assignment 2 = Sep 30",
-                "Assignment 3 = Oct 21",
+                "Assignment 1 = ?",
+                "Assignment 2 = ?",
+                "Assignment 3 = ?",
             ]
         );
+        assert_eq!(read(&body.replace("Tentative ", ""))[2], "Assignment 1 = Sep 16");
         let items = parse_outline(&page(&body)).unwrap().items;
         let weights: Vec<_> = items.iter().map(|d| d.weight.as_deref().unwrap()).collect();
         let shared = "14%, shared by Assignments 1-2, 7% each";

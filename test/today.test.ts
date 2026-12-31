@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { dayBefore, on, post, outlined, semester, startBench, type Bench } from "./bench.ts";
+import { dayBefore, doubtful, on, post, outlined, semester, startBench, type Bench } from "./bench.ts";
 
 let bench: Bench;
 before(async () => void (bench = await startBench()));
@@ -139,6 +139,16 @@ test("a missing outline is told, and one of two asked for", async () => {
     assert.deepEqual(wrong, []);
     await page.context().close();
   }
+});
+
+test("pages with the dates of last year are told in one line", async () => {
+  await bench.seed(doubtful());
+  const { page } = await bench.open();
+  const panel = page.getByRole("complementary");
+  await panel.getByText("Old dates: PHYS 121").waitFor();
+  await panel.getByText("No date: 4").waitFor();
+  const phone = (await bench.open({ phone: true })).page;
+  await phone.getByText("Old dates: PHYS 121").waitFor();
 });
 
 test("what its site has dropped stays, and is marked", async () => {

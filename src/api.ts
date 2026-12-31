@@ -4,7 +4,8 @@ import type { When } from "./dates.ts";
 import { troubles, type Trouble } from "./sync.ts";
 
 export type Said = { from: string; when: When };
-export type Need = { says: string | null; days: When[]; later: boolean; line: boolean; noted: string[] };
+/** `old`: its site has the date of another semester, as for most of its course. */
+export type Need = { says: string | null; days: When[]; later: boolean; old: boolean; line: boolean; noted: string[] };
 /** What was announced about something and the calendar doesn't have. */
 export type Told = { from: string; says: string; days: When[]; room: string | null; cancelled: boolean };
 export type Entry = {

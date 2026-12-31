@@ -277,6 +277,32 @@ export const outlined = (): Sites => {
   };
 };
 
+/** The same one with days in doubt, and pages that still have the dates of last year. */
+export const doubtful = (): Sites => {
+  const s = semester();
+  const old = (course: string, title: string, day: string): Item => ({
+    source: "LearnDropbox",
+    course,
+    title,
+    when: { day: `2026-${day}`, time: "23:59" },
+  });
+  return {
+    ...s,
+    items: [
+      ...s.items,
+      old("CS 241", "Assignment 4", "02-09"),
+      ...["Lab 3", "Lab 4", "Lab 5", "Lab 6"].map((lab) => old("PHYS 121", lab, "02-10")),
+      {
+        source: "Outline",
+        course: "MATH 239",
+        title: "Project",
+        says: "Section 001 due: Mar 2, 5 pm\nSection 002 due: Mar 4, 5 pm",
+      },
+      { source: "Outline", course: "PHYS 121", title: "Midterm", test: true, when: on("03-02"), says: "Mar 2 at 7:00", worth: "20%" },
+    ],
+  };
+};
+
 /** The same one a day before: a date, a room and a mark are still to come. */
 export const dayBefore = (): Sites => {
   const s = semester();

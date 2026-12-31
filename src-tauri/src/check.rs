@@ -18,7 +18,7 @@ use crate::courses::{add_crowdmark, combine, hidden, suggested, Choices, Course,
 use crate::crowdmark::{self, Enrolled};
 use crate::grades::Grade;
 use crate::learn::{Announcement, Course as Unit, Learn, PdfTopic};
-use crate::lessons::Meeting;
+use crate::lessons::{Meeting, Sections};
 use crate::odyssey;
 use crate::outline_site::{self, Listed};
 use crate::own::Line;
@@ -142,6 +142,7 @@ pub struct Known {
     pub files: BTreeMap<String, Vec<PdfRead>>,
     /// The outline that you chose, by course.
     pub outlines: BTreeMap<String, String>,
+    pub sections: Sections,
 }
 
 /// The sites to read. All but LEARN are extra.
@@ -369,6 +370,11 @@ pub async fn check(
             problem,
         }),
         None => {}
+    }
+    for d in &mut deadlines {
+        // A site for every semester has the dates of the next one, too.
+        let of_term = courses.iter().any(|c| c.code == d.course && c.term.is_some());
+        d.take_out_old(term, of_term);
     }
     if let Some((access, base)) = sites.odyssey {
         let exams = odyssey::read(access, base).await;
@@ -682,9 +688,10 @@ async fn check_course(
             }
         }
     }
+    let sections = known.sections.get(&course.code).cloned().unwrap_or_default();
     for listed in &listed {
         let Some(path) = &listed.path else { continue };
-        match outline_site::read(access, base, path, listed.term).await {
+        match outline_site::read(access, base, path, listed.term, &sections).await {
             Ok(Some(read)) => {
                 let items = read.items.into_iter();
                 from_outline.extend(items.map(|d| Deadline {
@@ -937,6 +944,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_date_of_another_semester_is_only_words() {
+        let server = server(|path| {
+            let folders = |due: &[(&str, &str)]| {
+                let folder = |(i, (name, due)): (usize, &(&str, &str))| {
+                    format!(
+                        r#"{{"Id":{i},"Name":"{name}","IsHidden":false,"DueDate":"{due}T04:59:00Z","Availability":null}}"#
+                    )
+                };
+                format!("[{}]", due.iter().enumerate().map(folder).collect::<Vec<_>>().join(","))
+            };
+            let body = match path {
+                p if p.contains("/myenrollments/") => enrolments(&[
+                    enrolment(11, "CS 136 - Winter 2027", OPEN),
+                    // For every semester.
+                    enrolment(12, "WKRPT 100", OPEN),
+                ]),
+                p if p.contains("/11/dropbox/") && !p.contains("/submissions/") => {
+                    folders(&[("A1", "2026-01-20"), ("A2", "2027-02-10"), ("A3", "2027-05-10")])
+                }
+                p if p.contains("/12/dropbox/") && !p.contains("/submissions/") => {
+                    folders(&[("Report 1", "2026-05-10"), ("Report 2", "2027-05-10")])
+                }
+                _ => return None,
+            };
+            Some(response("200 OK", "", &body))
+        });
+        let c = run(&server, &[]).await.unwrap();
+        let shown: Vec<_> = c
+            .deadlines
+            .iter()
+            .map(|d| (d.title.as_str(), d.due_at.is_some(), d.date_text.as_deref()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("A1", false, Some("LEARN: Jan 19, 2026")),
+                ("A2", true, None),
+                ("A3", false, Some("LEARN: May 10, 2027")),
+                ("Report 1", false, Some("LEARN: May 10, 2026")),
+                ("Report 2", true, None),
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn a_course_that_is_not_open_yet_still_gives_its_outline() {
         let early = server(|path| {
             assert!(!path.contains("/dropbox/") && !path.contains("/quizzes/"), "{path}");
@@ -1152,6 +1204,50 @@ mod tests {
         assert_eq!(read(second).await, (items, 5, second.map(str::to_owned)));
         // The one that was chosen is gone, so it is asked again.
         assert_eq!(read(Some("/viewer/view/a9")).await, (OutlineState::Several(2), 0, None));
+    }
+
+    #[tokio::test]
+    async fn a_day_for_each_section_is_that_of_yours() {
+        let outlines = TestServer::start(|path| {
+            let body = match path {
+                "/viewer/api/search/?q=" => {
+                    r#"[{"term":"1271","courses":"CS 136","title":"Invented","url":"/viewer/view/a1"}]"#
+                }
+                "/viewer/view/a1" => {
+                    r#"<span class="outline-courses">CS 136</span><span class="outline-term">Winter 2027</span>
+                    <table><tr><th>Course<th>Meet Days<th>Meet Time</tr>
+                    <tr><td>CS 136 001 [LEC]<td>Tue, Thu Jan 6 - Apr 6<td>09:30AM - 10:20AM</tr>
+                    <tr><td>CS 136 002 [LEC]<td>Tue, Thu Jan 6 - Apr 6<td>11:30AM - 12:20PM</tr></table>
+                    <table><tr><th>Component<th>Section 001 due<th>Section 002 due<th>Weight</tr>
+                    <tr><td>Quiz 1<td>Feb 9<td>Feb 11<td>10</tr></table>"#
+                }
+                _ => "[]",
+            };
+            response("200 OK", "", body)
+        });
+        let server = server(|_| None);
+        let (outline, outline_base) = client(&outlines);
+        let sites = Sites {
+            learn: &learn_at(&server),
+            outline: (&outline, &outline_base),
+            crowdmark: None,
+            odyssey: None,
+        };
+        let read = async |section: Option<&str>| {
+            let kinds = section.map(|s| ("LEC".to_owned(), s.to_owned())).into_iter().collect();
+            let known = Known {
+                sections: [("CS 136".to_owned(), kinds)].into(),
+                ..Known::default()
+            };
+            let c = check(&sites, winter(), &Choices::new(), &known, now(), |_| ())
+                .await
+                .unwrap();
+            let quiz = c.outlines.into_iter().find(|d| d.title == "Quiz 1").unwrap();
+            (quiz.due_at.map(|t| t.date_naive().to_string()), quiz.date_text)
+        };
+        let words = "Section 001 due: Feb 9\nSection 002 due: Feb 11";
+        assert_eq!(read(None).await, (None, Some(words.into())));
+        assert_eq!(read(Some("002")).await, (Some("2027-02-11".into()), None));
     }
 
     #[tokio::test]
