@@ -1124,8 +1124,8 @@ fn finishing_a_copy_never_finishes_the_other() {
         source_id: "o1".into(),
         ..from(Source::Outline, title, Some("02-05"))
     };
-    let mut app = App::new(vec![learn("02-05 23:59"), other("Asst 3")]);
-    app.act("Asst 3", Action::Done(true));
+    let mut app = App::new(vec![learn("02-05 23:59"), other("Problems 3")]);
+    app.act("Problems 3", Action::Done(true));
     for _ in 0..2 {
         // The outline uses LEARN's name now, so they are one.
         app.check(vec![learn("02-05 23:59"), other("A3")]);
@@ -1303,8 +1303,8 @@ fn deleting_a_copy_never_deletes_the_other() {
         source_id: "o1".into(),
         ..from(Source::Outline, title, Some("02-05"))
     };
-    let mut app = App::new(vec![learn("02-05 23:59"), other("Asst 3")]);
-    app.act("Asst 3", Action::Delete);
+    let mut app = App::new(vec![learn("02-05 23:59"), other("Problems 3")]);
+    app.act("Problems 3", Action::Delete);
     assert_eq!(app.all(), ["A3 02-05 23:59"]);
     // Then the outline uses LEARN's name, so they become one.
     app.check(vec![learn("02-05 23:59"), other("A3")]);
@@ -1319,12 +1319,13 @@ fn two_changed_things_that_become_one_both_stay_visible() {
         source_id: "o1".into(),
         ..from(Source::Outline, title, Some("02-05"))
     };
-    let mut app = App::new(vec![learn("02-05 23:59"), other("Asst 3")]);
-    app.act("A3", Action::Extend(day("02-08"))).act("Asst 3", to("02-04"));
+    let mut app = App::new(vec![learn("02-05 23:59"), other("Problems 3")]);
+    app.act("A3", Action::Extend(day("02-08")))
+        .act("Problems 3", to("02-04"));
     app.check(vec![learn("02-05 23:59"), other("A3")]);
     let mut all = app.all();
     all.sort();
-    assert_eq!(all, ["A3 02-08 23:59", "Asst 3 02-04"]);
+    assert_eq!(all, ["A3 02-08 23:59", "Problems 3 02-04"]);
 }
 
 #[test]
@@ -1553,10 +1554,10 @@ fn noted(asked: &str, dated: &[&str]) -> String {
     }
     app.saved = merge(items, vec![]);
     let all = app.view();
-    let e = all
-        .iter()
-        .find(|e| e.need.is_some())
-        .unwrap_or_else(|| panic!("nothing is asked: {asked}"));
+    // With a name so near it is one thing.
+    let Some(e) = all.iter().find(|e| e.need.is_some()) else {
+        return "the same".into();
+    };
     let title = |id: &String| {
         all.iter()
             .find(|x| x.id == *id && x.when.is_some())
@@ -1577,11 +1578,11 @@ fn noted(asked: &str, dated: &[&str]) -> String {
 #[test]
 fn what_has_a_date_under_another_name_is_not_asked_about() {
     for (asked, dated, is) in [
-        ("Lab 2", &["Lab 2: Sensors | 02-05"][..], "Lab 2: Sensors"),
+        ("Lab 2", &["Lab 2: Sensors | 02-05"][..], "the same"),
         (
             "Assignment 3",
             &["A03 - Vectors | 02-05", "A04 - Matrices | 02-12"],
-            "A03 - Vectors",
+            "the same",
         ),
         (
             "Project 1 Video (Team)",
@@ -1621,7 +1622,7 @@ fn what_has_a_date_under_another_name_is_not_asked_about() {
         (
             "Final",
             &["*Final Examination | 04-12 09:00", "*Midterm 2 | 02-05 19:00"],
-            "Final Examination",
+            "the same",
         ),
     ] {
         assert_eq!(noted(asked, dated), is, "{asked}");
