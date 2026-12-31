@@ -1542,11 +1542,12 @@ fn what_is_done_never_changes_what_is_left() {
     let wrong: Vec<String> = std::thread::scope(|s| {
         let some = |n| {
             s.spawn(move || {
-                // Those that were wrong once are always looked at. In both, more
-                // came out of savings than was needed. In the second, a card was
-                // paid before the pay for it was there.
+                // Those that were wrong once are always looked at. In the first
+                // two, more came out of savings than was needed. In the second, a
+                // card was paid before the pay for it was there. In the last, a
+                // move that was nearly all done was open again.
                 (from..from + rounds)
-                    .chain([13551, 4040])
+                    .chain([13551, 4040, 9992])
                     .filter(|r| r % 4 == n)
                     .flat_map(a_round)
                     .collect::<Vec<_>>()
@@ -1619,8 +1620,20 @@ fn a_round(round: u64) -> Vec<String> {
             let early = due >= before.until && !fees;
             let to_save = before.coming.iter().find(|c| c.name == "To savings");
             let too_much = fees && before.savings - to_save.map_or(0, |c| c.cents) < cents;
+            // A move counts as done with nine tenths of it. If more has to be
+            // moved after all, the rest is asked for again too.
+            let from_savings = |m: &View| {
+                m.coming
+                    .iter()
+                    .find(|c| c.name == "From savings")
+                    .map_or(0, |c| c.cents)
+            };
+            let let_go = match (from_savings(&before), from_savings(&after)) {
+                (0, asked) => (asked - cents).max(0),
+                _ => 0,
+            };
             let more = after.left - before.left;
-            if what != PAY && !too_much && (more > 300 || (more < -300 && !early)) {
+            if what != PAY && !too_much && (more > 300 + let_go || (more < -300 && !early)) {
                 wrong.push(format!(
                     "{round} {day} {done:?}: left {} -> {}\n   {:?}\n   {:?}\n   {:?}",
                     before.left, after.left, before.set, after.set, before.terms[0].plan
