@@ -1419,7 +1419,10 @@ fn what_is_done_never_changes_what_is_left() {
     let wrong: Vec<String> = std::thread::scope(|s| {
         let some = |n| {
             s.spawn(move || {
+                // One that was wrong once is always looked at: more came out of
+                // savings than was needed, and so nothing was kept for goals.
                 (from..from + rounds)
+                    .chain([13551])
                     .filter(|r| r % 4 == n)
                     .flat_map(a_round)
                     .collect::<Vec<_>>()

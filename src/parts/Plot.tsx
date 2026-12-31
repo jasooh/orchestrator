@@ -5,7 +5,19 @@ import { about } from "../money.ts";
 
 type Point = [day: string, cents: number];
 export type Series = { name: string; points: Point[]; look?: "dash" | "light"; area?: boolean; step?: boolean };
-type Band = { from: string; to: string; title: string; text: string; on?: boolean; press?: () => void; bad?: string };
+type Band = {
+  from: string;
+  to: string;
+  title: string;
+  /** Where the whole one has no room. */
+  short: string;
+  text: string;
+  guess: boolean;
+  /** An amount that is missing. */
+  bad?: string;
+  on: boolean;
+  press: () => void;
+};
 type Props = { label: string; height: number; series: Series[]; ticks: [day: string, text: string][]; bands?: Band[]; cells?: boolean };
 
 const LEFT = phone ? 46 : 48,
@@ -66,21 +78,27 @@ export const Plot = ({ label, height, series, ticks, bands = [], cells }: Props)
   const told = at ? series.map((s) => [s, value(s, at)] as const).filter(([, v]) => v !== null) : [];
   return (
     <div ref={box} className="relative" style={{ height }} onPointerMove={point} onPointerLeave={() => setAt(null)}>
-      {bands.map((b) => (
-        <button
-          key={b.from}
-          type="button"
-          aria-pressed={!!b.on}
-          onClick={b.press}
-          className={`absolute top-0 flex flex-col overflow-hidden border-l border-line px-2 pt-0.5 text-left phone:px-px whitespace-nowrap focus-visible:-outline-offset-2 ${b.on ? "bg-row" : "hover:bg-row"}`}
-          style={{ left: x(b.from), width: x(b.to) - x(b.from), height: height - BOTTOM }}
-        >
-          <span className="block truncate font-semibold phone:text-[12px]">{b.title}</span>
-          <span className={`block truncate text-[14px] phone:text-[12px] ${b.bad ? "font-semibold text-alert" : "text-mid"}`}>
-            {b.bad ?? b.text}
-          </span>
-        </button>
-      ))}
+      {bands.map((b) => {
+        const wide = x(b.to) - x(b.from);
+        const narrow = wide < 116;
+        const small = wide < 70 ? "text-[12px]" : "text-[14px]";
+        return (
+          <button
+            key={b.from}
+            type="button"
+            aria-pressed={b.on}
+            aria-label={`${b.title}, ${b.bad ? `${b.bad} short` : b.text}${b.guess ? ", guess" : ""}`}
+            onClick={b.press}
+            className={`absolute top-0 flex flex-col overflow-hidden border-l border-line pt-0.5 text-left whitespace-nowrap focus-visible:-outline-offset-2 ${wide < 70 ? "px-px" : "px-2"} ${b.on ? "bg-row" : "hover:bg-row"}`}
+            style={{ left: x(b.from), width: wide, height: height - BOTTOM }}
+          >
+            <span className={`block truncate font-semibold ${narrow ? small : ""}`}>{narrow ? b.short : b.title}</span>
+            <span className={`block truncate ${small} ${b.bad ? "font-semibold text-alert" : "text-mid"}`}>
+              {b.bad ? (narrow ? "Short" : `${b.bad} short`) : b.text + (b.guess ? (narrow ? "?" : ", guess") : "")}
+            </span>
+          </button>
+        );
+      })}
       <svg role="img" aria-label={label} className="pointer-events-none absolute inset-0 size-full overflow-visible text-[13px]">
         {lines.map((v) => (
           <g key={v}>

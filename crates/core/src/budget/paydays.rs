@@ -656,7 +656,15 @@ impl Books {
             self.entries.iter().any(|e| e.pays.as_ref().is_some_and(is))
         };
         let all_moved = self.moved(payday, end, belongs).saved();
-        if ticked(SAVE) || ticked(USE) || as_planned(all_moved, to_save(&step, &goals)) {
+        let planned = to_save(&step, &goals);
+        let mut kept = 0;
+        if ticked(SAVE) || ticked(USE) || as_planned(all_moved, planned) {
+            if planned < 0 {
+                // If more came out of savings than that, what this pay has for
+                // goals is still here.
+                let share: Cents = goals.iter().map(|g| g.1).sum();
+                kept = share.min(planned - all_moved).max(0);
+            }
             open.save = false;
             (from, step, goals) = plan(open);
         }
@@ -709,8 +717,9 @@ impl Books {
                 cards.owe(*id, *cents);
             }
         }
+        let later = step.later + kept;
         let on_cards = (bought.iter().map(|b| b.1).sum::<Cents>() - in_due - over.max(0)).max(0);
-        for (name, cents) in [("On cards", on_cards), ("For later", step.later), ("Goals", missing)] {
+        for (name, cents) in [("On cards", on_cards), ("For later", later), ("Goals", missing)] {
             if cents != 0 {
                 todo.push((None, name.into(), cents));
             }
@@ -734,7 +743,7 @@ impl Books {
         let planned = cards.clone();
         let mut late = slot.clone();
         late.dues.retain(|d| d.day <= today);
-        let mut chequing = left + due + on_cards + step.later - late.settle(&mut cards);
+        let mut chequing = left + due + on_cards + later - late.settle(&mut cards);
         if slot.works && !(by_itself && self.budget() > 0 && cards.owed() > 0) {
             // What is free beyond the budget is spent.
             chequing -= (left - self.budget_for(tomorrow.min(slot.until), slot.until)).max(0);

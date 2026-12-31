@@ -1,25 +1,19 @@
 import { useEffect, useState } from "react";
 import { Slider } from "../../components/ui/slider.tsx";
 import { monthName } from "../../dates.ts";
-import { about, exact } from "../../money.ts";
+import { about, exact, termAfter, termName } from "../../money.ts";
+import { Select } from "../../parts/fields.tsx";
 import { phone } from "../../phone.ts";
 import { Legend, Plot, type Series } from "../../parts/Plot.tsx";
-import { Box, useMoney } from "./parts.tsx";
+import { Box, Row, Stat, useMoney } from "./parts.tsx";
 
 const monthYear = (day: string) => `${monthName(day).slice(0, 3)} ${day.slice(0, 4)}`;
-const Stat = ({ name, children, bad }: { name: string; children: string; bad?: boolean }) => (
-  <div className="min-w-0">
-    <span className="block text-[14px] text-mid">{name}</span>
-    <span className={`block text-[19px] font-semibold ${bad ? "text-alert" : ""}`}>{children}</span>
-  </div>
-);
 const signed = (cents: number) => (cents > 0 ? `+${exact(cents)}` : exact(cents));
 
 export const Debt = () => {
   const { view, act } = useMoney();
   const { debt } = view;
   const { planned, minimum } = debt;
-  const loans = view.accounts.filter((a) => a.kind === "loan");
   const cards = debt.cards.map((c) => ({ ...c, of: view.accounts.find((a) => a.id === c.id)! }));
   const series: Series[] = [
     { name: "Minimum only", points: minimum.curve, look: "light" },
@@ -41,7 +35,9 @@ export const Debt = () => {
       : Array.from({ length: years }, (_, i) => +start.slice(0, 4) + 1 + i)
           .filter((_, i) => i % Math.ceil(years / (phone ? 5 : years < 12 ? 11 : 10)) === 0)
           .map((y) => [`${y}-01-01`, String(y)]);
-  const pay = (work: number, study: number) => void act({ payments: { work, study } }, "Payments saved");
+  // Only what was chosen is saved. The plan decides the rest.
+  const chosen = { work: debt.chosen[0] ? debt.work : null, study: debt.chosen[1] ? debt.study : null };
+  const pay = (now: Partial<typeof chosen>) => void act({ payments: { ...chosen, ...now } }, "Payments saved");
   return (
     <div className="grid shrink-0 gap-6 pb-6">
       <Box title="Debt payoff">
@@ -49,7 +45,7 @@ export const Debt = () => {
           <p className="border-t border-line py-2 text-mid">No card debt</p>
         ) : (
           <>
-            <div className="mb-4 grid grid-cols-4 gap-3 phone:grid-cols-2">
+            <div className="mb-4 grid grid-cols-4 items-end gap-3 phone:grid-cols-2">
               <Stat name="Debt-free by" bad={!planned.free}>
                 {planned.free ? monthYear(planned.free) : "Never"}
               </Stat>
@@ -65,13 +61,21 @@ export const Debt = () => {
             <div className="mt-2 mb-3">
               <Legend of={[series[1], series[0]]} />
             </div>
-            <div className="grid grid-cols-2 gap-7 phone:grid-cols-1 phone:gap-1">
-              <Pay name="Work terms" cents={debt.work} least={view.minimums} save={(work) => pay(work, debt.study)} />
-              <Pay name="Study terms" cents={debt.study} least={view.minimums} save={(study) => pay(debt.work, study)} />
+            <div className="grid grid-cols-2 gap-7 max-[1300px]:grid-cols-1 max-[1300px]:gap-1">
+              <Pay
+                name="Work terms"
+                cents={debt.work}
+                least={view.minimums}
+                most={debt.can}
+                chosen={debt.chosen[0]}
+                save={(work) => pay({ work })}
+              />
+              <Pay name="Study terms" cents={debt.study} least={view.minimums} chosen={debt.chosen[1]} save={(study) => pay({ study })} />
             </div>
           </>
         )}
       </Box>
+      {debt.now > 0 && <PaidOffBy />}
       {phone && cards.length > 0 && (
         <Box title={monthName(debt.month)} side="Balance">
           {cards.map((c) => {
@@ -154,26 +158,87 @@ export const Debt = () => {
           </tbody>
         </table>
       )}
-      {loans.length > 0 && (
-        <Box title="Loans">
-          {loans.map((l) => (
-            <div key={l.id} className="flex min-h-[46px] items-center justify-between gap-3 border-t border-line">
-              <span>
-                <span className="font-semibold">{l.name}</span>{" "}
-                <span className="text-mid">{l.rate ? `${l.rate / 100}% interest` : ""}</span>
-              </span>
-              <span className="font-semibold">{exact(Math.max(-l.balance, 0))}</span>
-            </div>
-          ))}
-        </Box>
-      )}
+      <Loans />
     </div>
+  );
+};
+
+/** The term by which nothing should be owed on the cards. */
+const PaidOffBy = () => {
+  const { view, act } = useMoney();
+  const { graduation, can } = view.debt;
+  const terms = [view.terms[0].code];
+  while (terms.length < 15) terms.push(termAfter(terms.at(-1)!));
+  return (
+    <Box title="Paid off by">
+      <div className="grid grid-cols-3 items-end gap-3 border-t border-line pt-3 phone:grid-cols-2">
+        <Select
+          aria-label="Paid off by"
+          className="phone:col-span-2"
+          value={graduation?.code ?? ""}
+          onChange={(e) =>
+            void act({ graduation: +e.target.value || null }, e.target.value ? `Paid off by ${termName(e.target.value)}` : "Term removed")
+          }
+        >
+          <option value="">Not set</option>
+          {terms.map((code) => (
+            <option key={code} value={code}>
+              {termName(code)}
+            </option>
+          ))}
+        </Select>
+        {graduation && (
+          <>
+            <Stat name="Owed then" bad={graduation.owed > 0}>
+              {about(graduation.owed)}
+            </Stat>
+            <Stat name="Needed in work terms" bad={graduation.needed === null || (can !== null && graduation.needed > can)}>
+              {graduation.needed === null ? "No work term" : `${about(graduation.needed)} a month`}
+            </Stat>
+          </>
+        )}
+      </div>
+    </Box>
+  );
+};
+
+/** Not for the cards' plan, and paid back after school. */
+const Loans = () => {
+  const { view } = useMoney();
+  const loans = view.accounts.filter((a) => a.kind === "loan");
+  const then = view.terms.filter((t) => t.loans > 0).at(-1);
+  if (!loans.length && !then) return null;
+  return (
+    <Box title="OSAP and loans">
+      {loans.map((l) => (
+        <Row
+          key={l.id}
+          name={
+            <>
+              <span className="font-semibold">{l.name}</span> <span className="text-mid">{l.rate ? `${l.rate / 100}% interest` : ""}</span>
+            </>
+          }
+        >
+          {exact(Math.max(-l.balance, 0))}
+        </Row>
+      ))}
+      {then && <Row name={`After ${then.name}`}>{about(then.loans)}</Row>}
+    </Box>
   );
 };
 
 const STEP = 1000;
 /** The graph follows once the handle is let go. */
-const Pay = ({ name, cents, least, save }: { name: string; cents: number; least: number; save: (cents: number) => void }) => {
+type PayProps = {
+  name: string;
+  cents: number;
+  least: number;
+  /** More than that isn't there. */
+  most?: number | null;
+  chosen: boolean;
+  save: (cents: number | null) => void;
+};
+const Pay = ({ name, cents, least, most: can, chosen, save }: PayProps) => {
   const [now, setNow] = useState(cents);
   useEffect(() => setNow(cents), [cents]);
   const most = Math.max(200_000, least * 4, Math.ceil(cents / 100_000) * 100_000);
@@ -181,8 +246,15 @@ const Pay = ({ name, cents, least, save }: { name: string; cents: number; least:
   const say = (n: number) => `${about(Math.max(n, least))} a month`;
   return (
     <div>
-      <div className="flex justify-between gap-3">
-        <span>{name}</span>
+      <div className="flex items-baseline gap-3">
+        <span className="flex-1">{name}</span>
+        {chosen ? (
+          <button type="button" className="link reach text-[14px]" aria-label={`${name}: Automatic`} onClick={() => save(null)}>
+            Automatic
+          </button>
+        ) : (
+          <span className="text-[14px] text-mid">Automatic</span>
+        )}
         <span className="font-semibold">{say(now)}</span>
       </div>
       <Slider
@@ -196,6 +268,7 @@ const Pay = ({ name, cents, least, save }: { name: string; cents: number; least:
         onValueChange={([n]) => setNow(n)}
         onValueCommit={([n]) => Math.max(n, least) !== cents && save(Math.max(n, least))}
       />
+      {chosen && can != null && cents > can && <p className="text-[14px] font-semibold text-alert">Most possible {about(can)}</p>}
     </div>
   );
 };

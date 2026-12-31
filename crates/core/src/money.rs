@@ -907,6 +907,14 @@ pub fn act(db: &Connection, act: Act, today: NaiveDate, now: DateTime<Utc>) -> R
                 emergency_goal,
             } => {
                 let before = basics(db)?.unwrap_or(Basics::NONE);
+                if let Some(day) = payday.filter(|_| payday != before.payday) {
+                    // None come before the first one of a term, so this is it.
+                    let holds = |p: &TermPlan| Term::from_code(&p.id.to_string()).is_some_and(|t| t.contains(day));
+                    let later = |p: &TermPlan| holds(p) && p.payday.is_some_and(|first| first > day);
+                    for plan in all::<TermPlan>(db)?.into_iter().filter(later) {
+                        e.put(&TermPlan { payday, ..plan })?;
+                    }
+                }
                 e.put(&Basics {
                     payday,
                     emergency: emergency.max(0),

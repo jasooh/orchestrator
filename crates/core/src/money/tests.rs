@@ -1172,6 +1172,50 @@ fn two_payments_in_a_week_are_two() {
 }
 
 #[test]
+fn a_payday_before_the_first_one_of_its_term_is_the_first() {
+    let db = db();
+    let term = TermPlan {
+        id: 1271,
+        doing: Doing::Work,
+        tuition: 0,
+        tuition_paid: false,
+        osap: 0,
+        grant: 0,
+        osap_sure: false,
+        pay: 150_000,
+        pay_sure: true,
+        rent: 0,
+        rent_mine: false,
+        tuition_due: None,
+        payday: Some(d("02-19")),
+    };
+    act(&db, Act::Term(term), d("02-04"), at(1)).unwrap();
+    let type_in = |day: &str, emergency, minute| {
+        let payday = Some(d(day));
+        let basics = Act::Basics {
+            payday,
+            emergency,
+            emergency_goal: 0,
+        };
+        let step = act(&db, basics, d("02-04"), at(minute)).unwrap();
+        (step, all::<TermPlan>(&db).unwrap()[0].payday)
+    };
+    let (step, first) = type_in("02-12", 0, 2);
+    assert_eq!(first, Some(d("02-12")));
+    undo(&db, step, at(3)).unwrap();
+    assert_eq!(all::<TermPlan>(&db).unwrap()[0].payday, Some(d("02-19")));
+    // A later one is only one of them, and one that was there before says nothing new.
+    assert_eq!(type_in("03-05", 0, 4).1, Some(d("02-19")));
+    type_in("02-12", 0, 5);
+    let typed = TermPlan {
+        payday: Some(d("02-26")),
+        ..all::<TermPlan>(&db).unwrap().remove(0)
+    };
+    act(&db, Act::Term(typed), d("02-04"), at(6)).unwrap();
+    assert_eq!(type_in("02-12", 5_000, 7).1, Some(d("02-26")));
+}
+
+#[test]
 fn how_often_a_bill_comes_can_be_changed() {
     let db = db();
     let text = "Co-op fee $700 May 25".to_owned();

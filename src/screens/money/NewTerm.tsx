@@ -1,12 +1,11 @@
 import { useState } from "react";
 import { Button } from "../../components/ui/button.tsx";
 import { between, long } from "../../dates.ts";
-import { about, type Plan } from "../../money.ts";
+import { about, firstDay, type Plan } from "../../money.ts";
 import { phone } from "../../phone.ts";
 import { Figure, Screen } from "../../parts/Shell.tsx";
 import { usePlanner } from "../../state.tsx";
 import { useMoney } from "./parts.tsx";
-import { firstDay } from "./Plan.tsx";
 import { TermForm } from "./TermForm.tsx";
 
 export const NewTerm = ({ code, close }: { code: string; close: () => void }) => {
@@ -27,7 +26,7 @@ export const NewTerm = ({ code, close }: { code: string; close: () => void }) =>
   ];
   const save = (
     <Button variant="solid" onClick={async () => (await act({ term: plan }, `${term.name} planned`)) && close()}>
-      {days > 0 ? "Start term" : "Save term"}
+      Save term
     </Button>
   );
   return (
@@ -70,7 +69,7 @@ export const NewTerm = ({ code, close }: { code: string; close: () => void }) =>
       }
     >
       <div className="w-[440px] max-w-full">
-        <TermForm plan={plan} change={(p) => setPlan((old) => ({ ...old, ...p }))} />
+        <TermForm plan={plan} change={(p) => setPlan((old) => ({ ...old, ...p }))} first />
       </div>
     </Screen>
   );

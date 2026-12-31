@@ -70,7 +70,7 @@ export const fill = async (bench: Bench) => {
   await act({ saved: [goal.view.goals[0].id, 9_000] });
   await act({ goal: { id: null, text: "Trip $900 by Dec 15" } });
   const at = file(chequing());
-  await bench.call("save_statement", { file: at, n: 0, account: view.accounts[0].id, given: {}, today });
+  await bench.call("save_statement", { file: at, n: 0, account: view.accounts[0].id, decided: {}, today });
   const named: Record<string, string> = { ZEHRS: "Food", BAO: "Dates", GRT: "Transport", PHONE: "Bills", SPOTIFY: "Bills", CLOUD: "Bills" };
   for (let i = 0; i < 10; i++) {
     const now = (await bench.call("money_view", { today })) as any;
@@ -84,4 +84,15 @@ export const unlock = async (page: import("playwright").Page) => {
   await page.getByLabel("PIN", { exact: true }).fill(PIN);
   await page.getByRole("button", { name: "Unlock" }).click();
   await page.getByRole("heading", { name: "Chequing balance" }).waitFor();
+};
+
+export const box = (page: import("playwright").Page, name: string) => page.getByRole("region", { name, exact: true });
+export const flat = async (l: { innerText(): Promise<string> }) => (await l.innerText()).replace(/\s+/g, " ");
+/** Money, with made-up accounts, bills and terms, and the PIN typed. */
+export const opened = async (bench: Bench, now?: string, first = true) => {
+  if (first) await fill(bench);
+  await bench.call("shut_money");
+  const { page, wrong } = await bench.open(now ? { now } : {});
+  await unlock(page);
+  return { page, wrong };
 };

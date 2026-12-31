@@ -1,22 +1,54 @@
+import { useState } from "react";
+import { Button } from "../../components/ui/button.tsx";
+import { Dialog } from "../../components/ui/dialog.tsx";
 import { monthDay } from "../../dates.ts";
 import { about, exact } from "../../money.ts";
 import { Typed, written } from "../../parts/Typed.tsx";
+import { AccountForm } from "./AddMoney.tsx";
 import { Bar, Box, Cash, useMoney } from "./parts.tsx";
 
 export const Savings = () => {
-  const { view, act } = useMoney();
-  const { next_study: next, basics } = view;
+  const { view, act, planTerm } = useMoney();
+  const { next_study: next } = view;
+  const { payday, emergency, emergency_goal } = view.basics;
+  const basics = { payday, emergency, emergency_goal };
+  const [adding, setAdding] = useState(false);
+  const unset = view.terms.find((t) => t.code === next?.unset);
   const each = view.goals.reduce((sum, g) => sum + (g.each ?? 0), 0);
   const save = (id: number | null, before: string) => (text: string) => act({ goal: { id, text } }, written(before, text));
   return (
-    <div className="grid shrink-0 grid-cols-2 items-start gap-4 pb-6 phone:grid-cols-1">
+    <div className="grid shrink-0 grid-cols-2 items-start gap-4 pb-6 max-[1300px]:grid-cols-1">
+      {!view.accounts.some((a) => a.kind === "savings") && (
+        <div className="col-span-full flex min-h-[62px] items-center gap-4 rounded-box border border-edge px-4">
+          <strong className="flex-1 font-semibold">No savings account</strong>
+          <Button variant="solid" onClick={() => setAdding(true)}>
+            Add account
+          </Button>
+          <Dialog title="Savings account" open={adding} onClose={() => setAdding(false)}>
+            <AccountForm is="savings" close={() => setAdding(false)} />
+          </Dialog>
+        </div>
+      )}
       {next ? (
         <Box title={`For ${next.name}`} side={`by ${monthDay(next.by)}`}>
           <p className="mb-2 text-[19px] font-semibold">
             {about(next.saved)} of {about(next.total)}
           </p>
           <Bar part={next.saved} of={next.total} label={`${about(next.saved)} of ${about(next.total)} saved`} />
-          <p className="mt-2 mb-3 text-[14px] text-mid">{next.each > 0 ? `${about(next.each)} a payday` : "Saved"}</p>
+          <p className="mt-2 mb-3 text-[14px] text-mid">
+            {next.each > 0
+              ? `${about(next.each)} a payday${next.paydays ? `, ${next.paydays} ${next.paydays === 1 ? "payday" : "paydays"}` : ""}`
+              : "Saved"}
+          </p>
+          {unset && (
+            <div className="flex min-h-[50px] items-center gap-3 border-t border-line">
+              <span className="flex-1 font-semibold">Tuition{view.terms.length > 1 && next.name !== unset.name && `, ${unset.name}`}</span>
+              <span className="font-semibold text-alert">Not set</span>
+              <Button size="small" onClick={() => planTerm(unset.code)}>
+                Set tuition
+              </Button>
+            </div>
+          )}
           {next.parts.map(([name, have, need]) => (
             <div key={name} className="border-t border-line pt-[7px] pb-2.5">
               <div className="mb-1.5 flex justify-between gap-3">

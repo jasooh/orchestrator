@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Button } from "../../components/ui/button.tsx";
 import { Dialog } from "../../components/ui/dialog.tsx";
 import { Segments } from "../../components/ui/segments.tsx";
-import { exact, kinds, type Account, type Kind } from "../../money.ts";
+import { exact, kinds, moves, type Account, type Kind } from "../../money.ts";
 import { Field, Input, Select } from "../../parts/fields.tsx";
 import { usePlanner } from "../../state.tsx";
 import { Cash, useMoney } from "./parts.tsx";
@@ -85,7 +85,7 @@ const Entry = ({ what, close }: { what: Exclude<What, "account">; close: () => v
     >
       <div className="grid grid-cols-2 gap-4">
         <Field label="Amount">
-          <Cash label="Amount" cents={cents ?? 0} onType={setCents} auto />
+          <Cash label="Amount" cents={cents} onType={setCents} auto />
         </Field>
         <Field label="Date">
           <Input type="date" value={day} max={now.day} onChange={(e) => setDay(e.target.value)} />
@@ -93,9 +93,11 @@ const Entry = ({ what, close }: { what: Exclude<What, "account">; close: () => v
         {what === "spending" && (
           <Field label="Category">
             <Select value={category} onChange={(e) => setCategory(e.target.value)}>
-              {view.categories.map((c) => (
-                <option key={c}>{c}</option>
-              ))}
+              {view.categories
+                .filter((c) => !moves.includes(c))
+                .map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
             </Select>
           </Field>
         )}
@@ -119,14 +121,15 @@ const Entry = ({ what, close }: { what: Exclude<What, "account">; close: () => v
   );
 };
 
-export const AccountForm = ({ account, close }: { account?: Account; close: () => void }) => {
+export const AccountForm = ({ account, is = "chequing", close }: { account?: Account; is?: Kind; close: () => void }) => {
   const { act } = useMoney();
   const [name, setName] = useState(account?.name ?? "");
-  const [kind, setKind] = useState<Kind>(account?.kind ?? "chequing");
+  const [kind, setKind] = useState<Kind>(account?.kind ?? is);
   const owed = kind === "card" || kind === "loan";
   const before = account ? (owed ? -account.balance : account.balance) : 0;
-  // An overdrawn or overpaid account stays as it is until something is typed.
   const [balance, setBalance] = useState<number | null>(before);
+  // One that wasn't typed is as old as it was.
+  const [typed, setTyped] = useState(!account);
   const [rate, setRate] = useState(account ? String(account.rate / 100) : "");
   const [minimum, setMinimum] = useState<number | null>(account?.minimum ?? 0);
   const [due, setDue] = useState(account?.minimum ? String(account.due) : "");
@@ -145,7 +148,7 @@ export const AccountForm = ({ account, close }: { account?: Account; close: () =
           id: account?.id ?? null,
           name,
           kind,
-          balance: balance!,
+          balance: typed ? balance : null,
           rate: owed ? percent! : 0,
           minimum: card ? minimum! : 0,
           due: card ? day : 1,
@@ -167,7 +170,15 @@ export const AccountForm = ({ account, close }: { account?: Account; close: () =
           </Select>
         </Field>
         <Field label={owed ? "Owed today" : "Balance today"}>
-          <Cash label={owed ? "Owed today" : "Balance today"} cents={before} onType={setBalance} />
+          <Cash
+            label={owed ? "Owed today" : "Balance today"}
+            cents={balance}
+            onType={(cents) => {
+              setTyped(true);
+              setBalance(cents);
+            }}
+            signed
+          />
         </Field>
         {owed && (
           <Field label="Interest a year, %">
@@ -183,7 +194,7 @@ export const AccountForm = ({ account, close }: { account?: Account; close: () =
         {kind === "card" && (
           <>
             <Field label="Minimum a month">
-              <Cash label="Minimum a month" cents={account?.minimum ?? 0} onType={setMinimum} />
+              <Cash label="Minimum a month" cents={minimum} onType={setMinimum} />
             </Field>
             <Field label="Due day of the month">
               <Input

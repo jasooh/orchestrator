@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
 import { Button } from "../../components/ui/button.tsx";
+import { Segments } from "../../components/ui/segments.tsx";
 import { monthDay, monthName } from "../../dates.ts";
-import { about, exact, money, type Found, type Given, type Preview, type Seen } from "../../money.ts";
-import { Select } from "../../parts/fields.tsx";
+import { about, exact, money, moves, type Decided, type Found, type Preview, type Seen } from "../../money.ts";
+import { Field, Select } from "../../parts/fields.tsx";
 import { Figure, Screen } from "../../parts/Shell.tsx";
 import { usePlanner } from "../../state.tsx";
-import { Bar, useMoney } from "./parts.tsx";
+import { Bar, Box, Cash, useMoney } from "./parts.tsx";
 
 const FEW = 60;
-const moves = ["Card payment", "Transfer", "Income"];
+const NOTHING: Decided = { rows: {}, gone: [], balance: null };
 
 export const Import = ({ file, close }: { file: string; close: () => void }) => {
   const { view, changed, failed } = useMoney();
@@ -17,7 +18,9 @@ export const Import = ({ file, close }: { file: string; close: () => void }) => 
   const [n, setN] = useState(0);
   const [account, setAccount] = useState<number | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [given, setGiven] = useState<Given>({});
+  const [decided, setDecided] = useState(NOTHING);
+  /** The balance that the bank shows. `undefined` until something is typed, and `null` while that is no amount. */
+  const [typed, setTyped] = useState<number | null>();
   const [all, setAll] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -25,7 +28,8 @@ export const Import = ({ file, close }: { file: string; close: () => void }) => 
     setN(at);
     setAccount(list[at].account);
     setPreview(null);
-    setGiven({});
+    setDecided(NOTHING);
+    setTyped(undefined);
     setAll(false);
   };
   const refused = (e: unknown) => {
@@ -42,17 +46,22 @@ export const Import = ({ file, close }: { file: string; close: () => void }) => 
   useEffect(() => {
     if (account === null) return;
     let here = true;
-    money.preview(file, n, account).then((p) => here && setPreview(p), refused);
+    // What was decided changes the balance after it.
+    money.preview(file, n, account, decided, now.day).then((p) => here && setPreview(p), refused);
     return () => void (here = false);
-  }, [account, n, found]);
+  }, [account, n, found, decided.rows, decided.gone]);
   if (!found) return null;
 
   const of = found[n];
   const rows = [...(preview?.rows ?? [])].reverse().sort((a, b) => b.day.localeCompare(a.day));
-  const category = (r: Seen) => given[r.n]?.category ?? r.category;
-  const logged = (r: Seen) => r.logged !== null && !given[r.n]?.separate;
+  const missing = preview?.missing ?? [];
+  const category = (r: Seen) => decided.rows[r.n]?.category ?? r.category;
+  const logged = (r: Seen) => r.logged !== null && !decided.rows[r.n]?.separate;
+  /** Whether nobody said yet if it is the one that was written by hand. */
+  const asked = (r: Seen) => r.logged !== null && r.unsure && decided.rows[r.n]?.separate === undefined;
   const needs = (r: Seen) => !category(r) && r.cents < 0;
-  const put = (r: Seen, what: Given[number]) => setGiven((g) => ({ ...g, [r.n]: { ...g[r.n], ...what } }));
+  const put = (r: Seen, what: Decided["rows"][number]) =>
+    setDecided((d) => ({ ...d, rows: { ...d.rows, [r.n]: { ...d.rows[r.n], ...what } } }));
   const months = [...new Set([of.from, of.to].map(monthName))].join(" to ");
   const sums = new Map<string, number>();
   for (const r of rows)
@@ -61,13 +70,19 @@ export const Import = ({ file, close }: { file: string; close: () => void }) => 
   const by = [...sums].sort((a, b) => b[1] - a[1]);
   const name = [of.bank, of.kind].filter(Boolean).join(" ");
   const chosen = view.accounts.find((a) => a.id === account);
+  const owed = chosen?.kind === "card" || chosen?.kind === "loan";
+  const nothing = !rows.length && !decided.gone.length && decided.balance === null;
 
   const next = () => (n + 1 < found.length ? begin(found, n + 1) : close());
   const save = async () => {
     setBusy(true);
     try {
-      const { view, undo } = await money.save(file, n, account!, given, now.day);
-      changed(view, undo, `${rows.length} ${rows.length === 1 ? "transaction" : "transactions"} saved`);
+      const { view, undo } = await money.save(file, n, account!, decided, now.day);
+      changed(
+        view,
+        undo,
+        rows.length ? `${rows.length} ${rows.length === 1 ? "transaction" : "transactions"} saved` : `${chosen!.name} saved`,
+      );
       next();
     } catch (e) {
       failed(e);
@@ -75,22 +90,28 @@ export const Import = ({ file, close }: { file: string; close: () => void }) => 
     setBusy(false);
   };
   const status = (r: Seen) => {
+    const answer = (text: string, separate: boolean) => (
+      <button
+        type="button"
+        className="link reach mr-2.5 text-ink"
+        aria-label={`${text}, ${r.name}, ${monthDay(r.day)}`}
+        onClick={() => put(r, { separate })}
+      >
+        {text}
+      </button>
+    );
     if (r.logged !== null)
       return (
         <>
-          <span className={r.unsure && logged(r) ? "text-alert" : ""}>{logged(r) ? "Already logged" : "Counted too"}</span>{" "}
-          <button
-            type="button"
-            className="link reach text-[14px] text-ink"
-            aria-label={`${logged(r) ? "Count too" : "Same one"}, ${r.name}, ${monthDay(r.day)}`}
-            onClick={() => put(r, { separate: logged(r) })}
-          >
-            {logged(r) ? "Not this" : "Same one"}
-          </button>
+          <span className={`mr-2.5 inline-block ${asked(r) ? "font-semibold text-alert" : ""}`}>
+            {!logged(r) ? "Counted too" : r.wrote === null ? "Already logged" : `Logged as ${exact(Math.abs(r.wrote))}`}
+          </span>
+          {(asked(r) || !logged(r)) && answer("Same one", false)}
+          {logged(r) && answer("Not this", true)}
         </>
       );
     if (needs(r)) return <span className="text-alert">Needs a category</span>;
-    return moves.includes(category(r) ?? "") ? "Not spending" : "";
+    return moves.includes(category(r) ?? "") ? "Not spending" : null;
   };
   const shown = all ? rows : rows.slice(0, FEW);
   const count = (f: (r: Seen) => boolean) => rows.filter(f).length;
@@ -102,13 +123,13 @@ export const Import = ({ file, close }: { file: string; close: () => void }) => 
           <button type="button" className="link reach" onClick={close}>
             Cancel
           </button>
-          {preview && !rows.length ? (
+          {preview && nothing ? (
             <Button variant="solid" onClick={next}>
               {n + 1 < found.length ? "Next account" : "Done"}
             </Button>
           ) : (
-            <Button variant="solid" disabled={!rows.length || busy} onClick={() => void save()}>
-              Save {rows.length || ""} {rows.length === 1 ? "transaction" : "transactions"}
+            <Button variant="solid" disabled={!preview || busy || typed === null} onClick={() => void save()}>
+              {rows.length || !preview ? `Save ${rows.length || ""} ${rows.length === 1 ? "transaction" : "transactions"}` : "Save"}
             </Button>
           )}
         </>
@@ -121,20 +142,34 @@ export const Import = ({ file, close }: { file: string; close: () => void }) => 
             </strong>
           </Figure>
           {preview && (
-            <section aria-label="Counts" className="mb-8">
+            <section aria-label="Counts" className="mb-7">
               {(
                 [
                   ["New", count((r) => !logged(r))],
                   ["Already logged", count(logged)],
                   ["Already imported", preview.again],
                   ["Needs a category", count(needs)],
+                  ...(count(asked) ? [["Same one?", count(asked)] as const] : []),
                 ] as const
               ).map(([t, c]) => (
                 <div key={t} className="flex min-h-[42px] items-center justify-between border-t border-rule font-semibold">
                   <span>{t}</span>
-                  <span>{c}</span>
+                  <span className={t === "Same one?" ? "text-alert" : ""}>{c}</span>
                 </div>
               ))}
+              <div className="border-t border-rule pt-3">
+                <Field label={owed ? "Owed now" : "Balance now"}>
+                  <Cash
+                    label={owed ? "Owed now" : "Balance now"}
+                    cents={typed === undefined ? preview.after : typed}
+                    onType={(cents) => {
+                      setTyped(cents);
+                      setDecided((d) => ({ ...d, balance: cents }));
+                    }}
+                    signed
+                  />
+                </Field>
+              </div>
             </section>
           )}
           {by.length > 0 && (
@@ -167,7 +202,8 @@ export const Import = ({ file, close }: { file: string; close: () => void }) => 
             value={account ?? ""}
             onChange={(e) => {
               setPreview(null);
-              setGiven({});
+              setDecided(NOTHING);
+              setTyped(undefined);
               setAccount(+e.target.value);
             }}
           >
@@ -192,17 +228,19 @@ export const Import = ({ file, close }: { file: string; close: () => void }) => 
             <tr className="text-left text-mid [&>th]:pb-2 [&>th]:font-normal">
               <th className="w-[66px]">Date</th>
               <th>Name</th>
-              <th className="w-[164px]">Category</th>
-              <th className="w-[172px]">Status</th>
-              <th className="w-[88px] !text-right">Amount</th>
+              <th className="w-[150px]">Category</th>
+              <th className="w-[92px] !text-right">Amount</th>
             </tr>
           </thead>
           <tbody>
             {shown.map((r) => (
               <tr key={r.n} className="h-[50px] border-t border-line">
                 <td className="text-mid">{monthDay(r.day)}</td>
-                <td className="truncate pr-3 font-semibold" title={r.name}>
-                  {r.name}
+                <td className="py-1.5 pr-3 leading-[1.4]">
+                  <span className="block truncate font-semibold" title={r.name}>
+                    {r.name}
+                  </span>
+                  <span className="block text-[14px] text-mid">{status(r)}</span>
                 </td>
                 <td>
                   <Select
@@ -217,7 +255,6 @@ export const Import = ({ file, close }: { file: string; close: () => void }) => 
                     ))}
                   </Select>
                 </td>
-                <td className="text-mid">{status(r)}</td>
                 <td className="text-right font-semibold">{r.cents > 0 ? `+${exact(r.cents)}` : exact(-r.cents)}</td>
               </tr>
             ))}
@@ -230,6 +267,26 @@ export const Import = ({ file, close }: { file: string; close: () => void }) => 
             Show {rows.length - shown.length} more
           </button>
         </div>
+      )}
+      {missing.length > 0 && (
+        <Box title="Not in the file" className="mt-6 shrink-0">
+          {missing.map((m) => (
+            <div key={m.id} className="flex min-h-[52px] items-center gap-3 border-t border-line">
+              <span className="w-[54px] shrink-0 text-mid">{monthDay(m.day)}</span>
+              <span className="min-w-0 flex-1 truncate font-semibold">{m.name}</span>
+              <span className="shrink-0 font-semibold">{m.cents > 0 ? `+${exact(m.cents)}` : exact(-m.cents)}</span>
+              <Segments
+                name={`${m.name}, ${monthDay(m.day)}`}
+                value={decided.gone.includes(m.id) ? "gone" : "keep"}
+                options={[
+                  ["keep", "Keep"],
+                  ["gone", "Delete"],
+                ]}
+                onChange={(v) => setDecided((d) => ({ ...d, gone: v === "gone" ? [...d.gone, m.id] : d.gone.filter((id) => id !== m.id) }))}
+              />
+            </div>
+          ))}
+        </Box>
       )}
     </Screen>
   );

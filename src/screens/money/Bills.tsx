@@ -1,11 +1,13 @@
 import { Button } from "../../components/ui/button.tsx";
 import { monthDay } from "../../dates.ts";
-import { about, exact } from "../../money.ts";
+import { about, exact, type Every } from "../../money.ts";
+import { Select } from "../../parts/fields.tsx";
+import { phone } from "../../phone.ts";
 import { ToCalendar } from "../../parts/Shell.tsx";
 import { Typed, written } from "../../parts/Typed.tsx";
 import { Box, Row, useMoney } from "./parts.tsx";
 
-const every = { month: "a month", year: "a year", once: "once" };
+const every: Record<Every, string> = { month: "a month", year: "a year", once: "once" };
 
 export const Bills = () => {
   const { view, act } = useMoney();
@@ -33,20 +35,37 @@ export const Bills = () => {
       )}
       <Box title="Bills" side={<ToCalendar />}>
         {view.bills.map((b) => (
-          <div key={b.id} className="flex min-h-[54px] items-center gap-4 border-t border-line">
-            <div className="min-w-0 flex-1">
-              <Typed
-                text={b.text}
-                name="Bill"
-                empty="Name, amount and day"
-                save={save(b.id, b.text)}
-                className="block h-[25px] phone:relative phone:-mt-2.5 phone:-mb-[9px] phone:h-11"
-              />
-              <span className={`block text-[14px] leading-[19px] ${b.cents && b.next ? "text-mid" : "text-alert"}`}>
-                {!b.cents ? "Needs an amount" : b.next ? `Next ${monthDay(b.next)}` : b.every === "once" ? "Over" : "Needs a day"}
+          <div
+            key={b.id}
+            className="grid min-h-[54px] grid-cols-[1fr_auto] items-center gap-x-4 border-t border-line phone:gap-x-2 phone:pt-0.5 phone:pb-1.5"
+          >
+            <Typed
+              text={b.text}
+              name="Bill"
+              empty="Name, amount and day"
+              save={save(b.id, b.text)}
+              className="h-[25px] self-end phone:col-span-2 phone:h-11"
+            />
+            {b.cents !== null && (
+              <span className="row-span-2 flex items-center gap-2 font-semibold phone:order-last phone:row-span-1">
+                {!phone && exact(b.cents)}
+                <Select
+                  aria-label={`${b.title}, how often`}
+                  className="h-[34px] !w-[104px] !px-2"
+                  value={b.every}
+                  onChange={(e) => void act({ every: [b.id, e.target.value as Every] }, `${b.title} saved`)}
+                >
+                  {Object.entries(every).map(([k, text]) => (
+                    <option key={k} value={k}>
+                      {text}
+                    </option>
+                  ))}
+                </Select>
               </span>
-            </div>
-            <span className="font-semibold">{b.cents !== null && `${exact(b.cents)} ${every[b.every]}`}</span>
+            )}
+            <span className={`self-start text-[14px] leading-[19px] phone:self-center ${b.cents && b.next ? "text-mid" : "text-alert"}`}>
+              {!b.cents ? "Needs an amount" : b.next ? `Next ${monthDay(b.next)}` : b.every === "once" ? "Over" : "Needs a day"}
+            </span>
           </div>
         ))}
         <div key={`new ${view.bills.length}`} className="flex h-[45px] border-t border-line">

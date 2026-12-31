@@ -5,26 +5,46 @@ import { about, exact, money } from "../../money.ts";
 import { phone } from "../../phone.ts";
 import { Heading, Figure, SlantBar } from "../../parts/Shell.tsx";
 import { usePlanner } from "../../state.tsx";
-import { Bar, Cash, useMoney } from "./parts.tsx";
+import { AsOf, Bar, Cash, useMoney } from "./parts.tsx";
 import { Select } from "../../parts/fields.tsx";
 
-const Line = ({ name, children }: { name: string; children: React.ReactNode }) => (
+const Line = ({ name, children, bad }: { name: string; children: React.ReactNode; bad?: boolean }) => (
   <div className="flex min-h-7 items-center justify-between gap-3">
-    <span className="text-mid">{name}</span>
-    <span className="font-semibold">{children}</span>
+    <span className="min-w-0 truncate text-mid">{name}</span>
+    <span className={`shrink-0 font-semibold ${bad ? "text-alert" : ""}`}>{children}</span>
   </div>
 );
 
+/** What makes up the figure, line by line. */
 const Lines = () => {
   const { view } = useMoney();
+  const { now } = usePlanner();
+  const chequing = view.accounts.find((a) => a.kind === "chequing");
   return (
     <>
       <Line name="In chequing">{exact(view.chequing)}</Line>
-      <Line name={`Bills before ${monthDay(view.payday)}`}>{exact(-view.due)}</Line>
-      {view.aside > 0 && <Line name="Set aside">{exact(-view.aside)}</Line>}
-      <Line name="Term savings">{exact(view.savings)}</Line>
+      {chequing && chequing.known < now.day && (
+        <p className="-mt-1 mb-1 text-[14px]">
+          <AsOf account={chequing} />
+        </p>
+      )}
+      <Line name={`Bills before ${monthDay(view.until)}`}>{exact(-view.due)}</Line>
+      {view.set.map(([name, cents]) => (
+        <Line key={name} name={name} bad={name === "On cards"}>
+          {exact(-cents)}
+        </Line>
+      ))}
+      <div className="mt-2 border-t border-rule pt-2">
+        <Line name="Term savings">{exact(view.savings)}</Line>
+      </div>
     </>
   );
+};
+/** Until the next pay, or today's if it isn't there yet. */
+const Until = () => {
+  const { view } = useMoney();
+  const { now } = usePlanner();
+  return view.until > now.day ? monthDay(view.until) : "today's pay";
 };
 
 // Never more than there is.
@@ -36,7 +56,9 @@ export const LeftBar = ({ press }: { press: () => void }) => {
   return (
     <SlantBar big={big(view.left)} action="Calculator" press={press}>
       <strong className="block font-semibold">Left to spend</strong>
-      <span className="text-mid">until {monthDay(view.payday)}</span>
+      <span className="text-mid">
+        until <Until />
+      </span>
     </SlantBar>
   );
 };
@@ -57,7 +79,9 @@ export const Panel = () => {
     <>
       <section aria-label="Left to spend">
         <Figure label="Left to spend" big={big(view.left)}>
-          <strong className="font-semibold">Until {monthDay(view.payday)}</strong>
+          <strong className="font-semibold">
+            Until <Until />
+          </strong>
         </Figure>
         <Lines />
       </section>
@@ -116,7 +140,7 @@ export const Calculator = () => {
       clearTimeout(timer);
     };
   }, [cents, view]);
-  const days = Math.max(between(now.day, view.payday), 1);
+  const days = Math.max(between(now.day, view.until), 1);
   const after = view.left - cents;
   const each = (n: number) => about(Math.floor(Math.max(n, 0) / days / 100) * 100);
   const lines = view.lines.map((l) => l.name);
@@ -125,7 +149,7 @@ export const Calculator = () => {
   return (
     <section aria-label="Purchase calculator" className="mt-6 phone:mt-0">
       {!phone && <h2 className="head mb-2.5">Purchase calculator</h2>}
-      <Cash label="Price" before="Price $" cents={cents} onType={setPrice} className="h-11" />
+      <Cash label="Price" before="Price $" cents={price} onType={setPrice} className="h-11" />
       {cents > 0 && (
         <>
           <div className="my-2.5">

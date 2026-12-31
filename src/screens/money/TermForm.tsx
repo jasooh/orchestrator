@@ -2,7 +2,7 @@ import { Segments } from "../../components/ui/segments.tsx";
 import { Switch } from "../../components/ui/switch.tsx";
 import { about, type Doing, type Plan } from "../../money.ts";
 import { Field } from "../../parts/fields.tsx";
-import { Cash } from "./parts.tsx";
+import { Cash, Day } from "./parts.tsx";
 
 export const doing = [
   ["study", "Study"],
@@ -18,7 +18,13 @@ const Sure = ({ name, on, turn, counted }: { name: string; on: boolean; turn: (o
   </label>
 );
 
-export const TermForm = ({ plan, change }: { plan: Plan; change: (p: Partial<Plan>) => void }) => (
+type Props = {
+  plan: Plan;
+  change: (p: Partial<Plan>) => void;
+  /** Whether its first payday can be typed here. */
+  first?: boolean;
+};
+export const TermForm = ({ plan, change, first }: Props) => (
   <div>
     <Segments name="Term" value={plan.doing} options={doing} onChange={(doing) => change({ doing })} />
     <div className="my-3 grid grid-cols-2 gap-3">
@@ -27,15 +33,28 @@ export const TermForm = ({ plan, change }: { plan: Plan; change: (p: Partial<Pla
           <Field label="Tuition">
             <Cash label="Tuition" cents={plan.tuition} onSave={(tuition) => change({ tuition })} />
           </Field>
-          <Field label="OSAP">
-            <Cash label="OSAP" cents={plan.osap} onSave={(osap) => change({ osap })} />
+          <Field label="Tuition due">
+            <Day label="Tuition due" day={plan.tuition_due} save={(tuition_due) => change({ tuition_due })} />
+          </Field>
+          <Field label="OSAP grants">
+            <Cash label="OSAP grants" cents={plan.grant} onSave={(grant) => change({ grant })} />
+          </Field>
+          <Field label="OSAP loans">
+            <Cash label="OSAP loans" cents={plan.osap} onSave={(osap) => change({ osap })} />
           </Field>
         </>
       )}
       {plan.doing === "work" && (
-        <Field label="Pay after tax">
-          <Cash label="Pay after tax" cents={plan.pay} onSave={(pay) => change({ pay })} />
-        </Field>
+        <>
+          <Field label="Take-home each payday">
+            <Cash label="Take-home each payday" cents={plan.pay} onSave={(pay) => change({ pay })} />
+          </Field>
+          {first && (
+            <Field label="First payday">
+              <Day label="First payday" day={plan.payday} save={(payday) => change({ payday })} />
+            </Field>
+          )}
+        </>
       )}
       <Field label="Rent a month">
         <Cash label="Rent a month" cents={plan.rent} onSave={(rent) => change({ rent })} />
@@ -44,7 +63,12 @@ export const TermForm = ({ plan, change }: { plan: Plan; change: (p: Partial<Pla
     {plan.doing === "study" && (
       <>
         <Sure name="Tuition paid" on={plan.tuition_paid} turn={(tuition_paid) => change({ tuition_paid })} />
-        <Sure name="OSAP confirmed" on={plan.osap_sure} turn={(osap_sure) => change({ osap_sure })} counted={plan.osap ? 0 : undefined} />
+        <Sure
+          name="OSAP confirmed"
+          on={plan.osap_sure}
+          turn={(osap_sure) => change({ osap_sure })}
+          counted={plan.osap || plan.grant ? 0 : undefined}
+        />
       </>
     )}
     {plan.doing === "work" && (

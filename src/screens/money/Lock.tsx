@@ -121,7 +121,7 @@ export const Locked = ({ state, opened, refresh }: { state: LockState; opened: (
       <Dialog title="Delete Money?" open={forgot} onClose={() => setForgot(false)}>
         <p>
           Accounts, statements, bills, goals and terms are deleted. A new PIN can be set after that. No undo.
-          {synced && ` Other devices keep theirs, and this ${thisOne} stops syncing.`}
+          {synced && ` This ${thisOne} stops syncing. Other devices keep Money, with the same PIN.`}
         </p>
         <div className="mt-6 flex justify-end gap-3">
           <Button onClick={() => setForgot(false)}>Cancel</Button>

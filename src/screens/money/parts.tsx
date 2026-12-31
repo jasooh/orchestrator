@@ -1,5 +1,8 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
-import { amount, plain, type Act, type View } from "../../money.ts";
+import { between, monthDay } from "../../dates.ts";
+import { amount, plain, type Account, type Act, type View } from "../../money.ts";
+import { Input } from "../../parts/fields.tsx";
+import { usePlanner } from "../../state.tsx";
 
 export type Tab = "overview" | "plan" | "savings" | "debt" | "bills";
 type Money = {
@@ -53,28 +56,74 @@ export const Bar = ({ part, of, label, bad }: { part: number; of: number; label:
   </div>
 );
 
+/** A figure under its name. */
+export const Stat = ({ name, children, bad }: { name: string; children: ReactNode; bad?: boolean }) => (
+  <div className="min-w-0">
+    <span className="block text-[14px] text-mid">{name}</span>
+    <span className={`block text-[19px] font-semibold ${bad ? "text-alert" : ""}`}>{children}</span>
+  </div>
+);
+
+/** Whether so much can have happened since that a balance says little. */
+export const isOld = (a: Account, today: string) => between(a.known, today) > (a.kind === "savings" || a.kind === "loan" ? 35 : 7);
+/** From when a balance is, if it isn't from today. */
+export const AsOf = ({ account }: { account: Account }) => {
+  const { now } = usePlanner();
+  if (account.known >= now.day) return null;
+  return <span className={isOld(account, now.day) ? "font-semibold text-alert" : "text-mid"}>As of {monthDay(account.known)}</span>;
+};
+
+type DayProps = { label: string; day: string | null; save: (day: string | null) => void; from?: string; className?: string };
+/** Half a date is a date too, so it is saved when it is left. */
+export const Day = ({ label, day, save, from, className }: DayProps) => {
+  const [text, setText] = useState(day ?? "");
+  useEffect(() => setText(day ?? ""), [day]);
+  const done = () => {
+    if (text === (day ?? "")) return;
+    if (from && text < from) setText(day ?? "");
+    else save(text || null);
+  };
+  return (
+    <Input
+      type="date"
+      aria-label={label}
+      className={className}
+      value={text}
+      min={from}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={done}
+      onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+    />
+  );
+};
+
 type CashProps = {
   label: string;
-  cents: number;
+  /** `null` while what is typed is no amount. */
+  cents: number | null;
   onSave?: (cents: number) => void;
   onType?: (cents: number | null) => void;
   className?: string;
   before?: string;
   auto?: boolean;
+  /** It can be below zero. */
+  signed?: boolean;
 };
 /** An amount. Saved on Enter or when it is left, unless every key counts. */
-export const Cash = ({ label, cents, onSave, onType, className = "h-10", before = "$", auto }: CashProps) => {
-  const show = () => (cents ? plain(cents) : "");
+export const Cash = ({ label, cents, onSave, onType, className = "h-10", before = "$", auto, signed }: CashProps) => {
+  const read = (t: string) => amount(t, signed);
+  const write = (c: number) => (c ? `${signed && c < 0 ? "−" : ""}${plain(c)}` : "");
+  const show = () => write(cents ?? 0);
   const [text, setText] = useState(show);
   useEffect(() => {
-    if (amount(text) !== cents) setText(show());
+    if (cents !== null && read(text) !== cents) setText(show());
   }, [cents]);
-  const bad = amount(text) === null;
+  const bad = read(text) === null;
   const done = () => {
-    const now = amount(text);
+    const now = read(text);
     if (now === null) return setText(show());
     if (now !== cents) onSave?.(now);
-    setText(now ? plain(now) : "");
+    setText(write(now));
   };
   return (
     <span
@@ -93,8 +142,9 @@ export const Cash = ({ label, cents, onSave, onType, className = "h-10", before 
         placeholder="0"
         onChange={(e) => {
           setText(e.target.value);
-          onType?.(amount(e.target.value));
+          onType?.(read(e.target.value));
         }}
+        onFocus={(e) => auto && e.target.select()}
         onBlur={onSave && done}
         onKeyDown={(e) => {
           if (!onSave) return;

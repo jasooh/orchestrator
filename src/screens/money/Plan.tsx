@@ -1,16 +1,12 @@
 import { useState } from "react";
 import { monthDay, plus } from "../../dates.ts";
-import { about } from "../../money.ts";
-import { Input } from "../../parts/fields.tsx";
+import { about, firstDay } from "../../money.ts";
 import { Legend, Plot, type Series } from "../../parts/Plot.tsx";
-import { phone } from "../../phone.ts";
 import { Typed, written } from "../../parts/Typed.tsx";
 import { usePlanner } from "../../state.tsx";
-import { Bar, Box, Cash, Row, useMoney } from "./parts.tsx";
+import { Bar, Box, Cash, Day, Row, useMoney } from "./parts.tsx";
 import { doing, TermForm } from "./TermForm.tsx";
 
-/** The first day of a term, by its code: 1271 starts in January 2027. */
-export const firstDay = (code: string) => `${1900 + Math.floor(+code / 10)}-0${+code % 10}-01`;
 const names = Object.fromEntries(doing);
 
 export const Plan = () => {
@@ -22,6 +18,8 @@ export const Plan = () => {
     { name: "Card debt", points: view.curve.map((p) => [p.day, p.debt]), look: "dash" },
   ];
   const short = term.ahead;
+  /** Missing in the term itself, and not only until something is confirmed. */
+  const missing = (t: typeof term) => (t.planned && t.short > 0 && !t.ahead?.unsure ? about(t.short) : null);
   return (
     <div className="grid shrink-0 gap-4 pb-6">
       <Box title="Terms">
@@ -33,108 +31,102 @@ export const Plan = () => {
           bands={view.terms.map((t, i) => ({
             from: firstDay(t.code),
             to: view.terms[i + 1] ? firstDay(view.terms[i + 1].code) : plus(view.curve.at(-1)!.day, 1),
-            title: phone ? t.name.replace(/^(Fall|...)\w* ..(..)$/, "$1 $2") : t.name,
-            text: names[t.plan.doing] + (t.planned || phone ? "" : ", guess"),
-            bad: t.planned && t.short > 0 ? (phone ? "Short" : `${about(t.short)} short`) : undefined,
+            title: t.name,
+            short: t.name.replace(/^(Fall|...)\w* ..(..)$/, "$1 $2"),
+            text: names[t.plan.doing],
+            guess: !t.planned,
+            bad: missing(t) ?? undefined,
             on: t.code === term.code,
             press: () => setCode(t.code),
           }))}
         />
         <Legend of={series} />
       </Box>
-      <div className="grid grid-cols-2 items-start gap-4 phone:grid-cols-1">
+      <div className="grid grid-cols-2 items-start gap-4 max-[1300px]:grid-cols-1">
         <Budget />
         <Box
           title={term.name}
           side={
             short && (
-              <span className="font-semibold text-alert">
-                {about(short[1])} short{short[0] !== term.name && ` in ${short[0]}`}
+              <span className={`font-semibold ${short.unsure ? "" : "text-alert"}`}>
+                {about(short.cents)} short{short.term !== term.name && ` in ${short.term}`}
+                {short.unsure && " until confirmed"}
               </span>
             )
           }
         >
-          <TermForm key={term.code} plan={term.plan} change={(p) => void act({ term: { ...term.plan, ...p } }, `${term.name} saved`)} />
-          {term === view.terms[0] && <EachPayday />}
+          <TermForm
+            key={term.code}
+            plan={term.plan}
+            change={(p) => void act({ term: { ...term.plan, ...p } }, `${term.name} saved`)}
+            first={term !== view.terms[0]}
+          />
+          {term === view.terms[0] && <NextPayday />}
           <Row name="Savings at end">{about(term.savings)}</Row>
           <Row name="Card debt at end">{about(term.debt)}</Row>
+          {term.loans > 0 && <Row name="OSAP debt at end">{about(term.loans)}</Row>}
         </Box>
       </div>
     </div>
   );
 };
 
-const EachPayday = () => {
-  const { view } = useMoney();
+const NextPayday = () => {
+  const { view, act } = useMoney();
+  const { now } = usePlanner();
   const e = view.each;
+  const { payday: _, emergency, emergency_goal } = view.basics;
+  const set = (payday: string | null) => void act({ basics: { payday, emergency, emergency_goal } }, `Payday ${monthDay(payday!)}`);
   const rows: [string, number][] = [
-    ["Bills and card minimums", e.bills],
-    ["Next study term", e.next_term],
-    ["Extra on cards", e.cards],
-    ["Emergency fund", e.emergency],
-    ["Saving goals", e.goals],
+    ["In chequing", e.chequing],
+    ["Pay", e.pay],
+    ["From savings", e.from_savings],
+    ["Bills and card minimums", -e.bills],
+    ["Next study term", -e.next_term],
+    ["Extra on cards", -e.cards],
+    ["Emergency fund", -e.emergency],
+    ["Saving goals", -e.goals],
+    ["For later", -e.later],
   ];
   return (
-    <>
-      <div className="flex min-h-[50px] items-center justify-between gap-3 border-t border-ink">
-        <span className="font-semibold">Each payday</span>
-        <Payday key={view.payday} />
+    <section aria-label="Next payday" className="border-t border-ink">
+      <div className="flex min-h-[50px] items-center justify-between gap-3">
+        <span className="font-semibold">Next payday</span>
+        <Day key={view.payday} label="Payday date" day={view.payday} save={set} from={now.day} className="h-[34px] !w-[150px]" />
       </div>
       {!view.payday_known && <p className="pb-2 text-[14px] text-alert">Date guessed</p>}
-      {(e.pay > 0 || e.from_savings === 0) && <Row name="Pay">{about(e.pay)}</Row>}
-      {e.from_savings > 0 && <Row name="From savings">{about(e.from_savings)}</Row>}
       {rows
-        .filter(([, cents]) => cents > 0)
+        .filter(([, cents]) => cents !== 0)
         .map(([name, cents]) => (
           <Row key={name} name={name}>
-            {about(-cents)}
+            {about(cents)}
           </Row>
         ))}
-      <div className="border-t border-ink">
-        <Row name="Left to spend" strong>
+      <div className="border-y border-ink">
+        <Row name="To spend" strong>
           <span className={e.left < 0 ? "text-alert" : ""}>{about(e.left)}</span>
         </Row>
       </div>
-    </>
-  );
-};
-
-/** Half a date is a date too, so it is saved when it is left. */
-const Payday = () => {
-  const { view, act } = useMoney();
-  const { now } = usePlanner();
-  const [day, setDay] = useState(view.payday);
-  const done = () => {
-    if (day === view.payday) return;
-    if (day < now.day) setDay(view.payday);
-    else void act({ basics: { ...view.basics, payday: day } }, `Payday ${monthDay(day)}`);
-  };
-  return (
-    <Input
-      type="date"
-      aria-label="Next payday"
-      className="h-[34px] !w-[150px]"
-      value={day}
-      min={now.day}
-      onChange={(e) => setDay(e.target.value)}
-      onBlur={done}
-    />
+    </section>
   );
 };
 
 const Budget = () => {
   const { view, act } = useMoney();
-  const total = view.minimums + view.monthly_bills + view.lines.reduce((sum, l) => sum + l.monthly, 0);
+  const { rent, rent_mine } = view.terms[0].plan;
+  const mine = rent_mine ? rent : 0;
+  const total = view.minimums + view.monthly_bills + mine + view.lines.reduce((sum, l) => sum + l.monthly, 0);
   return (
     <Box title="Monthly budget" side={`${about(total)} a month`}>
       <Row name="Card minimums">{about(view.minimums)}</Row>
       <Row name="Bills">{about(view.monthly_bills)}</Row>
+      {mine > 0 && <Row name="Rent">{about(mine)}</Row>}
       {view.lines.map((l) => {
         const left = l.monthly - l.spent;
         const save = (name: string) => act({ line: { id: l.id, name, monthly: l.monthly } }, written(l.name, name));
         return (
-          <div key={l.id} className="flex min-h-[52px] items-center gap-3 border-t max-[1300px]:gap-2 border-line">
-            <div className="w-[96px] shrink-0 max-[1300px]:w-[72px]">
+          <div key={l.id} className="flex min-h-[52px] items-center gap-3 border-t border-line">
+            <div className="w-[96px] shrink-0">
               <Typed text={l.name} name="Budget line" empty="New line" save={save} className="h-9 phone:h-11" />
             </div>
             <div className="min-w-0 flex-1">
@@ -146,7 +138,7 @@ const Budget = () => {
             <Cash
               label={`${l.name} a month`}
               cents={l.monthly}
-              className="h-[34px] w-[84px] shrink-0 max-[1300px]:w-[74px] max-[1300px]:px-1.5"
+              className="h-[34px] w-[84px] shrink-0"
               onSave={(monthly) => void act({ line: { id: l.id, name: l.name, monthly } }, `${l.name} saved`)}
             />
           </div>
