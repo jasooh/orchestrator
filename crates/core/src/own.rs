@@ -1482,6 +1482,7 @@ pub fn change(
             // All of it, as it is now.
             if let (About::Item(known), Some(m)) = (&mut r.about, m) {
                 *known = with(known, m);
+                r.facts = facts(m);
             }
             hear_out(&mut r, e, |_| true);
             let words = e.words.iter().filter(|w| w.from != OUTLINE && !w.key.is_empty());
@@ -1650,6 +1651,15 @@ fn with(known: &[(Source, String)], m: &Merged) -> Vec<(Source, String)> {
 /// After a check: lets your records follow their items. `before` is what was
 /// saved before it.
 pub fn follow(before: &[Merged], saved: &[Merged], mine: &mut [Mine]) {
+    let published = |r: &mut Mine, about: Vec<(Source, String)>, m: &Merged| {
+        let mut now = facts(m);
+        if r.gone {
+            // One that had no date when you deleted it comes back with one.
+            r.gone = r.facts.at.is_some() || now.at.is_none();
+            now.at = now.at.or(r.facts.at);
+        }
+        (r.about, r.facts) = (About::Item(about), now);
+    };
     let pairs = pair(saved, mine);
     let mut taken: Vec<bool> = pairs.iter().map(Option::is_some).collect();
     for (m, r) in saved.iter().zip(&pairs) {
@@ -1672,8 +1682,8 @@ pub fn follow(before: &[Merged], saved: &[Merged], mine: &mut [Mine]) {
         if r.done == Some(true) && m.sources.iter().any(|s| !known.contains(s) && shown_before(s)) {
             r.done = None;
         }
-        r.about = About::Item(with(known, m));
-        r.facts = facts(m);
+        let about = with(known, m);
+        published(r, about, m);
     }
     for r in mine.iter_mut() {
         let key = |title: &str| merge::key_of(&r.course, title);
@@ -1706,15 +1716,15 @@ pub fn follow(before: &[Merged], saved: &[Merged], mine: &mut [Mine]) {
             if !m.dates.iter().any(|d| day_of(d.due_at) == at.day()) {
                 continue;
             }
-            let published = facts(m);
+            let theirs = facts(m);
             let edit = |yours: &Option<String>, theirs: &Option<String>| {
                 (yours.is_some() && !same_words(yours, theirs)).then(|| Edit {
                     value: yours.clone(),
                     seen: None,
                 })
             };
-            r.room = edit(&r.facts.room, &published.room);
-            r.seat = edit(&r.facts.seat, &published.seat);
+            r.room = edit(&r.facts.room, &theirs.room);
+            r.seat = edit(&r.facts.seat, &theirs.seat);
             let exact = m.dates.len() == 1
                 && (at.all_day || dates(Some(m), None).published.is_some_and(|p| p.due_at == at.due_at));
             r.date = (!exact).then(|| Dated { at, seen: vec![] });
@@ -1722,10 +1732,9 @@ pub fn follow(before: &[Merged], saved: &[Merged], mine: &mut [Mine]) {
                 x.seen = m.dates.iter().filter(|d| at.agrees(d)).cloned().collect();
             }
             r.about = About::Item(ids(m));
-            r.facts = published;
+            r.facts = theirs;
         } else {
-            r.about = About::Item(ids(m));
-            r.facts = facts(m);
+            published(r, ids(m), m);
         }
         taken[i] = true;
     }
@@ -1790,12 +1799,10 @@ pub fn news(before: &[Entry], after: &[Entry]) -> Vec<News> {
                 detail: detail.map(Into::into),
             })
         };
-        // Its main site may have changed, or it was two things before.
-        let was = before
-            .iter()
-            .filter(same)
-            .find(|b| b.id == e.id)
-            .or_else(|| before.iter().find(same));
+        // Its main site may have changed, or it was two things before. What was
+        // deleted until now is new.
+        let mut known = before.iter().filter(|b| !b.gone).filter(same);
+        let was = known.clone().find(|b| b.id == e.id).or_else(|| known.next());
         let news = |kind| {
             Some(News {
                 id: e.id.clone(),

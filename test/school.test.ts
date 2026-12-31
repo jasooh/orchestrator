@@ -57,9 +57,14 @@ test("what needs a date", async () => {
   await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
   await line.getByRole("button", { name: "Not a deadline" }).click();
   await line.waitFor({ state: "detached" });
-  await needs.getByText("Early in the term, with your group").waitFor();
-  await needs.getByRole("button", { name: "Add date" }).click();
-  await page.getByRole("button", { name: "No date yet" }).click();
+  const contract = needs.locator("div.border-t", { hasText: "Early in the term, with your group" });
+  await contract.getByRole("button", { name: "No date yet" }).click();
+  await needs.waitFor({ state: "detached" });
+  // Its course still has it.
+  await page.getByRole("complementary").getByText("Group contract").waitFor();
+  await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+  await contract.getByRole("button", { name: "Add date" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "No date yet" }).click();
   await needs.waitFor({ state: "detached" });
 });
 
@@ -70,7 +75,7 @@ test("dates in doubt, and of last year", async () => {
   // LEARN still has last year's date. It is no day to choose.
   const old = row("Assignment 4");
   assert.equal((await old.locator("p, span").allInnerTexts()).join(" | "), "Assignment 4 | CS 241 | LEARN: Feb 9, 2026");
-  assert.deepEqual(await old.getByRole("button").allInnerTexts(), ["Add date", "Remove"]);
+  assert.deepEqual(await old.getByRole("button").allInnerTexts(), ["Add date", "No date yet"]);
   // Two sections, each on a line with its own day.
   const both = row("Project");
   assert.equal(await both.locator("p").innerText(), "Section 001 due: Mar 2, 5 pm\nSection 002 due: Mar 4, 5 pm");

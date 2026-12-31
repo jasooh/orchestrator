@@ -211,9 +211,11 @@ const Questions = () => {
               <button
                 type="button"
                 className="link reach text-[14px]"
-                onClick={() => void change(e, "delete", `${e.title || "Question"} removed`)}
+                onClick={() =>
+                  void (e.need!.line ? change(e, "delete", "Question removed") : change(e, { later: true }, `${e.title}: no date yet`))
+                }
               >
-                {e.need!.line ? "Not a deadline" : "Remove"}
+                {e.need!.line ? "Not a deadline" : "No date yet"}
               </button>
             </div>
           ))}

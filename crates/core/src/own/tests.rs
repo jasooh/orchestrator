@@ -1157,6 +1157,48 @@ fn deleted_things_stay_deleted() {
 }
 
 #[test]
+fn what_was_deleted_without_a_date_comes_back_with_one() {
+    let final_exam = |id: &str, date: Option<&str>| Deadline {
+        source_id: id.into(),
+        date_text: date.is_none().then(|| "To be determined by the Registrar".into()),
+        ..from(Source::Outline, "Final Exam", date)
+    };
+    let seated = || Deadline {
+        title: "Final".into(),
+        ..exam("04-09 09:00-11:30", Some("PAC 7"), Some("12"))
+    };
+    let unknown = || final_exam("f", None);
+    let mut app = App::new(vec![unknown()]);
+    app.act("Final Exam", Action::Delete);
+    assert_eq!(app.check(vec![unknown()]), Vec::<String>::new());
+    assert_eq!((app.all(), app.gone()), (vec![], vec!["Final Exam".to_owned()]));
+    let without = app.clone();
+    for (title, items) in [
+        ("Final", vec![unknown(), seated()]),
+        ("Final Exam", vec![final_exam("f", Some("04-09 09:00"))]),
+        // The outline was written anew.
+        ("Final Exam", vec![final_exam("g", Some("04-09 09:00"))]),
+    ] {
+        let mut app = without.clone();
+        assert_eq!(app.check(items.clone()), [format!("New {title}")]);
+        assert_eq!(app.entry(title).when.unwrap().day, day("04-09"));
+        assert_eq!((app.gone(), app.check(items.clone())), (vec![], vec![]));
+        // Now it is known what you delete.
+        app.act(title, Action::Delete);
+        for items in [items.clone(), vec![unknown()], items] {
+            assert_eq!(app.check(items), Vec::<String>::new());
+            assert_eq!((app.all().len(), app.gone().len()), (0, 1));
+        }
+    }
+    // An announcement is asked about, since it isn't sure.
+    let mut app = without;
+    app.post(&["The final exam will be on April 9 at 9:00 am."]);
+    let asked = app.view().into_iter().filter(|e| !e.gone).filter_map(|e| e.need);
+    let days: Vec<NaiveDate> = asked.flat_map(|n| n.days).map(|s| s.day).collect();
+    assert_eq!(days, [day("04-09")]);
+}
+
+#[test]
 fn putting_something_back_brings_back_its_changes() {
     let mut app = App::new(vec![learn("02-05 23:59")]);
     app.act("A3", Action::Extend(day("02-08"))).act("A3", Action::Delete);
@@ -1281,6 +1323,8 @@ fn no_date_is_ever_lost_silently() {
         // the extension on top of it.
         let mut decided: [Option<Vec<SourceDate>>; 2] = [None, None];
         let (mut gone, mut done) = (false, false);
+        // Whether a site gave a date when you deleted it.
+        let mut dated = false;
         let mut story = vec![];
         for _ in 0..14 {
             if dice.roll(2) == 0 {
@@ -1300,6 +1344,7 @@ fn no_date_is_ever_lost_silently() {
                 if items.iter().all(Option::is_none) {
                     break;
                 }
+                gone &= dated || app.saved[0].dates.is_empty();
             } else {
                 let all = app.view();
                 assert_eq!(all.len(), 1, "seed {seed}: {story:#?}");
@@ -1336,7 +1381,7 @@ fn no_date_is_ever_lost_silently() {
                 }
                 let extended = app.view()[0].ext.is_some();
                 match action {
-                    Action::Delete => gone = true,
+                    Action::Delete => (gone, dated) = (true, !app.saved[0].dates.is_empty()),
                     Action::PutBack => gone = false,
                     Action::Done(yes) => done = yes,
                     // A new date while a question is open leaves it open.
