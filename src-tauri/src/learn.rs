@@ -183,17 +183,27 @@ impl Learn {
             end_date: Option<DateTime<Utc>>,
             #[serde(default)]
             is_exempt: bool,
+            activity_type: Option<i32>,
+            date_completed: Option<String>,
         }
+        // Something to hand in or a quiz. A file is complete once you open it.
+        let is_done = |i: &Item| i.date_completed.is_some() && matches!(i.activity_type, Some(3 | 4));
         let mut found = vec![];
         for batch in courses.chunks(BATCH) {
             let items: Vec<Item> = self
                 .list(&format!("content/myItems/?orgUnitIdsCSV={}", ids(batch)))
                 .await?;
-            for i in items.into_iter().filter(|i| i.due_date.is_some() && !i.is_exempt) {
+            for i in items.into_iter().filter(|i| !i.is_exempt) {
+                let submitted = is_done(&i);
+                if i.due_date.is_none() && !submitted {
+                    continue;
+                }
+
                 let course = i.org_unit_id.find(batch)?;
                 found.push(Deadline {
                     due_at: i.due_date,
                     closes_at: i.end_date,
+                    submitted,
                     ..undated(Source::LearnContent, i.item_id.to_string(), course, &i.item_name)
                 });
             }
@@ -977,6 +987,32 @@ pub(crate) mod tests {
             ("CS 136", Source::LearnContent)
         );
         assert_eq!(found[0].due_at, at(FEB3_LATE));
+    }
+
+    #[tokio::test]
+    async fn a_quiz_that_was_written_is_finished() {
+        // A file is complete once it was opened, which finishes nothing.
+        let item = |id: u8, kind: u8, due: &str, at: &str| {
+            format!(
+                r#"{{"OrgUnitId":"11","ItemId":{id},"ItemName":"Quiz {id}","DueDate":{due},"EndDate":{at},
+                    "ActivityType":{kind},"DateCompleted":{at},"IsExempt":false}}"#
+            )
+        };
+        let day = "\"2027-02-04T04:59:00.000Z\"";
+        let items = [
+            item(1, 4, day, day),
+            item(2, 4, day, "null"),
+            item(3, 1, day, day),
+            item(4, 4, "null", day),
+        ];
+        let body = format!(r#"{{"Next":null,"Objects":[{}]}}"#, items.join(","));
+        let server = TestServer::start(move |_| response("200 OK", "", &body));
+        let found = learn_at(&server).content(&[cs136()]).await.unwrap();
+        let done: Vec<_> = found.iter().map(|d| (d.title.as_str(), d.submitted)).collect();
+        assert_eq!(
+            done,
+            [("Quiz 1", true), ("Quiz 2", false), ("Quiz 3", false), ("Quiz 4", true)]
+        );
     }
 
     #[tokio::test]

@@ -1036,6 +1036,13 @@ fn keep(
 
         let fresh = merge::merge(result.deadlines, result.outlines);
         store::save(db, &code, &fresh)?;
+        let mut marked = store::load(db, &code)?;
+        marked.retain(|Merged { deadline: d, .. }| {
+            let marks = result.grades.get(&d.course).into_iter().flatten();
+            !d.submitted && found::is_marked(d, marks, now)
+        });
+        marked.iter_mut().for_each(|m| m.deadline.submitted = true);
+        store::save(db, &code, &marked)?;
         let reports_before: Vec<CourseReport> = json_setting(db, &of(term, REPORTS))?;
         let with_outline = || {
             result.courses.iter().filter(|c| {
@@ -2233,6 +2240,40 @@ mod tests {
             (s.now.average, s.now.graded, s.target, s.needed),
             (80.0, 20.0, 90.0, Some(92.5))
         );
+    }
+
+    #[test]
+    fn a_mark_finishes_what_was_due() {
+        let db = winter();
+        let found = || Check {
+            grades: BTreeMap::from([(
+                "CS 136".into(),
+                vec![
+                    mark("Quiz 1", 80.0, None),
+                    mark("Quiz 2", 0.0, None),
+                    mark("Project", 70.0, None),
+                ],
+            )]),
+            ..result(vec![
+                learn("1", "Quiz 1", FEB3_LATE),
+                learn("2", "Quiz 2", FEB3_LATE),
+                // The mark may be for its proposal.
+                learn("3", "Project", FEB5_LATE),
+                outline("4", "Midterm", Some(FEB3_LATE)),
+            ])
+        };
+        let done = |db: &Connection| -> Vec<String> {
+            let entries = read_saved(db).unwrap().entries.into_iter();
+            entries.filter(|e| e.done).map(|e| e.title).collect()
+        };
+        check_at(&db, "02", found());
+        assert_eq!(done(&db), Vec::<String>::new());
+        check_at(&db, "05", found());
+        assert_eq!(done(&db), ["Quiz 1"], "nothing was handed in for a mark of 0");
+        // You know better.
+        act(&db, Action::Done(false)).unwrap();
+        check_at(&db, "05", found());
+        assert_eq!(done(&db), Vec::<String>::new());
     }
 
     #[test]

@@ -246,6 +246,11 @@ impl Mine {
     }
 
     /// Whether nothing is left of your changes to an item.
+    /// 0 is given for nothing.
+    fn is_marked(&self) -> bool {
+        self.mark.is_some_and(|m| m > 0.0)
+    }
+
     fn is_void(&self) -> bool {
         self.is_item() && *self == Mine::new(self.id, &self.course, self.about.clone(), self.facts.clone())
     }
@@ -427,7 +432,7 @@ pub struct Entry {
     /// Finished, as you say, or as LEARN does if you haven't said. Never a test,
     /// which is over by itself.
     pub done: bool,
-    /// Handed in on LEARN.
+    /// Handed in or marked, as its site says.
     pub submitted: bool,
     /// Its site doesn't list it any more.
     pub unlisted: bool,
@@ -829,7 +834,7 @@ fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
         differs: news,
         added: !item,
         gone: false,
-        done: !published.test && mine.and_then(|r| r.done).unwrap_or(submitted),
+        done: !published.test && mine.map_or(submitted, |r| r.done.unwrap_or(submitted || r.is_marked())),
         submitted,
         unlisted: false,
         closes,
@@ -1526,7 +1531,7 @@ pub fn change(
                 return Err(Refused::Changed);
             }
             // Going back to what LEARN says leaves nothing of yours.
-            r.done = (*yes != e.submitted).then_some(*yes);
+            r.done = (*yes != (e.submitted || r.is_marked())).then_some(*yes);
         }
         Action::Worth(n) | Action::Mark(n) => {
             // A mark may be over 100.

@@ -68,7 +68,7 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
     e.worth && e.worth !== `${e.weight}%` && [siteName("Outline"), e.worth],
     e.closes && [over(e.closes, now) ? "Closed" : "Closes", full(e.closes, now.day)],
     e.from && ["Source", siteName(e.from)],
-    e.submitted && ["LEARN", "Submitted"],
+    e.submitted && !e.test && ["Status", "Submitted"],
     e.unlisted && ["Status", NOT_LISTED],
     e.ext && ["Before extension", full(e.ext, now.day)],
     e.was?.when && ["Original", full(e.was.when, now.day)],

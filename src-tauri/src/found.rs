@@ -2,16 +2,16 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use planner_core::updates::Happened;
 use serde::{Deserialize, Serialize};
 
 use crate::check::{CourseReport, Part, Trouble};
 use crate::grades::Grade;
-use crate::merge::{key_of, Merged};
+use crate::merge::{key, key_of, Merged};
 use crate::own::{id_of, Entry, Kind, News};
 use crate::session::Problem;
-use crate::types::Source;
+use crate::types::{Deadline, Source};
 
 pub type Grades = BTreeMap<String, Vec<Grade>>;
 
@@ -172,6 +172,14 @@ pub fn happened(
         detail: Some(g.shown.clone()),
     });
     changes.chain(graded).collect()
+}
+
+/// Whether there is a mark for something that was due, so that it is finished.
+/// Before that the mark may be for a part of it, and 0 is given for nothing.
+pub fn is_marked<'a>(d: &Deadline, mut marks: impl Iterator<Item = &'a Grade>, now: DateTime<Utc>) -> bool {
+    let end = d.due_at.map(|t| t + TimeDelta::days(d.all_day.into()));
+    let over = end.is_none_or(|t| t <= now);
+    over && marks.any(|g| g.percent != Some(0.0) && key_of(&g.course, &g.title) == key(d))
 }
 
 /// Puts your marks and weights into those of a course, and theirs into the

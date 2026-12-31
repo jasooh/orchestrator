@@ -1181,8 +1181,13 @@ fn what_it_is_worth_and_its_mark_can_be_yours() {
     for wrong in [101.0, -1.0, f64::NAN] {
         assert!(app.try_to(&app.entry("A3"), Action::Worth(Some(wrong))).is_err());
     }
+    // With a mark it is finished, unless you say no.
+    assert_eq!(ticked(&app), ["A3"]);
+    app.act("A3", Action::Done(false));
+    assert_eq!(ticked(&app), Vec::<String>::new());
+    app.act("A3", Action::Done(true));
     app.act("A3", Action::Worth(None)).act("A3", Action::Mark(None));
-    assert_eq!(app.mine, []);
+    assert_eq!((ticked(&app), app.mine), (vec![], vec![]));
 }
 
 // Deleting
