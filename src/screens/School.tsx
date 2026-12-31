@@ -11,7 +11,7 @@ import { Figure, Heading, Screen, ToCalendar, ToSettings } from "../parts/Shell.
 import { SignIn } from "../parts/SignIn.tsx";
 import { Name } from "../parts/Tick.tsx";
 import { useEntries, usePlanner } from "../state.tsx";
-import { none, percent, questions, twoDates, updateText, weight, worth } from "../words.ts";
+import { none, percent, questions, sameTime, twoDates, updateText, weight, worth } from "../words.ts";
 
 const partNames: Partial<Record<Part, string>> = {
   Submissions: "Submissions",
@@ -346,6 +346,7 @@ const Course = ({ course }: { course: string }) => {
                 <div className="min-w-0 flex-1 [&>button]:font-normal">
                   <Name entry={e} className="block" />
                 </div>
+                {e.when && sameTime(e, dated, now).length > 0 && <span className="ml-3 shrink-0 text-alert">Same time</span>}
                 {e.unlisted && <span className="ml-3 text-mid">Not listed</span>}
                 <span className={`ml-3 shrink-0 ${e.when && e.when.day <= now.day ? "text-alert" : "text-mid"}`}>
                   {e.when ? (e.when.day <= now.day ? near({ day: e.when.day }, now.day) : monthDay(e.when.day)) : "No date"}

@@ -48,6 +48,12 @@ export const bare = (time: string) => {
 /** "2:30 pm" */
 export const clock = (time: string) => `${bare(time)} ${+time.slice(0, 2) < 12 ? "am" : "pm"}`;
 export const minutes = (time: string) => +time.slice(0, 2) * 60 + +time.slice(3, 5);
+/** Whether both are on at some moment. Without an end each counts as an hour. */
+export const overlap = (a: When, b: When) => {
+  if (a.day !== b.day || !a.time || !b.time) return false;
+  const end = (w: When) => (w.until ? minutes(w.until) : minutes(w.time!) + 60);
+  return minutes(a.time) < end(b) && minutes(b.time) < end(a);
+};
 /** "3 h 10 min" */
 export const length = (n: number) => [n >= 60 && `${Math.floor(n / 60)} h`, n % 60 && `${n % 60} min`].filter(Boolean).join(" ");
 

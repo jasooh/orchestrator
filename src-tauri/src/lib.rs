@@ -63,6 +63,7 @@ use own::{Action, Entry, Line, Lines, Mine, New, News, Refused, When};
 use session::{Problem, User};
 use sign_in::Site;
 use term::Term;
+use types::OTHER;
 
 /// Why a command did not work, for the main window to put into words.
 #[derive(Debug, Serialize)]
@@ -298,8 +299,6 @@ const LAST_CHECKED: &str = "last_checked";
 const CROWDMARK: &str = "crowdmark";
 const CHOICES: &str = "course_choices";
 const SEMESTER: &str = "semester";
-/// What isn't for a class.
-const OTHER: &str = "Other";
 const HIDDEN: &str = "hidden";
 const LINES: &str = "unclear_lines";
 const COURSES: &str = "courses";

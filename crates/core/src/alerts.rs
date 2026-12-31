@@ -11,6 +11,7 @@ use crate::budget::Say;
 use crate::grades;
 use crate::lines::Line;
 use crate::own::{Entry, When};
+use crate::types::OTHER;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -94,12 +95,12 @@ pub fn plan(entries: &[Entry], dates: &[Line], prefs: &Prefs, now: DateTime<Utc>
                 .map(|m| Before::Minutes(*m))
                 .collect()
         };
-        let place = e
-            .room
-            .as_ref()
-            .filter(|_| e.test)
-            .map(|r| format!(", {r}"))
-            .unwrap_or_default();
+        let mut whereabouts = course(e).map(String::from).into_iter().collect::<Vec<_>>();
+        if e.test {
+            whereabouts.extend(e.room.clone());
+            whereabouts.extend(e.seat.as_ref().map(|s| format!("seat {s}")));
+        }
+        let body = whereabouts.join(", ");
         for b in before {
             let (at, name) = time(b, due, prefs.quiet);
             if all.iter().any(|a| a.about == e.id && a.at == at) {
@@ -116,7 +117,7 @@ pub fn plan(entries: &[Entry], dates: &[Line], prefs: &Prefs, now: DateTime<Utc>
                 } else {
                     format!("{} due", e.title)
                 },
-                body: format!("{}{place}", e.course),
+                body: body.clone(),
                 due: Some(when.clone()),
             });
         }
@@ -300,6 +301,10 @@ fn clock(time: NaiveTime) -> String {
     time.format("%-I:%M %P").to_string()
 }
 
+fn course(e: &Entry) -> Option<&str> {
+    (e.course != OTHER).then_some(&e.course)
+}
+
 fn summary(entries: &[Entry], day: NaiveDate, at: NaiveTime) -> Option<Alert> {
     let on_day = |e: &&Entry| !e.gone && !e.done && e.when.as_ref().is_some_and(|w| w.day == day);
     let mut due: Vec<(&Option<String>, &Entry)> = entries
@@ -311,13 +316,20 @@ fn summary(entries: &[Entry], day: NaiveDate, at: NaiveTime) -> Option<Alert> {
     if due.is_empty() {
         return None;
     }
-    let names =
-        due.iter().map(
-            |(time, e)| match time.as_ref().and_then(|t| NaiveTime::parse_from_str(t, "%H:%M").ok()) {
-                Some(t) => format!("{} {}", e.title, clock(t)),
-                None => e.title.clone(),
-            },
-        );
+    let names = due.iter().map(|(time, e)| {
+        let time = time.as_ref().and_then(|t| NaiveTime::parse_from_str(t, "%H:%M").ok());
+        let course = course(e).filter(|_| due.len() == 1 || e.test);
+        let parts = [course.map(String::from), Some(e.title.clone()), time.map(clock)];
+        parts.into_iter().flatten().collect::<Vec<_>>().join(" ")
+    });
+    let exams = due.iter().filter(|(_, e)| e.test).count();
+    let title = match (exams, due.len() - exams) {
+        (0, n) => format!("{n} due today"),
+        (1, 0) => "Exam today".into(),
+        (n, 0) => format!("{n} exams today"),
+        (1, n) => format!("Exam today, {n} due"),
+        (exams, n) => format!("{exams} exams today, {n} due"),
+    };
     let at = utc(day.and_time(at));
     Some(Alert {
         id: format!("summary/{day}"),
@@ -326,7 +338,7 @@ fn summary(entries: &[Entry], day: NaiveDate, at: NaiveTime) -> Option<Alert> {
         at,
         // Later in the day the alerts of each thing say it better.
         until: at + TimeDelta::hours(6),
-        title: format!("{} due today", due.len()),
+        title,
         body: names.collect::<Vec<_>>().join(", "),
         due: None,
     })
@@ -543,11 +555,58 @@ mod tests {
         let mut e = entry("Midterm", "02-10 19:00");
         e.test = true;
         e.room = Some("MC 4021".into());
+        e.seat = Some("112".into());
         let now = t("02-10 17:00");
         let all = ready(&plan(&[e], &[], &only_due(), now), &BTreeSet::new(), now);
         assert_eq!(
             together(all),
-            [("Midterm today, 7:00 pm".into(), "CS 241, MC 4021".into())]
+            [("Midterm today, 7:00 pm".into(), "CS 241, MC 4021, seat 112".into())]
+        );
+    }
+
+    /// The morning's alert on Feb 5.
+    fn morning(entries: &[Entry]) -> (String, String) {
+        let all = plan(entries, &[], &Prefs::default(), t("02-04 12:00"));
+        let one = all.into_iter().find(|a| a.id == "summary/2027-02-05").unwrap();
+        (one.title, one.body)
+    }
+
+    #[test]
+    fn the_summary_says_which_course_and_that_there_is_an_exam() {
+        let said = |title: &str, body: &str| (title.to_string(), body.to_string());
+        let due = |course: &str, title: &str| {
+            let mut e = entry(title, "02-05 17:00");
+            e.course = course.into();
+            e
+        };
+        let exam = |course: &str, title: &str| {
+            let mut e = due(course, title);
+            e.test = true;
+            e
+        };
+        assert_eq!(
+            morning(&[due("CS 241", "A3")]),
+            said("1 due today", "CS 241 A3 5:00 pm")
+        );
+        assert_eq!(
+            morning(&[due("Other", "Passport")]),
+            said("1 due today", "Passport 5:00 pm")
+        );
+        let (midterm, test) = (exam("STAT 231", "Midterm"), exam("MATH 239", "Test 1"));
+        assert_eq!(
+            morning(std::slice::from_ref(&midterm)),
+            said("Exam today", "STAT 231 Midterm 5:00 pm")
+        );
+        assert_eq!(
+            morning(&[midterm.clone(), due("CS 241", "A3"), due("CS 241", "Lab 5")]),
+            said(
+                "Exam today, 2 due",
+                "A3 5:00 pm, Lab 5 5:00 pm, STAT 231 Midterm 5:00 pm"
+            )
+        );
+        assert_eq!(
+            morning(&[midterm, test]),
+            said("2 exams today", "STAT 231 Midterm 5:00 pm, MATH 239 Test 1 5:00 pm")
         );
     }
 

@@ -31,6 +31,9 @@ impl Source {
     }
 }
 
+/// What isn't for a class.
+pub const OTHER: &str = "Other";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Deadline {
     pub source: Source,

@@ -12,7 +12,7 @@ import { Name, Tick } from "../parts/Tick.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { phone } from "../phone.ts";
 import { useDays, useEntries, usePlanner, useSync } from "../state.tsx";
-import { blank, examName, maybe, nextTerm, none, oldSites, place, questions, unknown, updateText, worth } from "../words.ts";
+import { blank, examName, maybe, nextTerm, none, oldSites, place, questions, sameTime, unknown, updateText, worth } from "../words.ts";
 import { Scan } from "./settings/Devices.tsx";
 
 const FEW = 5;
@@ -51,6 +51,7 @@ export const Today = () => {
   const unchosen = saved.sections.filter((s) => !s.chosen);
 
   const exam = dated.find((e) => e.test && !over(e.when!, now));
+  const exams = dated.filter((e) => e.test && e.when!.day === now.day && !over(e.when!, now)).length;
   const today = useDays(now.day, now.day)?.[0].items ?? [];
   const ahead = today.filter(
     (i) =>
@@ -82,8 +83,12 @@ export const Today = () => {
       <section className="grid shrink-0 grid-cols-[minmax(140px,36%)_minmax(0,1fr)] items-center gap-12 max-[1300px]:gap-6 rounded-box border border-line px-5 py-4 phone:block phone:border-0 phone:p-0">
         <div>
           <div className="flex items-baseline gap-2.5">
-            <span className="big text-[76px] phone:text-[60px]">{!mustDo.length && none(saved, "") ? "–" : left}</span>
-            <span className="text-[17px] font-semibold">left today</span>
+            <span className="big text-[76px] phone:text-[60px]">
+              {exams > 1 ? exams : exams ? "Exam" : !mustDo.length && none(saved, "") ? "–" : left}
+            </span>
+            <span className="text-[17px] font-semibold">
+              {exams ? `${exams > 1 ? "exams " : ""}today${left ? `, ${left} left` : ""}` : "left today"}
+            </span>
           </div>
           <div
             role="img"
@@ -116,6 +121,7 @@ export const Today = () => {
                 <div className="ml-[5px] min-w-0 flex-1">
                   <Name entry={e} className="block" />
                   <span className="block truncate text-[14px] text-mid">{[e.course, worth(e), place(e)].filter(Boolean).join(", ")}</span>
+                  <SameTime entry={e} />
                 </div>
                 <span className={`ml-4 whitespace-nowrap ${red ? "font-semibold text-alert" : "text-mid"}`}>
                   <Due text={near(e.when!, now.day)} />
@@ -205,12 +211,16 @@ export const Today = () => {
       <ChooseSection course={choosing} close={() => choose(null)} />
 
       {phone && exam && (
-        <section aria-label="Next exam" className="mt-5 flex min-h-[50px] shrink-0 items-center justify-between gap-4 border-y border-line">
+        <section
+          aria-label="Next exam"
+          className="mt-5 flex min-h-[50px] shrink-0 items-center justify-between gap-4 border-y border-line py-[3px]"
+        >
           <div className="min-w-0">
             <Name entry={exam} className="block" text={examName(exam)} />
             <span className="block truncate text-[14px] text-mid">
               {[full(exam.when!, now.day), place(exam)].filter(Boolean).join(", ")}
             </span>
+            <SameTime entry={exam} named />
           </div>
           <span className="shrink-0 font-semibold">{examIn(exam, now.day)}</span>
         </section>
@@ -256,6 +266,18 @@ const Notice = ({ name, text, bad, children }: { name: string; text?: string; ba
 );
 const onLaptop = <span className="px-1 text-mid">On laptop</span>;
 
+/** You can't write two exams at once. */
+const SameTime = ({ entry, named }: { entry: Entry; named?: boolean }) => {
+  const { now } = usePlanner();
+  const others = sameTime(entry, useEntries().dated, now);
+  if (!others.length) return null;
+  return (
+    <span className="block text-[14px] text-alert">
+      {["Same time", named && others.map(examName).join(", ")].filter(Boolean).join(": ")}
+    </span>
+  );
+};
+
 const examIn = (e: Entry, today: string) => {
   const days = between(today, e.when!.day);
   return days === 0 ? "Today" : days === 1 ? "1 day" : `${days} days`;
@@ -288,6 +310,7 @@ const Rows = ({ entries, keep }: { entries: Entry[]; keep: (id: string) => () =>
               <span className="block truncate text-[14px] text-mid">
                 {[e.course, worth(e), e.need && UNSURE].filter(Boolean).join(", ")}
               </span>
+              <SameTime entry={e} />
             </div>
             <span className="ml-4 whitespace-nowrap text-mid">
               <Due text={full(e.when!, now.day)} />
@@ -299,13 +322,14 @@ const Rows = ({ entries, keep }: { entries: Entry[]; keep: (id: string) => () =>
   return (
     <ul>
       {entries.map((e) => (
-        <li key={e.id} className={`flex ${e.need ? "h-[52px]" : "h-[41px]"} items-center border-t border-line`}>
+        <li key={e.id} className="flex min-h-[41px] items-center border-t border-line">
           <div className="-ml-[11px] shrink-0">
             <Tick entry={e} onTick={keep(e.id)} />
           </div>
-          <div className="ml-[3px] flex w-[156px] min-w-[90px] shrink flex-col pr-3">
+          <div className="ml-[3px] flex w-[156px] min-w-[90px] shrink flex-col py-1 pr-3">
             <Name entry={e} />
             {e.need && <span className="text-[14px] text-mid">{UNSURE}</span>}
+            <SameTime entry={e} />
           </div>
           <span className="w-[106px] shrink-0 truncate pr-2">{e.course}</span>
           <span className="w-[60px] shrink-0">{worth(e)}</span>
@@ -346,6 +370,7 @@ const Panel = () => {
         <Figure label="Next exam" big={examIn(exam, now.day)}>
           <strong className="block truncate font-semibold">{examName(exam)}</strong>
           <span className="block text-mid">{[full(exam.when!, now.day), place(exam)].filter(Boolean).join(", ")}</span>
+          <SameTime entry={exam} named />
         </Figure>
       )}
       <h2 className="head">Updates</h2>

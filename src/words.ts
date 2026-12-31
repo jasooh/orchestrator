@@ -1,10 +1,13 @@
-import { problems, siteNames, type Entry, type Problem, type Saved, type Source, type Update } from "./api.ts";
-import { inWaterloo, over, short, since } from "./dates.ts";
+import { OTHER, problems, siteNames, type Entry, type Problem, type Saved, type Source, type Update } from "./api.ts";
+import { inWaterloo, over, overlap, short, since } from "./dates.ts";
 
 const lower = (s: string) => (/^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
 
-/** "MATH 239 midterm" */
-export const examName = (e: { course: string | null; title: string }) => [e.course, lower(e.title)].filter(Boolean).join(" ");
+/** "MATH 239 final exam" */
+export const examName = (e: { course: string | null; title: string }) =>
+  [e.course !== OTHER && e.course, e.title.replace(/\b(Final|Midterm|Term|Exam|Examination|Test|Quiz)\b/g, lower)]
+    .filter(Boolean)
+    .join(" ");
 
 /** "MC 4021, seat 112" */
 export const place = (e: { room: string | null; seat: string | null }) => [e.room, e.seat && `seat ${e.seat}`].filter(Boolean).join(", ");
@@ -55,6 +58,11 @@ export const questions = (undated: Entry[], sources: Source[]) => {
 export const maybe = (e: Entry, now: Now): Entry[] => {
   const when = e.need!.days.find((d) => !over(d, now));
   return when ? [{ ...e, when }] : [];
+};
+/** The other tests that are on at the same time, while both are ahead. */
+export const sameTime = (e: Entry, dated: Entry[], now: Now) => {
+  const ahead = (t: Entry) => t.test && !over(t.when!, now);
+  return !e.need && ahead(e) ? dated.filter((t) => t.id !== e.id && ahead(t) && overlap(e.when!, t.when!)) : [];
 };
 /** The sites disagree, or one now gives another date than the one kept. */
 export const twoDates = (e: Entry) => !e.gone && !e.done && (e.open || e.clash.length > 0);

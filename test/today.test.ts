@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import type { Locator } from "playwright";
+import type { Locator, Page } from "playwright";
 import { dayBefore, on, semester, startBench, type Bench } from "./bench.ts";
 
 let bench: Bench;
@@ -363,6 +363,70 @@ test("the next exam", async () => {
   none.items = none.items.filter((i) => !i.test);
   await bench.seed(none);
   assert.ok(!/next exam/i.test(await panel()));
+});
+
+test("the day of an exam", async () => {
+  const sites = semester();
+  sites.items = sites.items.filter((i) => i.title !== "Quiz 3");
+  const final = { source: "Odyssey", course: "CS 241", title: "Final Exam", when: on("02-04 19:30-22:00"), test: true } as const;
+  sites.items.push({ ...final, room: "PAC 8", seat: "1204" });
+  await bench.seed(sites);
+  const head = (page: Page) => page.locator("section").first();
+  const first = await bench.open();
+  await head(first.page).getByText("Examtoday", { exact: true }).waitFor();
+  assert.equal(await first.page.getByText("left today").count(), 0);
+  await first.page.getByRole("complementary").getByText("CS 241 final exam", { exact: true }).waitFor();
+  // Once it is over nothing is left.
+  const later = await bench.open({ now: "2027-02-04T22:01:00-05:00", phone: true });
+  await head(later.page).getByText("0left today", { exact: true }).waitFor();
+  // What is due as well is counted beside it.
+  sites.items.push({ source: "LearnDropbox", course: "MATH 239", title: "Reading", when: on("02-04 20:00") });
+  await bench.seed(sites);
+  const { page } = await bench.open({ phone: true });
+  await head(page).getByText("Examtoday, 1 left", { exact: true }).waitFor();
+  await page.getByRole("region", { name: "Next exam" }).getByRole("button", { name: "CS 241 final exam", exact: true }).waitFor();
+  // And two of them are said to be two.
+  sites.items.push({ ...final, course: "PHYS 121", when: on("02-04 09:00-11:30") });
+  await bench.seed(sites);
+  const two = await bench.open({ now: "2027-02-04T08:00:00-05:00" });
+  await head(two.page).getByText("2exams today, 1 left", { exact: true }).waitFor();
+});
+
+test("two exams at the same time", async () => {
+  const sites = semester();
+  const more = { source: "Outline", title: "Test 1", test: true } as const;
+  // Without an end it counts as an hour.
+  sites.items.push({ ...more, course: "STAT 231", when: on("02-10 20:30") }, { ...more, course: "PHYS 121", when: on("02-10 20:50") });
+  await bench.seed(sites);
+  const laptop = await bench.open();
+  const week = (page: Page) => page.getByRole("region", { name: "Next 7 days" }).getByRole("listitem");
+  await week(laptop.page).getByText("Midterm").waitFor();
+  assert.deepEqual((await parts(week(laptop.page))).slice(1), [
+    "Midterm | Same time | MATH 239 | 30% | Wed 10, 7:00 pm | MC 4021, seat 112",
+    "Test 1 | Same time | STAT 231 | Wed 10, 8:30 pm",
+    "Test 1 | Same time | PHYS 121 | Wed 10, 8:50 pm",
+  ]);
+  const red = (e: Locator) => e.evaluate((e) => getComputedStyle(e).color);
+  assert.equal(await red(week(laptop.page).getByText("Same time").first()), "rgb(176, 13, 38)");
+  await laptop.page.getByRole("complementary").getByText("Same time: STAT 231 test 1", { exact: true }).waitFor();
+  const { page } = await bench.open({ phone: true });
+  await week(page).getByText("Midterm").waitFor();
+  assert.deepEqual((await parts(week(page))).slice(1, 2), ["Midterm | MATH 239, 30% | Same time | Wed 10 | 7:00 pm"]);
+  await page.getByRole("region", { name: "Next exam" }).getByText("Same time: STAT 231 test 1", { exact: true }).waitFor();
+  // In School too, as long as both are ahead.
+  await page.getByRole("navigation").getByRole("button", { name: "School" }).click();
+  await page.getByRole("button", { name: /^PHYS 121/ }).click();
+  await page
+    .getByRole("region", { name: "Remaining" })
+    .getByRole("listitem")
+    .filter({ hasText: "Test 1" })
+    .getByText("Same time")
+    .waitFor();
+  const last = await bench.open({ now: "2027-02-10T20:29:00-05:00" });
+  await last.page.getByRole("region", { name: "To do" }).getByText("Same time").first().waitFor();
+  const over = await bench.open({ now: "2027-02-10T20:31:00-05:00" });
+  await over.page.getByRole("heading", { name: "Updates" }).waitFor();
+  assert.equal(await over.page.getByText("Same time").count(), 0);
 });
 
 test("updates since the last check", async () => {
