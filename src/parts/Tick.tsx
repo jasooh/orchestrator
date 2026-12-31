@@ -1,11 +1,12 @@
 import type { Entry } from "../api.ts";
 import { Checkbox } from "../components/ui/checkbox.tsx";
 import { usePlanner } from "../state.tsx";
+import { unsure } from "../words.ts";
 
 /** A test is over by itself, so it has no box. Nor has what isn't confirmed. */
 export const Tick = ({ entry: e, onTick }: { entry: Entry; onTick?: () => void }) => {
   const { change } = usePlanner();
-  if (e.test || e.need) return <span className="block size-10 shrink-0 phone:size-11" />;
+  if (e.test || unsure(e)) return <span className="block size-10 shrink-0 phone:size-11" />;
   const press = () => {
     onTick?.();
     void change(e, { done: !e.done }, `${e.title} ${e.done ? "not done" : "done"}`);
@@ -19,7 +20,7 @@ export const Name = ({ entry: e, className = "", text }: { entry: Entry; classNa
   return (
     <button
       type="button"
-      onClick={() => edit(e.id, (e.need && e.when) ?? undefined)}
+      onClick={() => edit(e.id, (unsure(e) && e.when) || undefined)}
       title={e.title}
       className={`max-w-full truncate text-left font-semibold phone:relative phone:-my-3 phone:w-full phone:py-3 hover:underline hover:underline-offset-3 ${e.done ? "text-quiet line-through" : ""} ${className}`}
     >

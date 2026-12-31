@@ -1,8 +1,11 @@
 use std::sync::LazyLock;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
+use chrono_tz::America::Toronto;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+
+use crate::term::Term;
 
 /// Where a deadline came from. Order is trust order: Odyssey, then LEARN, and the
 /// outline last.
@@ -57,6 +60,33 @@ pub struct Deadline {
     /// The student has handed something in.
     #[serde(default)]
     pub submitted: bool,
+}
+
+impl Deadline {
+    /// A date from before the semester, or after it if `later_too`, is not when
+    /// this is due: the page has been used before. It is kept as words.
+    pub fn take_out_old(&mut self, term: Term, later_too: bool) {
+        let outside = |day: &NaiveDate| *day < term.first() || (later_too && *day > term.last());
+        let given = self.due_at.or(self.closes_at);
+        let Some(day) = given.map(|t| t.with_timezone(&Toronto).date_naive()).filter(outside) else {
+            return;
+        };
+        self.date_text = Some(old_date(self.source.site(), day));
+        (self.due_at, self.all_day) = (None, false);
+    }
+}
+
+/// "LEARN: Jan 19, 2026"
+pub fn old_date(site: &str, day: NaiveDate) -> String {
+    format!("{site}: {}", day.format("%b %-d, %Y"))
+}
+
+/// Splits that again. `None` for any other words.
+pub fn split_old_date(words: &str) -> Option<(&str, &str)> {
+    static OLD: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(LEARN|Crowdmark): ([A-Z][a-z]{2} \d{1,2}, \d{4})$").unwrap());
+    let found = OLD.captures(words)?;
+    Some((found.get(1)?.as_str(), found.get(2)?.as_str()))
 }
 
 /// Whatever is not known yet is empty. Seats are given out a few days before.

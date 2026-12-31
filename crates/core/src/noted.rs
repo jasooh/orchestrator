@@ -14,9 +14,9 @@ use crate::own::{Entry, When};
 use crate::suggest;
 use crate::term::Term;
 
-/// Marks what is on the calendar already. `term` is the one of the entries.
-pub fn mark(all: &mut [Entry], term: Term) {
-    let found: Vec<Vec<String>> = all.iter().map(|e| of(e, all, term)).collect();
+/// Marks what has no date in an outline and is on the calendar already.
+pub fn mark(all: &mut [Entry]) {
+    let found: Vec<Vec<String>> = all.iter().map(|e| of(e, all)).collect();
     for (e, ids) in all.iter_mut().zip(found) {
         if let Some(need) = &mut e.need {
             need.noted = ids;
@@ -25,24 +25,14 @@ pub fn mark(all: &mut [Entry], term: Term) {
 }
 
 /// The IDs of the dated entries that this one is. Empty if there is any doubt.
-fn of(e: &Entry, all: &[Entry], term: Term) -> Vec<String> {
-    let Some(need) = e.need.as_ref().filter(|_| !e.gone) else {
+fn of(e: &Entry, all: &[Entry]) -> Vec<String> {
+    if e.need.is_none() || e.gone {
         return vec![];
-    };
-    let dated: Vec<&Entry> = all
-        .iter()
-        .filter(|d| d.course == e.course && !d.gone && d.when.is_some())
-        .collect();
-    let found = if need.line {
-        line(need.says.as_deref().unwrap_or_default(), &dated, term)
-    } else {
-        let undated: Vec<&str> = all
-            .iter()
-            .filter(|x| x.course == e.course && !x.gone)
-            .filter_map(|x| x.need.as_ref().filter(|n| !n.line).map(|_| x.title.as_str()))
-            .collect();
-        item(&e.title, &undated, &dated)
-    };
+    }
+    let here = || all.iter().filter(|x| x.course == e.course && !x.gone);
+    let dated: Vec<&Entry> = here().filter(|d| d.when.is_some()).collect();
+    let undated: Vec<&str> = here().filter(|x| x.need.is_some()).map(|x| x.title.as_str()).collect();
+    let found = item(&e.title, &undated, &dated);
     found.into_iter().map(|d| d.id.clone()).collect()
 }
 
@@ -64,7 +54,7 @@ static FILLER: [&str; 9] = [
     "of",
 ];
 /// A step of something, which has a date of its own.
-static STEP: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static STEP: LazyLock<Regex> = LazyLock::new(|| {
     re(
         r"\b(?:proposals?|drafts?|abstracts?|outlines?|plans?|pre|prep|preparation|quiz(?:zes)?|surveys?|parts?|bonus|optional|practice|solutions?|check|milestones?|peer|reviews?|reflections?|presentations?|reports?|videos?|slides?|contracts?|topics?|sign|phase|stage|step|demo|interview|resubmission|revisions?|late|corrections?)\b",
     )
@@ -78,14 +68,14 @@ fn singular(word: &str) -> String {
         w => w.into(),
     }
 }
-fn words(title: &str) -> Vec<String> {
+pub(crate) fn words(title: &str) -> Vec<String> {
     normal_title(&BRACKETS.replace_all(title, " "))
         .split(' ')
         .filter(|w| !FILLER.contains(w))
         .map(singular)
         .collect()
 }
-fn is_number(word: &str) -> bool {
+pub(crate) fn is_number(word: &str) -> bool {
     word.starts_with(|c: char| c.is_ascii_digit())
 }
 fn has_all(title: &str, wanted: &[String]) -> bool {
@@ -123,7 +113,7 @@ fn item<'a>(title: &str, undated: &[&str], dated: &[&'a Entry]) -> Vec<&'a Entry
 /// Whether something dated goes by this name: "Lab 2: Sensors" is "Lab 2", and
 /// "Project 1 report, slides, and video" is "Project 1 video". But
 /// "Project 1: Proposal" is not "Project 1".
-fn is_named(dated: &str, name: &[String]) -> bool {
+pub(crate) fn is_named(dated: &str, name: &[String]) -> bool {
     static AFTER: LazyLock<Regex> = LazyLock::new(|| re(r":\s| [-–—] "));
     if words(dated) == name {
         return !BRACKETS.find_iter(dated).any(|b| STEP.is_match(b.as_str()));
@@ -195,9 +185,16 @@ fn test<'a>(title: &str, undated: &[&str], dated: &[&'a Entry]) -> Option<&'a En
         .copied()
 }
 
+/// Everything of the kinds that a sentence such as "Assignments are due on
+/// Fridays" is about.
+pub(crate) fn rows<'a>(names: &[String], all: &[&'a Entry]) -> Vec<&'a Entry> {
+    let of_kind = |e: &&&Entry| names.iter().any(|n| has_all(&e.title, &words(n)));
+    all.iter().filter(of_kind).copied().collect()
+}
+
 /// A sentence of an outline. Everything it names has to be on the calendar, on
 /// each of its days.
-fn line<'a>(text: &str, dated: &[&'a Entry], term: Term) -> Vec<&'a Entry> {
+pub(crate) fn line<'a>(text: &str, dated: &[&'a Entry], term: Term) -> Vec<&'a Entry> {
     static PERIOD: LazyLock<Regex> = LazyLock::new(|| re(r"\bexam(?:ination)?s? period\b|\bregistrar"));
     static LATE: LazyLock<Regex> = LazyLock::new(|| re(r"\blate\b"));
     static OUT: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:released?|posted|available|assigned|opens?)\b"));
@@ -262,7 +259,7 @@ fn line<'a>(text: &str, dated: &[&'a Entry], term: Term) -> Vec<&'a Entry> {
 
 /// Every date that an entry has or had, so that an extension does not bring
 /// its line back.
-fn known(e: &Entry) -> Vec<&When> {
+pub(crate) fn known(e: &Entry) -> Vec<&When> {
     let said = e.two.iter().chain(&e.clash).map(|s| &s.when);
     e.when
         .iter()

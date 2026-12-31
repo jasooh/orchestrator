@@ -39,6 +39,8 @@ pub struct Item {
     pub done: bool,
     /// Such as "Weekly", if it comes again.
     pub often: Option<String>,
+    /// Its site stops taking it then.
+    pub closes: bool,
 }
 
 /// Shorter gaps than this are not worth showing.
@@ -65,7 +67,7 @@ pub fn items(day: NaiveDate, entries: &[Entry], lessons: &[Lesson], events: &[Ev
         });
     }
     for e in entries.iter().filter(|e| !e.gone) {
-        let Some(when) = e.when.as_ref().filter(|w| w.day == day) else {
+        let Some(when) = e.by().filter(|w| w.day == day) else {
             continue;
         };
         all.push(Item {
@@ -76,17 +78,23 @@ pub fn items(day: NaiveDate, entries: &[Entry], lessons: &[Lesson], events: &[Ev
             place: e.room.clone(),
             id: Some(e.id.clone()),
             done: e.done,
-            ..Item::new(if e.test { Kind::Exam } else { Kind::Due })
+            closes: e.closing,
+            ..Item::new(if e.is_exam() { Kind::Exam } else { Kind::Due })
         });
     }
     for e in entries.iter().filter(|e| !e.gone && !e.done) {
         let asked = e.need.as_ref().filter(|n| !n.later && n.noted.is_empty());
-        let Some((need, said)) = asked.and_then(|n| Some((n, n.days.iter().find(|s| s.day == day)?))) else {
+        let offered = asked.and_then(|n| n.days.iter().find(|s| s.day == day));
+        // An announcement may have moved it here.
+        let elsewhere = e.by().is_none_or(|w| w.day != day);
+        let mut told = e.told.iter().flat_map(|t| &t.days).filter(|_| elsewhere);
+        let moved = told.find(|w| w.day == day);
+        let Some(start) = offered.map(|s| &s.time).or(moved.map(|w| &w.time)) else {
             continue;
         };
-        let words = need.says.as_ref().filter(|_| e.title.is_empty());
+        let words = asked.and_then(|n| n.says.as_ref()).filter(|_| e.title.is_empty());
         all.push(Item {
-            start: said.time.clone(),
+            start: start.clone(),
             title: words.unwrap_or(&e.title).clone(),
             course: Some(e.course.clone()),
             id: Some(e.id.clone()),
@@ -151,6 +159,7 @@ impl Item {
             id: None,
             done: false,
             often: None,
+            closes: false,
         }
     }
 }
@@ -199,7 +208,7 @@ fn free(all: &[Item]) -> Vec<Item> {
 mod tests {
     use super::*;
     use crate::lessons::Meeting;
-    use crate::own::{Need, When};
+    use crate::own::{Need, Told, When};
     use crate::suggest::Suggestion;
 
     fn d(text: &str) -> NaiveDate {
@@ -278,6 +287,23 @@ mod tests {
     }
 
     #[test]
+    fn what_only_closes_is_on_that_day() {
+        let mut e = entry("Reflection 2", "02-04", Some("23:59"), false);
+        e.closes = e.when.take();
+        e.closing = true;
+        let found = items(d("02-04"), &[e.clone()], &[], &[], &[]);
+        let item = found.iter().find(|i| i.kind == Kind::Due).unwrap();
+        assert_eq!((item.start.as_deref(), item.closes), (Some("23:59"), true));
+        // It closes before the day that another site has.
+        e.when = Some(When {
+            day: d("02-06"),
+            time: None,
+            until: None,
+        });
+        assert_eq!(items(d("02-06"), &[e], &[], &[], &[]), []);
+    }
+
+    #[test]
     fn a_deadline_does_not_end_a_gap() {
         let lessons = [class("STAT 230", "14:30", "15:50"), class("CS 136", "10:00", "11:20")];
         let entries = [entry("A3", "02-04", Some("12:00"), false)];
@@ -346,9 +372,11 @@ mod tests {
                 .map(|day| Suggestion {
                     day: d(day),
                     time: Some("16:30".into()),
+                    until: None,
                 })
                 .into(),
             later: false,
+            old: false,
             line: true,
             noted: vec![],
         });
@@ -372,6 +400,32 @@ mod tests {
             answer(&mut e);
             assert_eq!(on(&e).join(", "), free);
         }
+    }
+
+    #[test]
+    fn a_day_that_an_exam_may_have_moved_to_is_not_free() {
+        let lessons = [class("STAT 230", "14:30", "15:50"), class("CS 136", "10:00", "11:20")];
+        let mut midterm = entry("Midterm", "02-11", Some("19:00"), true);
+        let mut said = Told::default();
+        said.days = ["02-04", "02-11"]
+            .map(|day| When {
+                day: d(day),
+                time: Some("16:30".into()),
+                until: None,
+            })
+            .into();
+        midterm.told = vec![said];
+        let on = |e: &Entry, day: &str| {
+            let all = items(d(day), std::slice::from_ref(e), &lessons, &[], &[]);
+            all.iter().map(|i| (i.kind, i.title.clone())).collect::<Vec<_>>()
+        };
+        let there = on(&midterm, "02-04");
+        assert_eq!(there.last().unwrap(), &(Kind::Maybe, "Midterm".to_string()));
+        assert!(!there.iter().any(|(kind, _)| *kind == Kind::Free));
+        // On its own day it is there already.
+        assert!(!on(&midterm, "02-11").iter().any(|(kind, _)| *kind == Kind::Maybe));
+        midterm.gone = true;
+        assert!(!on(&midterm, "02-04").iter().any(|(kind, _)| *kind == Kind::Maybe));
     }
 
     #[test]

@@ -33,7 +33,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::OnceLock;
 
-use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
+use chrono::{DateTime, NaiveDate, NaiveTime, TimeDelta, Utc};
 use chrono_tz::America::Toronto;
 use planner_core::alerts::Prefs;
 use planner_core::budget::{Books, View};
@@ -185,6 +185,7 @@ struct Saved {
     unread: Vec<String>,
     /// How the last check of each course went.
     reports: Vec<CourseReport>,
+    outlines: Vec<Outlined>,
     /// Problems of the last check that are not about one course.
     problems: Vec<Trouble>,
     sources: Vec<SourceState>,
@@ -203,6 +204,54 @@ struct Saved {
     watch: Vec<lines::Line>,
     /// Birthdays and other dates, as they were typed.
     dates: Vec<lines::Line>,
+}
+
+/// A course whose outline gives nothing, or that has several.
+#[derive(Debug, PartialEq, Serialize)]
+struct Outlined {
+    course: String,
+    state: HowRead,
+    /// Those of its sections, if they have different ones.
+    choices: Vec<outline_site::Choice>,
+    chosen: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum HowRead {
+    Missing,
+    /// Which one is yours isn't known.
+    Several,
+    /// The one that you chose, not yet.
+    Unread,
+    /// No dates or marks in it.
+    Empty,
+    Chosen,
+}
+
+fn outlined(reports: &[CourseReport], chosen: &BTreeMap<String, String>) -> Vec<Outlined> {
+    let one = |r: &CourseReport| {
+        let chosen = chosen.get(&r.course);
+        let chosen = chosen.filter(|id| r.outlines.iter().any(|o| o.id == **id)).cloned();
+        let several = !r.outlines.is_empty();
+        let state = match r.outline {
+            // Such as a club, which has none.
+            OutlineState::Missing if types::course_codes(&r.course).is_empty() => return None,
+            OutlineState::Missing => HowRead::Missing,
+            _ if several && chosen.is_none() => HowRead::Several,
+            _ if several && chosen != r.yours => HowRead::Unread,
+            OutlineState::NoDates => HowRead::Empty,
+            _ if several => HowRead::Chosen,
+            _ => return None,
+        };
+        Some(Outlined {
+            course: r.course.clone(),
+            state,
+            choices: r.outlines.clone(),
+            chosen,
+        })
+    };
+    reports.iter().filter_map(one).collect()
 }
 
 /// A typed date, and when it is next.
@@ -307,6 +356,8 @@ const LINES: &str = "unclear_lines";
 const COURSES: &str = "courses";
 const MEETINGS: &str = "meetings";
 const SECTIONS: &str = "sections";
+/// The outline that you chose, by course.
+const OUTLINES: &str = "outlines";
 const REPORTS: &str = "reports";
 const PROBLEMS: &str = "problems";
 const SOURCES: &str = "sources";
@@ -317,6 +368,8 @@ const GRADES: &str = "grades";
 const TARGETS: &str = "targets";
 const POSTS: &str = "announcements";
 const FILES: &str = "files";
+/// What each sentence was right about once, by course.
+const AGREED: &str = "agreed";
 const UNLISTED: &str = "unlisted";
 /// Where every course aims until told otherwise, in percent.
 const TARGET: f64 = 80.0;
@@ -362,6 +415,9 @@ struct Shelf {
     unlisted: Vec<String>,
 }
 
+/// The IDs of what each sentence agreed with, by course.
+type AgreedWith = BTreeMap<String, BTreeMap<String, Vec<String>>>;
+
 impl Shelf {
     fn read(db: &Connection, term: Term) -> Result<Shelf, Failure> {
         let code = term.code();
@@ -376,6 +432,13 @@ impl Shelf {
                 .iter()
                 .flat_map(|f| f.lines.iter().map(|l| Line::new(l, &f.title)));
             lines.entry(course).or_default().extend(more);
+        }
+        let mut agreed: AgreedWith = json_setting(db, &of(term, AGREED))?;
+        for (course, lines) in &mut lines {
+            let before = agreed.remove(course).unwrap_or_default();
+            for line in lines.iter_mut().filter(|_| !before.is_empty()) {
+                line.known = before.get(&line.key(term)).cloned().unwrap_or_default();
+            }
         }
         Ok(Shelf {
             term,
@@ -416,6 +479,7 @@ fn read_saved(db: &Connection) -> Result<Saved, Failure> {
         newer: None,
         unread: vec![],
         reports: vec![],
+        outlines: vec![],
         problems: vec![],
         sources: vec![],
         updates: vec![],
@@ -439,6 +503,7 @@ fn read_saved(db: &Connection) -> Result<Saved, Failure> {
     (saved.lessons, saved.sections) = lessons::yours(&meetings, &json_setting(db, &of(term, SECTIONS))?);
     saved.reports = json_setting(db, &of(term, REPORTS))?;
     saved.reports.retain(|r| shown(&r.course));
+    saved.outlines = outlined(&saved.reports, &json_setting(db, &of(term, OUTLINES))?);
     saved.problems = json_setting(db, &of(term, PROBLEMS))?;
     saved.last_checked = store::setting(db, &of(term, LAST_CHECKED))?;
     saved.unread = unread(db, term)?;
@@ -458,12 +523,13 @@ fn read_saved(db: &Connection) -> Result<Saved, Failure> {
         saved.unreadable.extend(bad.map(|f| (course.clone(), f.title)));
     }
     let targets: BTreeMap<String, f64> = json_setting(db, &of(term, TARGETS))?;
-    let marks: Grades = json_setting(db, &of(term, GRADES))?;
+    let mut marks: Grades = json_setting(db, &of(term, GRADES))?;
+    // A course may have none but yours.
+    for e in saved.entries.iter().filter(|e| !e.gone && e.score.is_some()) {
+        marks.entry(e.course.clone()).or_default();
+    }
     for (course, mut marks) in marks.into_iter().filter(|(c, _)| shown(c)) {
-        for g in marks.iter_mut().filter(|g| g.weight.is_none()) {
-            let worth = found::same_work(g, &saved.entries).and_then(|e| e.worth.as_deref());
-            g.weight = worth.and_then(grades::weight);
-        }
+        found::with_yours(&course, &mut marks, &mut saved.entries);
         if let Some(now) = grades::standing(&marks) {
             let target = targets.get(&course).copied().unwrap_or(TARGET);
             let needed = grades::needed(&now, target);
@@ -721,6 +787,34 @@ fn save_lines(db: &Connection, term: Term, courses: &[CourseReport]) -> Result<(
     Ok(store::set_setting(db, &of(term, LINES), &text)?)
 }
 
+/// Notes which sentences say the same as the sites now. If a site moves
+/// something later, they are old.
+fn save_agreed(db: &Connection, term: Term) -> Result<(), Failure> {
+    let shelf = Shelf::read(db, term)?;
+    let updates = updates::list(db, &term.code())?;
+    let moved = |e: &Entry, since: NaiveDate| {
+        let here = updates.iter().filter(|u| u.what.entry.as_ref() == Some(&e.id));
+        let mut moves = here.filter(|u| u.what.kind == own::Kind::Moved);
+        // The site is often changed a little before it is announced.
+        moves.any(|u| u.at.with_timezone(&Toronto).date_naive() + TimeDelta::days(2) >= since)
+    };
+    let mut all = AgreedWith::new();
+    for (course, lines) in &shelf.lines {
+        let here = all.entry(course.clone()).or_default();
+        for line in lines.iter().filter(|l| !l.known.is_empty()) {
+            here.insert(line.key(term), line.known.clone());
+        }
+    }
+    for a in own::agreed(&shelf.entries(), moved) {
+        let ids = all.entry(a.course).or_default().entry(a.key).or_default();
+        if !ids.contains(&a.id) {
+            ids.push(a.id);
+        }
+    }
+    all.retain(|_, lines| !lines.is_empty());
+    set_json(db, &of(term, AGREED), &all)
+}
+
 /// What earlier checks found, so that less has to be asked for.
 fn known(db: &Connection, term: Term, already: Vec<String>) -> Result<check::Known, Failure> {
     let items = store::load(db, &term.code())?;
@@ -732,6 +826,8 @@ fn known(db: &Connection, term: Term, already: Vec<String>) -> Result<check::Kno
         already,
         submitted: handed_in.collect(),
         files: json_setting(db, &of(term, FILES))?,
+        outlines: json_setting(db, &of(term, OUTLINES))?,
+        sections: json_setting(db, &of(term, SECTIONS))?,
     })
 }
 
@@ -904,6 +1000,29 @@ fn set_section(db: &Connection, course: &str, kind: &str, section: Option<String
         None => kinds.remove(kind),
     };
     set_json(db, &key, &all)
+}
+
+/// Says which outline to read, of a course that has several.
+#[tauri::command]
+fn choose_outline(app: AppHandle, course: String, outline: Option<String>) -> Result<Saved, Failure> {
+    let db = database(&app)?;
+    set_outline(&db, &course, outline)?;
+    read_saved(&db)
+}
+
+fn set_outline(db: &Connection, course: &str, outline: Option<String>) -> Result<(), Failure> {
+    let term = semester(db)?.ok_or(Failure::NoSemester)?;
+    let reports: Vec<CourseReport> = json_setting(db, &of(term, REPORTS))?;
+    let mut known = reports.iter().filter(|r| r.course == course).flat_map(|r| &r.outlines);
+    if outline.as_ref().is_some_and(|id| !known.any(|o| o.id == *id)) {
+        return Err(Failure::Changed);
+    }
+    let mut all: BTreeMap<String, String> = json_setting(db, &of(term, OUTLINES))?;
+    match outline {
+        Some(id) => all.insert(course.into(), id),
+        None => all.remove(course),
+    };
+    set_json(db, &of(term, OUTLINES), &all)
 }
 
 /// Opens one of the sites in your browser, and nothing else.
@@ -1190,19 +1309,36 @@ fn keep(
 
         let fresh = merge::merge(result.deadlines, result.outlines);
         store::save(db, &code, &fresh)?;
-        let with_outline = result.courses.iter().filter(|c| {
-            matches!(c.outline, OutlineState::Read { .. }) && !c.problems.iter().any(|t| t.part == Part::Outline)
+        let mut marked = store::load(db, &code)?;
+        marked.retain(|Merged { deadline: d, .. }| {
+            let marks = result.grades.get(&d.course).into_iter().flatten();
+            !d.submitted && found::is_marked(d, marks, now)
         });
-        let with_outline: Vec<&str> = with_outline.map(|c| c.course.as_str()).collect();
-        store::forget_gone(db, &code, &with_outline, &fresh)?;
+        marked.iter_mut().for_each(|m| m.deadline.submitted = true);
+        store::save(db, &code, &marked)?;
+        let reports_before: Vec<CourseReport> = json_setting(db, &of(term, REPORTS))?;
+        let with_outline = || {
+            result.courses.iter().filter(|c| {
+                matches!(c.outline, OutlineState::Read { .. } | OutlineState::NoDates)
+                    && !c.problems.iter().any(|t| t.part == Part::Outline)
+            })
+        };
+        let other = with_outline().filter(|c| {
+            let was = reports_before.iter().find(|b| b.course == c.course);
+            was.is_some_and(|b| b.yours.is_some() && b.yours != c.yours)
+        });
+        let other: Vec<&str> = other.map(|c| c.course.as_str()).collect();
+        store::forget_gone(db, &code, &other, &fresh)?;
         store::follow(db, &code, &before.items, &store::load(db, &code)?)?;
         save_lines(db, term, &result.courses)?;
         let items = store::load(db, &code)?;
+        let with_outline: Vec<&str> = with_outline().map(|c| c.course.as_str()).collect();
         let gone = found::unlisted(
-            before.unlisted.clone(),
+            &before.unlisted,
             &items,
             &fresh,
             &complete,
+            &with_outline,
             &result.problems,
             now,
         );
@@ -1225,6 +1361,14 @@ fn keep(
         }
         reports.retain(|r| !result.courses.iter().any(|c| c.course == r.course));
         reports.extend(result.courses.iter().cloned());
+        // What is known of an outline lasts while its site can't be read.
+        for r in reports.iter_mut().filter(|r| r.outline == OutlineState::Unknown) {
+            if let Some(was) = reports_before.iter().find(|b| b.course == r.course) {
+                r.outline = was.outline;
+                r.outlines = was.outlines.clone();
+                r.yours = was.yours.clone();
+            }
+        }
         reports.sort_by(|a, b| a.course.cmp(&b.course));
         set_json(db, &of(term, REPORTS), &reports)?;
         set_json(db, &of(term, PROBLEMS), &result.problems)?;
@@ -1248,12 +1392,14 @@ fn keep(
             store::set_setting(db, &of(term, LAST_CHECKED), &now.to_rfc3339())?;
         }
 
-        let mut saved = read_saved(db)?;
+        let saved = read_saved(db)?;
         let mut news = own::news(&before.entries(), &Shelf::read(db, term)?.entries());
         news.retain(|n| saved.entries.iter().any(|e| e.id == n.id));
-        let told = found::happened(&news, &saved.entries, &marks_before, &saved.grades, known);
+        let mut told = found::happened(&news, &saved.entries, &marks_before, &saved.grades, known);
+        told.extend(found::left(&before.unlisted, &saved.entries));
         updates::add(db, &code, now, &told)?;
-        saved.updates = updates::list(db, &code)?;
+        save_agreed(db, term)?;
+        let saved = read_saved(db)?;
         Ok(Checked {
             name: user.name.clone(),
             news,
@@ -1648,6 +1794,7 @@ pub fn run() {
         add,
         undo,
         choose_section,
+        choose_outline,
         open_site,
         sign_in,
         show_sign_in,
@@ -1807,6 +1954,7 @@ mod tests {
             COURSES,
             MEETINGS,
             SECTIONS,
+            OUTLINES,
             REPORTS,
             PROBLEMS,
             SOURCES,
@@ -1814,6 +1962,7 @@ mod tests {
             TARGETS,
             POSTS,
             FILES,
+            AGREED,
             UNLISTED,
             READ,
             SITES,
@@ -1858,6 +2007,7 @@ mod tests {
                         title: "Made up".into(),
                         term: term("1271"),
                         path: None,
+                        label: String::new(),
                     })
                     .collect(),
             ),
@@ -1874,6 +2024,8 @@ mod tests {
             on_learn: courses::OnLearn::Open,
             found: 0,
             outline,
+            outlines: vec![],
+            yours: None,
             mentions,
             problems: vec![],
         }
@@ -2223,6 +2375,79 @@ mod tests {
     }
 
     #[test]
+    fn an_outline_that_gives_nothing_is_told_and_one_of_several_chosen() {
+        let db = winter();
+        let page = |n: u32| outline_site::Choice {
+            id: format!("/viewer/view/a{n}"),
+            label: format!("Section 00{n}, Made Up"),
+        };
+        let with = |outline, outlines, yours: Option<u32>| CourseReport {
+            outlines,
+            yours: yours.map(|n| page(n).id),
+            ..report("CS 136", outline, &[])
+        };
+        let checked = |reports: Vec<CourseReport>| {
+            let check = Check {
+                courses: reports,
+                ..result(vec![])
+            };
+            let saved = keep(&db, term("1271"), &user("1"), check, Utc::now(), true)
+                .unwrap()
+                .saved;
+            let short = |o: Outlined| (o.course, o.state, o.choices.len(), o.chosen);
+            saved.outlines.into_iter().map(short).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            checked(vec![
+                report("CS 136", OutlineState::Missing, &[]),
+                report("Made-up Club", OutlineState::Missing, &[]),
+                report("MATH 239", read_outline(), &[]),
+                report("PHYS 121", OutlineState::NoDates, &[]),
+                report("STAT 230", OutlineState::Unknown, &[]),
+            ]),
+            [
+                ("CS 136".to_owned(), HowRead::Missing, 0, None),
+                ("PHYS 121".to_owned(), HowRead::Empty, 0, None),
+            ]
+        );
+        let two = || vec![page(1), page(2)];
+        let is = |state, chosen: Option<&str>| vec![("CS 136".to_owned(), state, 2, chosen.map(str::to_owned))];
+        assert_eq!(
+            checked(vec![with(OutlineState::Several(2), two(), None)]),
+            is(HowRead::Several, None)
+        );
+        assert!(set_outline(&db, "CS 136", Some("/viewer/view/a9".into())).is_err());
+        let state = |n: Option<u32>| {
+            set_outline(&db, "CS 136", n.map(|n| page(n).id)).unwrap();
+            read_saved(&db).unwrap().outlines[0].state
+        };
+        assert_eq!(state(Some(2)), HowRead::Unread);
+        let yours = known(&db, term("1271"), vec![]).unwrap().outlines;
+        assert_eq!(yours["CS 136"], page(2).id);
+        let second = Some("/viewer/view/a2");
+        assert_eq!(
+            checked(vec![with(read_outline(), two(), Some(2))]),
+            is(HowRead::Chosen, second)
+        );
+        // Changed, and taken back.
+        assert_eq!(state(Some(1)), HowRead::Unread);
+        assert_eq!(state(None), HowRead::Several);
+        assert_eq!(state(Some(2)), HowRead::Chosen);
+        // The question lasts while the site can't be read.
+        state(None);
+        let down = || vec![report("CS 136", OutlineState::Unknown, &[])];
+        assert_eq!(checked(down()), is(HowRead::Several, None));
+        assert_eq!(state(Some(2)), HowRead::Chosen);
+        // Another one took its place.
+        assert_eq!(
+            checked(vec![with(OutlineState::Several(2), vec![page(1), page(3)], None)]),
+            is(HowRead::Several, None)
+        );
+        state(None);
+        assert!(known(&db, term("1271"), vec![]).unwrap().outlines.is_empty());
+    }
+
+    #[test]
     fn classes_need_a_section_if_there_are_several() {
         let db = winter();
         let meeting = |section: &str| Meeting {
@@ -2315,6 +2540,7 @@ mod tests {
             percent: Some(percent),
             weight,
             released: None,
+            entry: None,
         }
     }
 
@@ -2410,6 +2636,90 @@ mod tests {
             (s.now.average, s.now.graded, s.target, s.needed),
             (80.0, 20.0, 90.0, Some(92.5))
         );
+    }
+
+    #[test]
+    fn a_mark_finishes_what_was_due() {
+        let db = winter();
+        let found = || Check {
+            grades: BTreeMap::from([(
+                "CS 136".into(),
+                vec![
+                    mark("Quiz 1", 80.0, None),
+                    mark("Quiz 2", 0.0, None),
+                    mark("Project", 70.0, None),
+                ],
+            )]),
+            ..result(vec![
+                learn("1", "Quiz 1", FEB3_LATE),
+                learn("2", "Quiz 2", FEB3_LATE),
+                // The mark may be for its proposal.
+                learn("3", "Project", FEB5_LATE),
+                outline("4", "Midterm", Some(FEB3_LATE)),
+            ])
+        };
+        let done = |db: &Connection| -> Vec<String> {
+            let entries = read_saved(db).unwrap().entries.into_iter();
+            entries.filter(|e| e.done).map(|e| e.title).collect()
+        };
+        check_at(&db, "02", found());
+        assert_eq!(done(&db), Vec::<String>::new());
+        check_at(&db, "05", found());
+        assert_eq!(done(&db), ["Quiz 1"], "nothing was handed in for a mark of 0");
+        // You know better.
+        act(&db, Action::Done(false)).unwrap();
+        check_at(&db, "05", found());
+        assert_eq!(done(&db), Vec::<String>::new());
+    }
+
+    #[test]
+    fn your_marks_and_what_they_count_come_first() {
+        let db = winter();
+        let quiz = |n: u8| types::Deadline {
+            weight: Some("10%, shared by Quizzes 1-5".into()),
+            ..learn(&n.to_string(), &format!("Quiz {n}"), FEB3_LATE)
+        };
+        let found = Check {
+            grades: BTreeMap::from([("CS 136".into(), vec![mark("Quiz 1", 80.0, None)])]),
+            ..result(vec![quiz(1), quiz(2)])
+        };
+        let saved = check_at(&db, "01", found).saved;
+        assert!(saved.standings.is_empty(), "nobody knows what one quiz is worth");
+        let write = |title: &str, action: Action| {
+            let e = read_saved(&db).unwrap().entries.into_iter().find(|e| e.title == title);
+            let e = e.unwrap();
+            change_one(&db, &e.id, &e.mark, &action).unwrap();
+        };
+        for title in ["Quiz 1", "Quiz 2"] {
+            write(title, Action::Worth(Some(2.0)));
+        }
+        write("Quiz 2", Action::Mark(Some(60.0)));
+        let list = || {
+            let grades = read_saved(&db).unwrap().grades;
+            let one = |g: Grade| (g.title, g.shown, g.percent, g.weight, g.entry.is_some());
+            grades.into_iter().map(one).collect::<Vec<_>>()
+        };
+        let quiz_2 = ("Quiz 2".to_owned(), "60%".to_owned(), Some(60.0), Some(2.0), true);
+        assert_eq!(
+            list(),
+            [
+                ("Quiz 1".to_owned(), "80 %".to_owned(), Some(80.0), Some(2.0), true),
+                quiz_2.clone()
+            ]
+        );
+        let s = read_saved(&db).unwrap().standings["CS 136"];
+        assert_eq!((s.now.average, s.now.graded), (70.0, 4.0));
+        // The site's mark is wrong, and it doesn't count.
+        write("Quiz 1", Action::Mark(Some(90.0)));
+        write("Quiz 1", Action::Worth(Some(0.0)));
+        assert_eq!(
+            list(),
+            [
+                ("Quiz 1".to_owned(), "90%".to_owned(), Some(90.0), Some(0.0), true),
+                quiz_2
+            ]
+        );
+        assert_eq!(read_saved(&db).unwrap().standings["CS 136"].now.average, 60.0);
     }
 
     #[test]
@@ -2714,6 +3024,11 @@ mod tests {
             result(vec![
                 learn("1", "A3", FEB5_LATE),
                 learn("2", "A2", "2027-01-20T12:00:00Z"),
+                types::Deadline {
+                    due_at: None,
+                    closes_at: at("2027-01-20T12:00:00Z"),
+                    ..learn("3", "A1", FEB5_LATE)
+                },
             ]),
         );
         let unlisted = |db: &Connection| -> Vec<String> {
@@ -2741,6 +3056,125 @@ mod tests {
         assert_eq!(unlisted(&db), Vec::<String>::new());
     }
 
+    /// A check of CS 136 whose outline has these, with a day of February each.
+    fn outlined_at(db: &Connection, day: &str, state: OutlineState, items: &[(&str, &str)]) -> Saved {
+        let items = items.iter().map(|(title, day)| {
+            let at = format!("2027-02-{day}T05:00:00Z");
+            merge::testing::outline(&format!("1271/{title}"), title, Some(&at))
+        });
+        let found = Check {
+            outlines: items.collect(),
+            courses: vec![report("CS 136", state, &[])],
+            ..result(vec![learn("1", "A3", FEB5_LATE)])
+        };
+        check_at(db, day, found).saved
+    }
+
+    #[test]
+    fn what_an_outline_stops_listing_stays_and_is_told_once() {
+        let db = winter();
+        let read = |day, items: &[(&str, &str)]| outlined_at(&db, day, read_outline(), items);
+        let all = |saved: &Saved| {
+            let mut all: Vec<_> = saved.entries.iter().map(|e| (e.title.clone(), e.unlisted)).collect();
+            all.sort();
+            all
+        };
+        let gone = |saved: &Saved| {
+            let told = saved
+                .updates
+                .iter()
+                .filter(|u| u.what.detail.as_deref() == Some("Not listed"));
+            told.map(|u| u.what.title.clone()).collect::<Vec<_>>()
+        };
+        let is = |list: &[(&str, bool)]| list.iter().map(|(t, u)| (t.to_string(), *u)).collect::<Vec<_>>();
+        read("01", &[("Essay", "20"), ("Poster", "22"), ("Assignment 4", "24")]);
+
+        // Nobody looked, so nothing is known.
+        for state in [OutlineState::Unknown, OutlineState::Missing, OutlineState::Several(2)] {
+            let saved = outlined_at(&db, "02", state, &[]);
+            assert_eq!(
+                all(&saved).iter().filter(|(_, unlisted)| *unlisted).count(),
+                0,
+                "{state:?}"
+            );
+        }
+        // One left it, and one is written in another way.
+        let saved = read("03", &[("Poster", "22"), ("Assignment #4", "24")]);
+        let left = [
+            ("A3", false),
+            ("Assignment #4", false),
+            ("Essay", true),
+            ("Poster", false),
+        ];
+        assert_eq!((all(&saved), gone(&saved)), (is(&left), vec!["Essay".to_owned()]));
+        let essay = saved.entries.iter().find(|e| e.title == "Essay").unwrap();
+        assert!(essay.when.is_some());
+        let saved = read("04", &[("Poster", "22"), ("Assignment #4", "24")]);
+        assert_eq!((all(&saved), gone(&saved).len()), (is(&left), 1), "told once");
+        let saved = read("05", &[("Essay", "20"), ("Poster", "22"), ("Assignment #4", "24")]);
+        assert!(all(&saved).iter().all(|(_, unlisted)| !unlisted));
+
+        // What is done or deleted needs no word.
+        let act = |title: &str, action| {
+            let entries = read_saved(&db).unwrap().entries;
+            let e = entries.iter().find(|e| e.title == title).unwrap();
+            change_one(&db, &e.id, &e.mark, &action).unwrap();
+        };
+        act("Essay", Action::Done(true));
+        act("Poster", Action::Delete);
+        assert_eq!(gone(&read("06", &[("Assignment #4", "24")])).len(), 1);
+    }
+
+    #[test]
+    fn what_only_the_other_outline_had_goes_with_it() {
+        let db = winter();
+        let page = |n: u32| outline_site::Choice {
+            id: format!("/viewer/view/a{n}"),
+            label: format!("Section 00{n}, Made Up"),
+        };
+        let read = |yours: u32, title: &str| {
+            let course = CourseReport {
+                outlines: vec![page(1), page(2)],
+                yours: Some(page(yours).id),
+                ..report("CS 136", read_outline(), &[])
+            };
+            let found = Check {
+                outlines: vec![
+                    merge::testing::outline("1271/Essay", "Essay", Some(FEB5_DAY)),
+                    merge::testing::outline(&format!("1271/{title}"), title, Some(FEB5_DAY)),
+                ],
+                courses: vec![course],
+                ..result(vec![])
+            };
+            let saved = keep(
+                &db,
+                term("1271"),
+                &user("1"),
+                found,
+                "2027-02-01T12:00:00Z".parse().unwrap(),
+                false,
+            );
+            let mut titles: Vec<_> = saved
+                .unwrap()
+                .saved
+                .entries
+                .into_iter()
+                .map(|e| (e.title, e.unlisted))
+                .collect();
+            titles.sort();
+            titles
+        };
+        let is = |list: &[(&str, bool)]| list.iter().map(|(t, u)| (t.to_string(), *u)).collect::<Vec<_>>();
+        assert_eq!(read(1, "Poster"), is(&[("Essay", false), ("Poster", false)]));
+        // Another section's, so it was never yours.
+        assert_eq!(read(2, "Speech"), is(&[("Essay", false), ("Speech", false)]));
+        // The same outline without it is another matter.
+        assert_eq!(
+            read(2, "Debate"),
+            is(&[("Debate", false), ("Essay", false), ("Speech", true)])
+        );
+    }
+
     #[test]
     fn announcements_and_pdfs_ask_too() {
         let db = winter();
@@ -2750,6 +3184,7 @@ mod tests {
             changed: None,
             lines: lines.iter().map(|l| l.to_string()).collect(),
             unreadable,
+            reader: check::READER,
         };
         let found = || Check {
             posts: BTreeMap::from([(
@@ -2771,6 +3206,69 @@ mod tests {
         assert_eq!(check_at(&db, "02", result(vec![])).saved.entries.len(), 2);
         let known = known(&db, term("1271"), vec![]).unwrap();
         assert_eq!(known.files["CS 136"].len(), 2);
+    }
+
+    /// A check in which this was announced on February 1.
+    fn announced(due: &str, says: &str) -> Check {
+        let line = Line {
+            posted: Some("2027-02-01".parse().unwrap()),
+            ..Line::new(says, "Announcement, Feb 1")
+        };
+        Check {
+            posts: BTreeMap::from([("CS 136".into(), vec![line])]),
+            ..result(vec![learn("1", "A3", due)])
+        }
+    }
+
+    #[test]
+    fn what_was_announced_is_told_and_answered() {
+        let db = winter();
+        check_all(&db, FEB3_LATE);
+        let says = "A3 is extended to February 5.";
+        let saved = check_at(&db, "02", announced(FEB3_LATE, says)).saved;
+        let asked = |saved: &Saved| {
+            let mut needs = saved.entries.iter().filter_map(|e| e.need.as_ref());
+            needs.any(|n| n.noted.is_empty())
+        };
+        assert_eq!((saved.entries[0].told[0].says.as_str(), asked(&saved)), (says, false));
+        let u = &saved.updates[0].what;
+        let day = |w: &Option<own::When>| w.as_ref().unwrap().day.format("%b %-d").to_string();
+        assert_eq!(
+            (u.kind, day(&u.was), day(&u.now)),
+            (own::Kind::Two, "Feb 3".into(), "Feb 5".into())
+        );
+        // It is told once, and the site may give the new day later.
+        assert_eq!(check_at(&db, "03", announced(FEB3_LATE, says)).updates_now, []);
+        let saved = check_at(&db, "03", announced(FEB5_LATE, says)).saved;
+        assert_eq!(saved.entries[0].told, []);
+        // If it moves again, the announcement is old.
+        let saved = check_at(&db, "04", announced("2027-02-09T04:59:00Z", says)).saved;
+        assert_eq!((&saved.entries[0].told, asked(&saved)), (&vec![], false));
+    }
+
+    #[test]
+    fn a_change_that_the_site_has_made_is_not_asked_about() {
+        let db = winter();
+        check_all(&db, FEB3_LATE);
+        let says = "The deadline of A3 has changed. See LEARN.";
+        let c = check_at(&db, "02", announced(FEB5_LATE, says));
+        assert_eq!(
+            c.updates_now.iter().map(|u| u.kind).collect::<Vec<_>>(),
+            [own::Kind::Moved]
+        );
+        assert_eq!(c.saved.entries[0].told, []);
+        let db = winter();
+        check_all(&db, FEB3_LATE);
+        let c = check_at(&db, "02", announced(FEB3_LATE, says));
+        let told = (c.updates_now[0].kind, c.updates_now[0].detail.as_deref());
+        assert_eq!(
+            (told, c.saved.entries[0].told.len()),
+            ((own::Kind::Place, Some("Changed")), 1)
+        );
+        assert_eq!(
+            check_at(&db, "04", announced(FEB5_LATE, says)).saved.entries[0].told,
+            []
+        );
     }
 
     #[test]

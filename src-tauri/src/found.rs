@@ -2,16 +2,16 @@
 
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use planner_core::updates::Happened;
 use serde::{Deserialize, Serialize};
 
 use crate::check::{CourseReport, Part, Trouble};
 use crate::grades::Grade;
-use crate::merge::{key_of, Merged};
+use crate::merge::{key, key_of, Merged};
 use crate::own::{id_of, Entry, Kind, News};
 use crate::session::Problem;
-use crate::types::Source;
+use crate::types::{Deadline, Source};
 
 pub type Grades = BTreeMap<String, Vec<Grade>>;
 
@@ -82,17 +82,19 @@ pub fn sources(
 }
 
 /// IDs of what is still ahead, but not on its sites any more. `read` holds the
-/// courses that were read completely.
+/// courses that were read completely, and `outlines` those whose outline was.
 pub fn unlisted(
-    before: Vec<String>,
+    before: &[String],
     saved: &[Merged],
     fresh: &[Merged],
     read: &[&str],
+    outlines: &[&str],
     problems: &[Trouble],
     now: DateTime<Utc>,
 ) -> Vec<String> {
-    let failed = |s: Source| {
+    let failed = |s: Source, course: &str| {
         let part = match s {
+            Source::Outline => return !outlines.contains(&course),
             Source::Crowdmark => Part::Crowdmark,
             Source::Odyssey => Part::Odyssey,
             _ => return false,
@@ -104,11 +106,28 @@ pub fn unlisted(
         let listed = fresh
             .iter()
             .any(|f| f.deadline.course == d.course && f.sources.iter().any(|s| m.sources.contains(s)));
-        let known = read.contains(&d.course.as_str()) && !m.sources.iter().any(|(s, _)| failed(*s));
-        let ahead = d.due_at.is_none_or(|due| due > now);
+        let course = d.course.as_str();
+        let known = read.contains(&course) && !m.sources.iter().any(|(s, _)| failed(*s, course));
+        let ahead = d.due_at.or(d.closes_at).is_none_or(|t| t > now);
         !listed && ahead && (known || before.contains(&id_of(d)))
     });
     gone.map(|m| id_of(&m.deadline)).collect()
+}
+
+/// What has just left its sites, unless it is finished or deleted.
+pub fn left(before: &[String], entries: &[Entry]) -> Vec<Happened> {
+    let new = |e: &&Entry| e.unlisted && !e.done && !e.gone && !before.contains(&e.id);
+    let left = entries.iter().filter(new).map(|e| Happened {
+        entry: Some(e.id.clone()),
+        course: e.course.clone(),
+        title: e.title.clone(),
+        // Not a kind of its own, which an older app could not read.
+        kind: Kind::Place,
+        was: None,
+        now: e.when.clone(),
+        detail: Some("Not listed".into()),
+    });
+    left.collect()
 }
 
 /// The changes to tell of. `known` is whether its course had been read before,
@@ -122,13 +141,16 @@ pub fn happened(
 ) -> Vec<Happened> {
     let changes = news.iter().filter_map(|n| {
         let e = entries.iter().find(|e| e.id == n.id).filter(|e| known(e))?;
+        // What an announcement says of it that isn't answered.
+        let told = e.told.iter().flat_map(|t| t.days.first()).next();
         let (was, now) = match n.kind {
+            Kind::Two if !e.open => (e.when.clone(), told.cloned()),
             Kind::Two => (
                 e.two.first().map(|s| s.when.clone()),
                 e.two.last().map(|s| s.when.clone()),
             ),
             Kind::Clash => (e.when.clone(), e.clash.first().map(|s| s.when.clone())),
-            _ => (n.was.clone(), e.when.clone()),
+            _ => (n.was.clone(), e.when.as_ref().or(e.by()).cloned()),
         };
         let place = [e.room.clone(), e.seat.as_ref().map(|s| format!("Seat {s}"))];
         let place = place.into_iter().flatten().collect::<Vec<_>>().join(", ");
@@ -139,7 +161,10 @@ pub fn happened(
             kind: n.kind,
             was,
             now,
-            detail: (matches!(n.kind, Kind::Place | Kind::Differs) && !place.is_empty()).then_some(place),
+            detail: match &n.detail {
+                Some(changed) => Some(changed.clone()),
+                None => (matches!(n.kind, Kind::Place | Kind::Differs) && !place.is_empty()).then_some(place),
+            },
         })
     });
     let new_mark = |g: &&Grade| {
@@ -157,6 +182,45 @@ pub fn happened(
         detail: Some(g.shown.clone()),
     });
     changes.chain(graded).collect()
+}
+
+/// Whether there is a mark for something that was due, so that it is finished.
+/// Before that the mark may be for a part of it, and 0 is given for nothing.
+pub fn is_marked<'a>(d: &Deadline, mut marks: impl Iterator<Item = &'a Grade>, now: DateTime<Utc>) -> bool {
+    let end = d.due_at.map(|t| t + TimeDelta::days(d.all_day.into()));
+    let over = end.is_none_or(|t| t <= now);
+    over && marks.any(|g| g.percent != Some(0.0) && key_of(&g.course, &g.title) == key(d))
+}
+
+/// Puts your marks and weights into those of a course, and theirs into the
+/// entries, where you have written none.
+pub fn with_yours(course: &str, marks: &mut Vec<Grade>, entries: &mut [Entry]) {
+    for g in marks.iter_mut() {
+        let Some(e) = same_work(g, entries) else {
+            continue;
+        };
+        g.weight = g.weight.filter(|_| !e.weighed).or(e.weight);
+        if let Some(yours) = e.score {
+            (g.percent, g.shown) = (Some(yours), format!("{yours}%"));
+        }
+        g.entry = (!e.gone).then(|| e.id.clone());
+    }
+    for e in entries.iter_mut().filter(|e| e.course == course && !e.gone) {
+        if let Some(g) = marks.iter().find(|g| g.entry.as_ref() == Some(&e.id)) {
+            (e.weight, e.score) = (g.weight, g.percent);
+        } else if let Some(yours) = e.score {
+            marks.push(Grade {
+                id: e.id.clone(),
+                course: course.into(),
+                title: e.title.clone(),
+                shown: format!("{yours}%"),
+                percent: Some(yours),
+                weight: e.weight,
+                released: None,
+                entry: Some(e.id.clone()),
+            });
+        }
+    }
 }
 
 /// What a mark is for, if it goes by the same name.

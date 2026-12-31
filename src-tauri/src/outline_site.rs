@@ -4,14 +4,16 @@
 //! Enrolled Courses". With a course code, the same request finds every
 //! outline of that course at Waterloo. It is not documented and may change.
 
+use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tauri::Url;
 
 use crate::access::Access;
-use crate::outline::{parse_outline, Outline, OutlineProblem};
+use crate::outline::{parse_outline_for, Outline, OutlineProblem};
 use crate::session::{get_json, get_page, join, log, Problem, JSON};
 use crate::term::Term;
 use crate::types::course_codes;
@@ -26,6 +28,35 @@ pub struct Listed {
     pub term: Term,
     /// `None` if there is no page to read.
     pub path: Option<String>,
+    /// Whose it is, as the site names them: "Section 001, Made Up".
+    #[serde(default)]
+    pub label: String,
+}
+
+/// One of several outlines of a course.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Choice {
+    /// Its page.
+    pub id: String,
+    pub label: String,
+}
+
+/// The pages to choose from, each with a name of its own.
+pub fn choices(found: &[Listed]) -> Vec<Choice> {
+    let name = |l: &Listed| if l.label.is_empty() { &l.title } else { &l.label }.clone();
+    let names: Vec<String> = found.iter().map(name).collect();
+    let several = |name: &String| names.iter().filter(|n| *n == name).count() > 1;
+    let label = |i: usize| match &names[i] {
+        n if n.is_empty() || several(n) => format!("{n} {}", i + 1).trim_start().to_owned(),
+        n => n.clone(),
+    };
+    let choice = |(i, l): (usize, &Listed)| {
+        Some(Choice {
+            id: l.path.clone()?,
+            label: label(i),
+        })
+    };
+    found.iter().enumerate().filter_map(choice).collect()
 }
 
 #[derive(Deserialize)]
@@ -36,12 +67,36 @@ struct Row {
     title: Option<String>,
     #[serde(default)]
     url: Option<String>,
+    // One text or a list, so whatever comes.
+    #[serde(default)]
+    sections: Value,
+    #[serde(default)]
+    instructors: Value,
+}
+
+/// "002, 003", from a text, a number or a list of them.
+fn words(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.trim().to_owned(),
+        Value::Number(n) => n.to_string(),
+        Value::Array(all) => {
+            let all: Vec<String> = all.iter().map(words).filter(|w| !w.is_empty()).collect();
+            all.join(", ")
+        }
+        _ => String::new(),
+    }
 }
 
 impl Row {
     fn listed(self) -> Result<Listed, Problem> {
         static PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^/viewer/view/[A-Za-z0-9-]+/?$").unwrap());
         let codes = course_codes(&self.courses);
+        let section = match words(&self.sections) {
+            s if s.starts_with(|c: char| c.is_ascii_digit()) => format!("Section {s}"),
+            s => s,
+        };
+        let label = [section, words(&self.instructors)];
+        let label: Vec<String> = label.into_iter().filter(|l| !l.is_empty()).collect();
         Ok(Listed {
             codes: if codes.is_empty() {
                 vec![self.courses.trim().to_owned()]
@@ -51,6 +106,7 @@ impl Row {
             title: self.title.unwrap_or_default().trim().to_owned(),
             term: Term::from_code(&self.term).ok_or(Problem::Unreadable)?,
             path: self.url.filter(|u| PATH.is_match(u)),
+            label: label.join(", "),
         })
     }
 }
@@ -104,9 +160,16 @@ pub async fn page(access: &Access, base: &Url, path: &str) -> Result<String, Pro
     get_page(access, join(base, path)?).await
 }
 
-/// Reads one outline. `Ok(None)` means it gives no dates or marks.
-pub async fn read(access: &Access, base: &Url, path: &str, term: Term) -> Result<Option<Outline>, Problem> {
-    match parse_outline(&page(access, base, path).await?) {
+/// Reads one outline, with the sections that you are in, by kind. `Ok(None)`
+/// means it gives no dates or marks.
+pub async fn read(
+    access: &Access,
+    base: &Url,
+    path: &str,
+    term: Term,
+    sections: &BTreeMap<String, String>,
+) -> Result<Option<Outline>, Problem> {
+    match parse_outline_for(&page(access, base, path).await?, sections) {
         Ok(outline) if outline.term == term.name() => Ok(Some(outline)),
         Err(OutlineProblem::NoDates) => Ok(None),
         // Another semester's dates would be wrong without looking wrong.
@@ -149,6 +212,7 @@ mod tests {
                 title: "Concurrency".into(),
                 term: term("1271"),
                 path: Some("/viewer/view/nc7p8w".into()),
+                label: "Section 001, Made Up".into(),
             }
         );
         let paths: Vec<_> = found[1..].iter().map(|l| l.path.as_deref()).collect();
@@ -181,6 +245,37 @@ mod tests {
         );
     }
 
+    #[test]
+    fn several_outlines_are_told_apart() {
+        let labels = |rows: &str| {
+            let rows: Vec<Row> = serde_json::from_str(rows).unwrap();
+            let listed: Vec<_> = rows.into_iter().map(|r| r.listed().unwrap()).collect();
+            choices(&listed).into_iter().map(|c| c.label).collect::<Vec<_>>()
+        };
+        let row = |n: u32, more: &str| {
+            format!(r#"{{"term":"1271","courses":"CS 136","title":"Invented","url":"/viewer/view/a{n}"{more}}}"#)
+        };
+        let two = |a: &str, b: &str| labels(&format!("[{},{}]", row(1, a), row(2, b)));
+        assert_eq!(
+            two(
+                r#","sections":"001","instructors":["Made Up"]"#,
+                r#","sections":["002","003"],"instructors":["Some One","Any One"]"#
+            ),
+            ["Section 001, Made Up", "Section 002, 003, Some One, Any One"]
+        );
+        assert_eq!(
+            two(
+                r#","sections":"LEC 001","instructors":"Made Up""#,
+                r#","sections":4,"instructors":null"#
+            ),
+            ["LEC 001, Made Up", "Section 4"]
+        );
+        // The site doesn't say.
+        assert_eq!(two("", ""), ["Invented 1", "Invented 2"]);
+        let same = r#","sections":"001","instructors":["Made Up"]"#;
+        assert_eq!(two(same, same), ["Section 001, Made Up 1", "Section 001, Made Up 2"]);
+    }
+
     #[tokio::test]
     async fn a_page_that_only_leads_to_the_sign_in_is_signed_out() {
         let shell = r#"<html><title data-redirect-url="/oidc/X/authorize_complete?client_id=X">Redirecting...</title>"#;
@@ -188,7 +283,7 @@ mod tests {
         let (access, base) = client(&server);
         assert_eq!(list(&access, &base).await, Err(Problem::SignedOut));
         assert_eq!(
-            read(&access, &base, "/viewer/view/a", term("1269")).await,
+            read(&access, &base, "/viewer/view/a", term("1269"), &BTreeMap::new()).await,
             Err(Problem::SignedOut)
         );
     }
@@ -241,7 +336,7 @@ mod tests {
         let (access, base) = client(&server);
         assert_eq!(list(&access, &base).await, Err(Problem::SignedOut));
         assert_eq!(
-            read(&access, &base, "/viewer/view/a", term("1269")).await,
+            read(&access, &base, "/viewer/view/a", term("1269"), &BTreeMap::new()).await,
             Err(Problem::SignedOut)
         );
     }
@@ -255,7 +350,8 @@ mod tests {
             _ => response("200 OK", "", "<html>Something else</html>"),
         });
         let (access, base) = client(&server);
-        let read = |path, code| read(&access, &base, path, term(code));
+        let any = BTreeMap::new();
+        let read = |path, code| read(&access, &base, path, term(code), &any);
         assert_eq!(read("/viewer/view/a1", "1269").await.unwrap().unwrap().items.len(), 8);
         assert_eq!(read("/viewer/view/b2", "1269").await, Ok(None));
         assert_eq!(read("/viewer/view/c3", "1269").await, Err(Problem::Unreadable));

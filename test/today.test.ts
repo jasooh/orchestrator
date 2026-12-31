@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import type { Locator, Page } from "playwright";
-import { dayBefore, on, semester, startBench, type Bench } from "./bench.ts";
+import { closing, dayBefore, doubtful, on, post, outlined, semester, startBench, type Bench } from "./bench.ts";
 
 let bench: Bench;
 before(async () => void (bench = await startBench()));
@@ -51,7 +51,7 @@ test("tomorrow has a time, and midnight belongs to the evening before", async ()
   assert.deepEqual(await parts(laptop.page.getByRole("region", { name: "To do" }).locator("div.bg-row")), [
     "Quiz 3 | STAT 231, 4% | 11:59 pm",
     "Night lab | PHYS 121 | 11:59 pm",
-    "Lab 1 | PHYS 121 | Tomorrow, 8:30 am",
+    "Lab 1 | PHYS 121, 2% | Tomorrow, 8:30 am",
     "A3 | CS 241, 8% | Tomorrow, 11:59 pm",
     "Reading | MATH 239 | Tomorrow",
   ]);
@@ -59,7 +59,7 @@ test("tomorrow has a time, and midnight belongs to the evening before", async ()
   await page.locator("section").first().getByText("2left today").waitFor();
   const todo = await parts(page.getByRole("region", { name: "To do" }).locator("div.bg-row"));
   assert.deepEqual(todo.slice(2), [
-    "Lab 1 | PHYS 121 | Tomorrow | 8:30 am",
+    "Lab 1 | PHYS 121, 2% | Tomorrow | 8:30 am",
     "A3 | CS 241, 8% | Tomorrow | 11:59 pm",
     "Reading | MATH 239 | Tomorrow",
   ]);
@@ -450,6 +450,125 @@ test("two exams at the same time", async () => {
   assert.equal(await over.page.getByText("Same time").count(), 0);
 });
 
+test("a date in doubt is marked where it stands", async () => {
+  const sites = semester();
+  sites.items.find((i) => i.title === "Midterm" && i.course === "STAT 231")!.when = on("02-25 19:00-20:30");
+  sites.posts = {
+    "MATH 239": [post("The midterm is cancelled.")],
+    "CS 241": [post("A3 is now due February 8.")],
+    "STAT 231": [post("The midterm is moved up to February 9 at 7 pm.")],
+  };
+  await bench.seed(sites);
+  for (const phone of [false, true]) {
+    const { page, wrong } = await bench.open({ phone });
+    const region = (name: string) => page.getByRole("region", { name });
+    const mark = region("To do").locator("div.bg-row", { hasText: "A3" }).getByText("Two dates");
+    assert.equal(await mark.evaluate((e) => getComputedStyle(e).color), "rgb(176, 13, 38)");
+    const row = (text: string) => region("Next 7 days").getByRole("listitem").filter({ hasText: text });
+    await row("MATH 239").getByText("Cancelled?").waitFor();
+    // It may be on the 9th, so it stands there too.
+    await row("STAT 231").getByText("Two dates").waitFor();
+    assert.match((await row("STAT 231").textContent())!, /Tue 9/);
+    await region("Later").getByRole("listitem").filter({ hasText: "Thu 25" }).getByText("Two dates").waitFor();
+    const exam = phone ? region("Next exam") : page.getByRole("complementary");
+    await (phone ? exam.getByRole("button") : exam.getByText("Cancelled?")).click();
+    await page.getByRole("dialog", { name: "MATH 239" }).getByText("The midterm is cancelled.").waitFor();
+    await page.getByRole("button", { name: "Keep" }).click();
+    await exam.getByText("Cancelled?").waitFor({ state: "detached" });
+    await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+    await exam.getByText("Cancelled?").waitFor();
+    assert.deepEqual(wrong, []);
+    await page.context().close();
+  }
+});
+
+test("a missing outline is told, and one of two asked for", async () => {
+  for (const phone of [false, true]) {
+    await bench.seed(outlined());
+    const { page, wrong } = await bench.open({ phone });
+    const where = phone ? page.getByRole("main") : page.getByRole("complementary");
+    await where.getByText("No outline: CS 241").waitFor();
+    await where.getByText("No dates in outline: PHYS 121").waitFor();
+    const row = page.getByRole("region", { name: "To do" }).locator("div.bg-row", { hasText: "MATH 239 outline" });
+    await row.getByRole("button", { name: "Choose" }).click();
+    await page.getByRole("dialog", { name: "MATH 239 outline" }).getByRole("button", { name: "Section 002, Some One" }).click();
+    await row.waitFor({ state: "detached" });
+    const checks = () =>
+      page.evaluate(() => (window as any).fake.calls.filter(([name]: [string]) => name === "check").map(([, a]: any) => a));
+    if (phone) {
+      // Only the laptop can read it.
+      await where.getByText("Outline not read yet: MATH 239").waitFor();
+      assert.deepEqual(await checks(), []);
+    } else {
+      await page.getByRole("region", { name: "Next 7 days" }).getByRole("button", { name: "Assignment 7" }).waitFor();
+      assert.deepEqual(await checks(), [{ missing: false, only: "MATH 239" }]);
+      await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+      await row.waitFor();
+    }
+    assert.deepEqual(wrong, []);
+    await page.context().close();
+  }
+});
+
+test("pages with the dates of last year are told in one line", async () => {
+  await bench.seed(doubtful());
+  const { page } = await bench.open();
+  const panel = page.getByRole("complementary");
+  await panel.getByText("Old dates: PHYS 121").waitFor();
+  await panel.getByText("No date: 4").waitFor();
+  const phone = (await bench.open({ phone: true })).page;
+  await phone.getByText("Old dates: PHYS 121").waitFor();
+});
+
+test("what closes stands on that day, and late work says how long it is taken", async () => {
+  for (const phone of [false, true]) {
+    await bench.seed(closing());
+    const { page, wrong } = await bench.open({ phone });
+    const region = (name: string) => page.getByRole("region", { name });
+    const row = (title: string) => region("To do").locator("div.bg-row", { hasText: title });
+    await row("Reflection").getByText("Closes, PHYS 121, 5%", { exact: true }).waitFor();
+    await row("Reflection").getByText("Tomorrow").waitFor();
+    await row("Response").getByText("Closes Sat 6, 5:00 pm, STAT 231").waitFor();
+    // It can be finished, although it has no date.
+    await row("Reflection").getByRole("checkbox").click();
+    await row("Reflection").getByRole("checkbox", { checked: true }).waitFor();
+    await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+    await row("Reflection").getByRole("checkbox", { checked: false }).waitFor();
+    assert.deepEqual(wrong, []);
+    await page.context().close();
+
+    // On the phone it stands right below, under To do.
+    if (!phone) {
+      const friday = (await bench.open({ now: "2027-02-05T12:00:00-05:00" })).page;
+      await friday.locator("section").first().getByText("Reflection closes").waitFor();
+      await friday.context().close();
+    }
+    const sunday = (await bench.open({ phone, now: "2027-02-07T12:00:00-05:00" })).page;
+    for (const title of ["Reflection", "Response"])
+      await sunday.getByRole("region", { name: "To do" }).locator("div.bg-row", { hasText: title }).getByText("Closed").waitFor();
+    await sunday.context().close();
+  }
+});
+
+test("what its site has dropped stays, and is marked", async () => {
+  const without = semester();
+  without.items = without.items.filter((i) => !["A3", "Project proposal", "Final", "Group contract"].includes(i.title));
+  await bench.seed(semester(), without);
+  for (const phone of [false, true]) {
+    const { page, wrong } = await bench.open({ phone });
+    const region = (name: string) => page.getByRole("region", { name });
+    await region("To do").locator("div.bg-row", { hasText: "A3" }).getByText("Not listed").waitFor();
+    for (const name of ["Project proposal", "Final"])
+      await region("Later").getByRole("listitem").filter({ hasText: name }).getByText("Not listed").waitFor();
+    await page.getByRole("navigation").getByRole("button", { name: "School" }).click();
+    for (const name of ["A3", "Project proposal", "Final", "Group contract"])
+      await region("Updates").getByText(`${name}: not listed`).waitFor();
+    await region("Needs a date").locator("div.border-t", { hasText: "Group contract" }).getByText("Not listed").waitFor();
+    assert.deepEqual(wrong, []);
+    await page.context().close();
+  }
+});
+
 test("updates since the last check", async () => {
   await bench.seed(dayBefore(), semester());
   const { page } = await bench.open();
@@ -458,6 +577,41 @@ test("updates since the last check", async () => {
     await panel.getByText(t).waitFor();
   await panel.getByRole("button", { name: "Add dates" }).click();
   await page.getByRole("heading", { name: "Needs a date" }).waitFor();
+});
+
+test("another room than the one you wrote", async () => {
+  await bench.seed(dayBefore());
+  const { page: first } = await bench.open();
+  await first.getByRole("region", { name: "Next 7 days" }).getByRole("button", { name: "Midterm", exact: true }).click();
+  await first.getByLabel("Room").fill("RCH 101");
+  await first.getByRole("button", { name: "Save" }).click();
+  await first.getByText("Midterm saved").waitFor();
+  await first.context().close();
+  await bench.call("bench_sites", semester());
+  await bench.call("check", { missing: false, only: null });
+
+  for (const phone of [false, true]) {
+    const { page, wrong } = await bench.open({ phone });
+    if (!phone) await page.getByRole("complementary").getByText("Midterm: Odyssey MC 4021, seat 112").waitFor();
+    const exam = page
+      .locator(phone ? "main" : "aside")
+      .getByText("Two rooms")
+      .first();
+    await exam.waitFor();
+    assert.equal(await exam.evaluate((e) => getComputedStyle(e).color), "rgb(176, 13, 38)");
+    await page.getByRole("region", { name: "Next 7 days" }).getByRole("button", { name: "Midterm", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    const rows = dialog.locator("div", { has: page.getByRole("button", { name: /^(Keep|Use)$/ }) }).filter({ hasNot: page.locator("div") });
+    assert.deepEqual(await rows.allInnerTexts(), ["Yours\nRCH 101\nKeep", "Odyssey\nMC 4021\nUse"]);
+    await rows.getByRole("button", { name: phone ? "Use" : "Keep" }).click();
+    await dialog.waitFor({ state: "detached" });
+    await page.getByText("Two rooms").first().waitFor({ state: "detached" });
+    await page.getByText(phone ? "Wed 10, 7:00 pm, MC 4021, seat 112" : "Wed 10, 7:00 pm, RCH 101, seat 112").waitFor();
+    if (!phone) await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+    if (!phone) await page.getByText("Two rooms").first().waitFor();
+    assert.deepEqual(wrong, []);
+    await page.context().close();
+  }
 });
 
 test("nothing due, and midnight", async () => {

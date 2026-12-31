@@ -1,13 +1,12 @@
 import { useState } from "react";
-import { api, siteNames, type Action, type Entry, type Site } from "../api.ts";
+import { api, type Action, type Entry } from "../api.ts";
 import { Button } from "../components/ui/button.tsx";
 import { Checkbox } from "../components/ui/checkbox.tsx";
 import { Dialog } from "../components/ui/dialog.tsx";
-import { full, type When } from "../dates.ts";
+import { full, over, type When } from "../dates.ts";
 import { usePlanner } from "../state.tsx";
+import { choices, NOT_LISTED, places, siteName, told } from "../words.ts";
 import { Field, Input } from "./fields.tsx";
-
-export const siteName = (from: string) => siteNames[from as Site] ?? from;
 
 /** Everything about one thing, to read or change. */
 export const Item = () => {
@@ -20,6 +19,11 @@ export const Item = () => {
   );
 };
 
+const shown = (n: number | null) => (n === null ? "" : String(+n.toFixed(1)));
+/** Empty for what the sites say. */
+const typed = (text: string) => (text.trim() ? +text.replace(/%\s*$/, "") : null);
+const fits = (text: string, most: number) => (typed(text) ?? 0) >= 0 && (typed(text) ?? 0) <= most;
+
 const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; close: () => void }) => {
   const { saved, now, change, attempt, say, edit } = usePlanner();
   const [title, setTitle] = useState(e.title);
@@ -28,6 +32,8 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
   const [until, setUntil] = useState(e.when?.until ?? "");
   const [room, setRoom] = useState(e.room ?? "");
   const [seat, setSeat] = useState(e.seat ?? "");
+  const [worth, setWorth] = useState(shown(e.weight));
+  const [mark, setMark] = useState(shown(e.score));
   const line = !!e.need?.line;
 
   const actions: Action[] = [];
@@ -37,6 +43,9 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
   if (!line && title !== e.title) actions.push({ write: { what: "title", value: title } });
   if (room !== (e.room ?? "")) actions.push({ write: { what: "room", value: room } });
   if (seat !== (e.seat ?? "")) actions.push({ write: { what: "seat", value: seat } });
+  if (worth !== shown(e.weight)) actions.push({ worth: typed(worth) });
+  if (mark !== shown(e.score)) actions.push({ mark: typed(mark) });
+  const wrong = !fits(worth, 100) || !fits(mark, 200);
 
   const save = () =>
     attempt(async () => {
@@ -48,14 +57,22 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
   const one = async (action: Action, text: string) => {
     if (await change(e, action, text)) close();
   };
-  const choices = e.clash.length ? e.clash : e.open ? e.two : [];
+  const open = told(e, now);
+  const says = [{ says: e.need?.says, from: "" }, ...open].filter((t) => t.says);
+  // Without another day, only what it has now can be kept.
+  const offers = choices(e, now);
+  if (!offers.length && open.length && e.when)
+    offers.push({ from: siteName(e.from ?? "Yours"), text: full(e.when, now.day), action: "keep" });
+  offers.push(...places(e));
   const details = [
-    e.worth && ["Worth", e.worth],
+    e.worth && e.worth !== `${e.weight}%` && [siteName("Outline"), e.worth],
+    e.closes && [over(e.closes, now) ? "Closed" : "Closes", full(e.closes, now.day)],
     e.from && ["Source", siteName(e.from)],
-    e.submitted && ["LEARN", "Submitted"],
-    e.unlisted && ["Status", "No longer listed"],
+    e.submitted && !e.test && ["Status", "Submitted"],
+    e.unlisted && ["Status", NOT_LISTED],
     e.ext && ["Before extension", full(e.ext, now.day)],
     e.was?.when && ["Original", full(e.was.when, now.day)],
+    ...e.words.filter((w) => !says.some((t) => t.says === w.text)).map((w) => [siteName(w.from), w.text]),
   ].filter((x): x is string[] => !!x);
   const range = { min: saved.span?.first, max: saved.span?.last };
 
@@ -66,35 +83,23 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
         if (!actions.length || (await save())) close();
       }}
     >
-      {e.need?.says && <p className="words mb-4 rounded bg-row px-3 py-2.5">{e.need.says}</p>}
-      {choices.length > 0 && (
-        <div className="mb-5">
-          {choices.map((c) => (
-            <div key={c.from} className="flex min-h-12 items-center gap-4 border-t border-line">
-              <span className="w-28 font-semibold">{siteName(c.from)}</span>
-              <span className="flex-1">{full(c.when, now.day)}</span>
-              <Button
-                size="small"
-                onClick={() =>
-                  void one(
-                    e.clash.length ? { use: c.when } : { date: { when: c.when, settle: true } },
-                    `${e.title}: ${full(c.when, now.day)}`,
-                  )
-                }
-              >
-                Use
+      {says.map((t) => (
+        <p key={t.says} className="words mb-4 rounded bg-row px-3 py-2.5">
+          {t.says}
+          {t.from && <span className="block text-[14px] text-mid">{t.from}</span>}
+        </p>
+      ))}
+      {offers.length > 0 && (
+        <div className="mb-5 border-b border-line">
+          {offers.map((c) => (
+            <div key={`${c.from} ${c.text}`} className="flex min-h-12 items-center gap-4 border-t border-line">
+              <span className="w-28 shrink-0 font-semibold">{c.from}</span>
+              <span className="flex-1">{c.text}</span>
+              <Button size="small" onClick={() => void one(c.action, `${e.title}: ${c.text}`)}>
+                {c.action === "keep" || (typeof c.action === "object" && "keep_written" in c.action) ? "Keep" : "Use"}
               </Button>
             </div>
           ))}
-          {e.clash.length > 0 && e.when && (
-            <div className="flex min-h-12 items-center gap-4 border-y border-line">
-              <span className="w-28 font-semibold">Yours</span>
-              <span className="flex-1">{full(e.when, now.day)}</span>
-              <Button size="small" onClick={() => void one("keep", `${e.title}: ${full(e.when!, now.day)}`)}>
-                Keep
-              </Button>
-            </div>
-          )}
         </div>
       )}
       <div className="grid grid-cols-2 gap-4">
@@ -103,10 +108,13 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
             <Input autoFocus={line && !e.title} value={title} onChange={(x) => setTitle(x.target.value)} maxLength={200} />
           </Field>
         </div>
-        <Field label="Date">
-          <Input type="date" value={day} {...range} onChange={(x) => setDay(x.target.value)} />
-        </Field>
-        <div className={e.test ? "grid grid-cols-2 gap-2" : ""}>
+        {/* Two times beside a date are too narrow to read on a phone. */}
+        <div className={e.test ? "phone:col-span-2" : ""}>
+          <Field label="Date">
+            <Input type="date" value={day} {...range} onChange={(x) => setDay(x.target.value)} />
+          </Field>
+        </div>
+        <div className={e.test ? "grid grid-cols-2 gap-2 phone:col-span-2 phone:gap-4" : ""}>
           <Field label={e.test ? "From" : "Time"}>
             <Input type="time" value={time} onChange={(x) => setTime(x.target.value)} className={e.test ? "px-1.5" : ""} />
           </Field>
@@ -126,8 +134,18 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
             </Field>
           </>
         )}
+        {!line && (
+          <>
+            <Field label="Worth (%)">
+              <Input inputMode="decimal" value={worth} onChange={(x) => setWorth(x.target.value)} />
+            </Field>
+            <Field label="Mark (%)">
+              <Input inputMode="decimal" value={mark} onChange={(x) => setMark(x.target.value)} />
+            </Field>
+          </>
+        )}
       </div>
-      {!e.test && !e.need && (
+      {!e.test && (!e.need || e.closing) && (
         <label className="mt-3 -ml-[11px] flex w-fit items-center">
           <Checkbox checked={e.done} onCheckedChange={() => void one({ done: !e.done }, `${e.title} ${e.done ? "not done" : "done"}`)} />
           Done
@@ -136,7 +154,7 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
       {details.length > 0 && (
         <dl className="mt-4 border-b border-line">
           {details.map(([k, v]) => (
-            <div key={k} className="flex min-h-10 items-center border-t border-line">
+            <div key={`${k} ${v}`} className="flex min-h-10 items-center border-t border-line">
               <dt className="w-40 text-mid">{k}</dt>
               <dd className="words flex-1">{v}</dd>
             </div>
@@ -165,7 +183,7 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
           </button>
         )}
         <span className="flex-1" />
-        <Button type="submit" variant="solid" disabled={!actions.length || (line ? !day || !title.trim() : !title.trim())}>
+        <Button type="submit" variant="solid" disabled={!actions.length || wrong || (line ? !day || !title.trim() : !title.trim())}>
           Save
         </Button>
       </div>

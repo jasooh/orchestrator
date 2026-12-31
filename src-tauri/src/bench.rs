@@ -21,6 +21,11 @@ struct Sites {
     /// Lines of the outlines, by course.
     lines: BTreeMap<String, Vec<String>>,
     meetings: BTreeMap<String, Vec<Meeting>>,
+    /// Courses without an outline, and without dates in theirs.
+    no_outline: Vec<String>,
+    no_dates: Vec<String>,
+    /// The outlines of courses that have several.
+    several: BTreeMap<String, Vec<outline_site::Choice>>,
     problems: Vec<Trouble>,
     /// Problems by course.
     failing: BTreeMap<String, Vec<Trouble>>,
@@ -44,13 +49,16 @@ struct Item {
     room: Option<String>,
     seat: Option<String>,
     submitted: bool,
+    /// Which of several outlines it is in.
+    outline: Option<String>,
 }
 
 impl Item {
     fn deadline(&self) -> Deadline {
         let source: Source = serde_json::from_value(json!(self.source)).expect("a source");
-        let term = Term::from_code("1271").unwrap();
-        let at = |w: &own::When| own::At::read(w, term).expect("a date in the term");
+        // It may still have the date of another semester.
+        let term = |w: &own::When| Term::at(w.day.and_hms_opt(12, 0, 0).unwrap().and_utc());
+        let at = |w: &own::When| own::At::read(w, term(w)).expect("a date");
         let when = self.when.as_ref().map(at);
         let sitting = Sitting {
             ends_at: when.and_then(|a| a.ends_at),
@@ -58,7 +66,7 @@ impl Item {
             seat: self.seat.clone(),
             ..Sitting::default()
         };
-        Deadline {
+        let mut d = Deadline {
             source,
             source_id: format!("{} {}", self.course, self.title),
             course: self.course.clone(),
@@ -70,7 +78,11 @@ impl Item {
             date_text: self.says.clone(),
             sitting: self.test.then_some(sitting),
             submitted: self.submitted,
+        };
+        if matches!(source.site(), "LEARN" | "Crowdmark") {
+            d.take_out_old(Term::from_code("1271").unwrap(), true);
         }
+        d
     }
 }
 
@@ -96,6 +108,7 @@ impl Bench {
             title: self.sites.names.get(code).unwrap_or(code).clone(),
             term: Term::from_code("1271").unwrap(),
             path: None,
+            label: String::new(),
         };
         let unit = |(n, code): (usize, &String)| crate::learn::Course {
             org_unit_id: n as u64 + 1,
@@ -155,15 +168,32 @@ impl Bench {
             .iter()
             .filter(|c| only.is_none_or(|o| o == *c) && !result.hidden.contains(c))
             .collect();
+        let yours = known(&db, term, vec![])?.outlines;
         for course in &reading {
             let problems = self.sites.failing.get(*course).cloned().unwrap_or_default();
             let failed = |part: Part| problems.iter().any(|t| t.part == part);
-            let (mut found, mut from_outline) = (0, 0);
+            let several = self.sites.several.get(*course).cloned().unwrap_or_default();
+            let yours = yours
+                .get(*course)
+                .filter(|id| several.iter().any(|o| o.id == **id))
+                .cloned();
+            let outline = if failed(Part::Outline) {
+                OutlineState::Unknown
+            } else if self.sites.no_outline.contains(course) {
+                OutlineState::Missing
+            } else if self.sites.no_dates.contains(course) {
+                OutlineState::NoDates
+            } else if !several.is_empty() && yours.is_none() {
+                OutlineState::Several(several.len())
+            } else {
+                OutlineState::Read { found: 0, undated: 0 }
+            };
+            let in_it = |i: &Item| i.outline.is_none() || i.outline == yours;
+            let mut found = 0;
             for item in self.sites.items.iter().filter(|i| i.course == **course) {
                 let d = item.deadline();
                 match d.source {
-                    Source::Outline if !failed(Part::Outline) => {
-                        from_outline += 1;
+                    Source::Outline if matches!(outline, OutlineState::Read { .. }) && in_it(item) => {
                         result.outlines.push(d)
                     }
                     Source::Crowdmark if !failed(Part::Crowdmark) => result.deadlines.push(d),
@@ -182,14 +212,9 @@ impl Bench {
                 course: course.to_string(),
                 on_learn: courses::OnLearn::Open,
                 found,
-                outline: if failed(Part::Outline) {
-                    OutlineState::Unknown
-                } else {
-                    OutlineState::Read {
-                        found: from_outline,
-                        undated: 0,
-                    }
-                },
+                outline,
+                outlines: several,
+                yours,
                 mentions: self.sites.lines.get(*course).cloned().unwrap_or_default(),
                 problems,
             });
@@ -266,6 +291,11 @@ impl Bench {
                     &read::<String>(&args["kind"])?,
                     read(&args["section"])?,
                 )?;
+                json!(read_saved(&db)?)
+            }
+            "choose_outline" => {
+                let db = db()?;
+                set_outline(&db, &read::<String>(&args["course"])?, read(&args["outline"])?)?;
                 json!(read_saved(&db)?)
             }
             "include_crowdmark" => json!(store::set_setting(
@@ -645,10 +675,6 @@ mod random {
                     .filter(|((_, s), _)| Some(*s) != failed)
                     .map(|(k, v)| (*k, v.clone()))
                     .collect();
-                // An outline is one page, so what it no longer has is gone.
-                if failed != Some(1) {
-                    got.retain(|(_, s), _| *s != 1);
-                }
                 got.extend(fresh.clone());
                 let after = entries(&mut bench);
                 for (t, title) in TITLES.iter().enumerate() {
@@ -661,6 +687,19 @@ mod random {
                             brief(&now)
                         )
                     };
+                    // Nothing disappears without a word.
+                    let was = of(&before, title);
+                    assert!(was.is_empty() || !now.is_empty(), "{}", say("it is gone"));
+                    let left = |e: &&Value| e["unlisted"] == true && e["done"] == false;
+                    if was.iter().any(|e| e["unlisted"] == false) && now.iter().all(left) {
+                        let updates = checked["checked"]["saved"]["updates"].as_array().unwrap();
+                        let gone = |u: &Value| u["title"] == *title && u["detail"] == "Not listed";
+                        assert!(
+                            updates.iter().any(gone),
+                            "{}",
+                            say("its site dropped it, and nothing says so")
+                        );
+                    }
                     // Whatever is another date than before is told.
                     for e in &now {
                         let was = of(&before, title);

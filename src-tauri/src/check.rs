@@ -18,7 +18,7 @@ use crate::courses::{add_crowdmark, combine, hidden, Choices, Course, CourseList
 use crate::crowdmark::{self, Enrolled};
 use crate::grades::Grade;
 use crate::learn::{Announcement, Course as Unit, Learn, PdfTopic};
-use crate::lessons::Meeting;
+use crate::lessons::{Meeting, Sections};
 use crate::odyssey;
 use crate::outline_site::{self, Listed};
 use crate::own::Line;
@@ -69,8 +69,8 @@ pub enum OutlineState {
     NoDates,
     /// Not on the outline site.
     Missing,
-    /// Sections of the course have different outlines, this many, and nothing
-    /// says which is the student's. None was read.
+    /// Sections of the course have different outlines, this many, and you have
+    /// not said yet which is yours. None was read.
     Several(usize),
     /// It could not be checked. The reason is among the problems.
     Unknown,
@@ -84,6 +84,12 @@ pub struct CourseReport {
     /// there are problems too.
     pub found: usize,
     pub outline: OutlineState,
+    /// All of them, if its sections have different ones.
+    #[serde(default)]
+    pub outlines: Vec<outline_site::Choice>,
+    /// The one of these that you had chosen.
+    #[serde(default)]
+    pub yours: Option<String>,
     /// Lines of the outline with a date that this app could not place.
     pub mentions: Vec<String>,
     pub problems: Vec<Trouble>,
@@ -118,7 +124,13 @@ pub struct PdfRead {
     pub changed: Option<DateTime<Utc>>,
     pub lines: Vec<String>,
     pub unreadable: bool,
+    /// Which reader found the lines.
+    #[serde(default)]
+    pub reader: u32,
 }
+
+/// Goes up when more is found in a PDF, so that each is read once more.
+pub const READER: u32 = 1;
 
 /// What earlier checks found, to ask for less.
 #[derive(Debug, Default)]
@@ -128,6 +140,9 @@ pub struct Known {
     /// Course and folder of what is handed in.
     pub submitted: BTreeSet<(String, String)>,
     pub files: BTreeMap<String, Vec<PdfRead>>,
+    /// The outline that you chose, by course.
+    pub outlines: BTreeMap<String, String>,
+    pub sections: Sections,
 }
 
 /// The sites to read. All but LEARN are extra.
@@ -353,6 +368,11 @@ pub async fn check(
         }),
         None => {}
     }
+    for d in &mut deadlines {
+        // A site for every semester has the dates of the next one, too.
+        let of_term = courses.iter().any(|c| c.code == d.course && c.term.is_some());
+        d.take_out_old(term, of_term);
+    }
     if let Some((access, base)) = sites.odyssey {
         let exams = odyssey::read(access, base).await;
         on(Progress::Rest {
@@ -463,10 +483,13 @@ async fn extras(
                 let start = term.first() - Days::new(30);
                 let day = |a: &Announcement| a.at.with_timezone(&Toronto).date_naive();
                 let lines = found.iter().filter(|a| day(a) >= start).flat_map(|a| {
-                    let from = format!("Announcement, {}", day(a).format("%b %-d"));
-                    let text = format!("{}\n{}", a.title, a.text);
-                    let lines = dated::lines(&text, term).into_iter();
-                    lines.map(move |l| Line::new(l, &from)).collect::<Vec<_>>()
+                    let posted = day(a);
+                    let from = format!("Announcement, {}", posted.format("%b %-d"));
+                    let line = move |text| Line {
+                        posted: Some(posted),
+                        ..Line::new(text, &from)
+                    };
+                    dated::post(&a.title, &a.text, posted, term).into_iter().map(line)
                 });
                 all.posts.get_or_insert_default().extend(lines);
             }
@@ -537,22 +560,30 @@ async fn open_pdfs(
     stopped: &OnceLock<Problem>,
 ) -> BTreeMap<String, Vec<PdfRead>> {
     let mut files: BTreeMap<String, Vec<PdfRead>> = BTreeMap::new();
-    let mut new = vec![];
+    let (mut new, mut again) = (vec![], vec![]);
     for (course, pdfs) in listed {
         let before = known.files.get(&course);
         let have = files.entry(course.clone()).or_default();
         for (unit, pdf) in pdfs {
             let same = |f: &&PdfRead| f.id == pdf.id && f.changed == pdf.changed;
             match before.and_then(|b| b.iter().find(same)) {
-                Some(read) => have.push(PdfRead {
-                    title: pdf.title,
-                    ..read.clone()
-                }),
+                Some(read) => {
+                    have.push(PdfRead {
+                        title: pdf.title.clone(),
+                        ..read.clone()
+                    });
+                    if read.reader < READER && !read.unreadable {
+                        again.push((course.clone(), unit, pdf));
+                    }
+                }
                 None => new.push((course.clone(), unit, pdf)),
             }
         }
     }
-    new.sort_by_key(|(_, _, pdf)| std::cmp::Reverse(pdf.changed));
+    for all in [&mut new, &mut again] {
+        all.sort_by_key(|(_, _, pdf)| std::cmp::Reverse(pdf.changed));
+    }
+    new.extend(again);
     new.truncate(PDFS);
     let requests: Vec<_> = new
         .into_iter()
@@ -566,12 +597,14 @@ async fn open_pdfs(
                     // Tried again at the next check.
                     Err(_) => return None,
                 };
+                let lines = text.as_ref().map(|t| dated::lines(&pdf.title, t, term));
                 let read = PdfRead {
                     id: pdf.id,
                     title: pdf.title,
                     changed: pdf.changed,
                     unreadable: text.is_none(),
-                    lines: text.map(|t| dated::lines(&t, term)).unwrap_or_default(),
+                    lines: lines.unwrap_or_default(),
+                    reader: READER,
                 };
                 Some((course, read))
             }
@@ -580,7 +613,13 @@ async fn open_pdfs(
         .collect();
     let read: Vec<_> = stream::iter(requests).buffered(AT_ONCE).collect().await;
     for (course, read) in read.into_iter().flatten() {
-        files.entry(course).or_default().push(read);
+        let have = files.entry(course).or_default();
+        match have.iter_mut().find(|f| f.id == read.id) {
+            // What it said once still counts if it can't be opened any more.
+            Some(before) if read.unreadable => before.reader = READER,
+            Some(before) => *before = read,
+            None => have.push(read),
+        }
     }
     for all in files.values_mut() {
         all.sort_by_key(|f| std::cmp::Reverse((f.changed, f.id)));
@@ -622,11 +661,18 @@ async fn check_course(
         OutlineState::Missing
     };
     let (access, base) = sites.outline;
-    let mut listed = vec![];
+    let (mut listed, mut choices, mut yours) = (vec![], vec![], None);
     if !no_outline_site {
         match outlines_of(sites, course).await {
-            Ok(found) if found.len() > 1 && course.outlines.is_empty() => {
-                outline = OutlineState::Several(found.len());
+            Ok(mut found) if found.len() > 1 && course.outlines.is_empty() => {
+                choices = outline_site::choices(&found);
+                let chosen = known.outlines.get(&course.code);
+                found.retain(|l| l.path.is_some() && l.path.as_ref() == chosen);
+                match found.first() {
+                    Some(one) => yours = one.path.clone(),
+                    None => outline = OutlineState::Several(choices.len()),
+                }
+                listed = found;
             }
             Ok(found) => listed = found,
             Err(problem) => {
@@ -638,9 +684,10 @@ async fn check_course(
             }
         }
     }
+    let sections = known.sections.get(&course.code).cloned().unwrap_or_default();
     for listed in &listed {
         let Some(path) = &listed.path else { continue };
-        match outline_site::read(access, base, path, listed.term).await {
+        match outline_site::read(access, base, path, listed.term, &sections).await {
             Ok(Some(read)) => {
                 let items = read.items.into_iter();
                 from_outline.extend(items.map(|d| Deadline {
@@ -680,6 +727,8 @@ async fn check_course(
         on_learn: course.on_learn(),
         found: found.len(),
         outline,
+        outlines: choices,
+        yours,
         mentions,
         problems,
     };
@@ -890,6 +939,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_date_of_another_semester_is_only_words() {
+        let server = server(|path| {
+            let folders = |due: &[(&str, &str)]| {
+                let folder = |(i, (name, due)): (usize, &(&str, &str))| {
+                    format!(
+                        r#"{{"Id":{i},"Name":"{name}","IsHidden":false,"DueDate":"{due}T04:59:00Z","Availability":null}}"#
+                    )
+                };
+                format!("[{}]", due.iter().enumerate().map(folder).collect::<Vec<_>>().join(","))
+            };
+            let body = match path {
+                p if p.contains("/myenrollments/") => enrolments(&[
+                    enrolment(11, "CS 136 - Winter 2027", OPEN),
+                    // For every semester.
+                    enrolment(12, "WKRPT 100", OPEN),
+                ]),
+                p if p.contains("/11/dropbox/") && !p.contains("/submissions/") => {
+                    folders(&[("A1", "2026-01-20"), ("A2", "2027-02-10"), ("A3", "2027-05-10")])
+                }
+                p if p.contains("/12/dropbox/") && !p.contains("/submissions/") => {
+                    folders(&[("Report 1", "2026-05-10"), ("Report 2", "2027-05-10")])
+                }
+                _ => return None,
+            };
+            Some(response("200 OK", "", &body))
+        });
+        let c = run(&server, &[]).await.unwrap();
+        let shown: Vec<_> = c
+            .deadlines
+            .iter()
+            .map(|d| (d.title.as_str(), d.due_at.is_some(), d.date_text.as_deref()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("A1", false, Some("LEARN: Jan 19, 2026")),
+                ("A2", true, None),
+                ("A3", false, Some("LEARN: May 10, 2027")),
+                ("Report 1", false, Some("LEARN: May 10, 2026")),
+                ("Report 2", true, None),
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn a_course_that_is_not_open_yet_still_gives_its_outline() {
         let early = server(|path| {
             assert!(!path.contains("/dropbox/") && !path.contains("/quizzes/"), "{path}");
@@ -1058,6 +1152,97 @@ mod tests {
         );
         assert_eq!(c.courses[0].found, 1, "LEARN is still read for these courses");
         assert!(c.hidden.is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_outline_that_you_chose_is_read() {
+        let outlines = TestServer::start(|path| {
+            let row = |url: &str, section: &str, who: &str| {
+                format!(
+                    r#"{{"term":"1271","courses":"CS 136","title":"T","url":"/viewer/view/{url}","sections":"{section}","instructors":["{who}"]}}"#
+                )
+            };
+            let body = match path {
+                "/viewer/api/search/?q=CS%20136" => {
+                    format!("[{},{}]", row("a1", "001", "Made Up"), row("a2", "002", "Some One"))
+                }
+                p if p.starts_with("/viewer/api/search/") => "[]".to_owned(),
+                "/viewer/view/a2" => include_str!("../../fixtures/outline.html").replace("Fall 2026", "Winter 2027"),
+                other => panic!("{other} should not be opened"),
+            };
+            response("200 OK", "", &body)
+        });
+        let server = server(|_| None);
+        let (outline, outline_base) = client(&outlines);
+        let sites = Sites {
+            learn: &learn_at(&server),
+            outline: (&outline, &outline_base),
+            crowdmark: None,
+            odyssey: None,
+        };
+        let read = async |chosen: Option<&str>| {
+            let known = Known {
+                outlines: chosen.map(|id| ("CS 136".into(), id.into())).into_iter().collect(),
+                ..Known::default()
+            };
+            let c = check(&sites, winter(), &Choices::new(), &known, now(), |_| ())
+                .await
+                .unwrap();
+            let report = c.courses.into_iter().next().unwrap();
+            let labels: Vec<_> = report.outlines.into_iter().map(|o| o.label).collect();
+            assert_eq!(labels, ["Section 001, Made Up", "Section 002, Some One"]);
+            (report.outline, c.outlines.len(), report.yours)
+        };
+        assert_eq!(read(None).await, (OutlineState::Several(2), 0, None));
+        let items = OutlineState::Read { found: 5, undated: 5 };
+        let second = Some("/viewer/view/a2");
+        assert_eq!(read(second).await, (items, 5, second.map(str::to_owned)));
+        // The one that was chosen is gone, so it is asked again.
+        assert_eq!(read(Some("/viewer/view/a9")).await, (OutlineState::Several(2), 0, None));
+    }
+
+    #[tokio::test]
+    async fn a_day_for_each_section_is_that_of_yours() {
+        let outlines = TestServer::start(|path| {
+            let body = match path {
+                "/viewer/api/search/?q=" => {
+                    r#"[{"term":"1271","courses":"CS 136","title":"Invented","url":"/viewer/view/a1"}]"#
+                }
+                "/viewer/view/a1" => {
+                    r#"<span class="outline-courses">CS 136</span><span class="outline-term">Winter 2027</span>
+                    <table><tr><th>Course<th>Meet Days<th>Meet Time</tr>
+                    <tr><td>CS 136 001 [LEC]<td>Tue, Thu Jan 6 - Apr 6<td>09:30AM - 10:20AM</tr>
+                    <tr><td>CS 136 002 [LEC]<td>Tue, Thu Jan 6 - Apr 6<td>11:30AM - 12:20PM</tr></table>
+                    <table><tr><th>Component<th>Section 001 due<th>Section 002 due<th>Weight</tr>
+                    <tr><td>Quiz 1<td>Feb 9<td>Feb 11<td>10</tr></table>"#
+                }
+                _ => "[]",
+            };
+            response("200 OK", "", body)
+        });
+        let server = server(|_| None);
+        let (outline, outline_base) = client(&outlines);
+        let sites = Sites {
+            learn: &learn_at(&server),
+            outline: (&outline, &outline_base),
+            crowdmark: None,
+            odyssey: None,
+        };
+        let read = async |section: Option<&str>| {
+            let kinds = section.map(|s| ("LEC".to_owned(), s.to_owned())).into_iter().collect();
+            let known = Known {
+                sections: [("CS 136".to_owned(), kinds)].into(),
+                ..Known::default()
+            };
+            let c = check(&sites, winter(), &Choices::new(), &known, now(), |_| ())
+                .await
+                .unwrap();
+            let quiz = c.outlines.into_iter().find(|d| d.title == "Quiz 1").unwrap();
+            (quiz.due_at.map(|t| t.date_naive().to_string()), quiz.date_text)
+        };
+        let words = "Section 001 due: Feb 9\nSection 002 due: Feb 11";
+        assert_eq!(read(None).await, (None, Some(words.into())));
+        assert_eq!(read(Some("002")).await, (Some("2027-02-11".into()), None));
     }
 
     #[tokio::test]
@@ -1308,17 +1493,23 @@ mod tests {
                     {"Id":1,"Title":"Quiz 2 is on February 9","CreatedDate":"2027-02-01T15:00:00Z","StartDate":null,
                      "Body":{"Text":"","Html":"<p>Bring a pencil.</p><p>A3 is now due February 5 at 5pm.</p>"}},
                     {"Id":2,"Title":"Old","CreatedDate":"2025-02-01T15:00:00Z","StartDate":null,
-                     "Body":{"Text":"Quiz 1 is on February 3.","Html":""}}]"#,
+                     "Body":{"Text":"Quiz 1 is on February 3.","Html":""}},
+                    {"Id":3,"Title":"Assignment 3 extended","CreatedDate":"2027-02-03T03:30:00Z","StartDate":null,
+                     "Body":{"Text":"The new date is Friday.","Html":""}}]"#,
                 )
             })
         });
         let c = run_knowing(&server, &Known::default()).await;
-        let from = "Announcement, Feb 1";
+        let line = |text: &str, day: &str| Line {
+            posted: Some(format!("2027-02-0{day}").parse().unwrap()),
+            ..Line::new(text, format!("Announcement, Feb {day}"))
+        };
         assert_eq!(
             c.posts["CS 136"],
             [
-                Line::new("Quiz 2 is on February 9", from),
-                Line::new("A3 is now due February 5 at 5pm.", from)
+                line("Quiz 2 is on February 9", "1"),
+                line("A3 is now due February 5 at 5pm.", "1"),
+                line("Assignment 3 extended: The new date is Friday.", "2"),
             ]
         );
     }
@@ -1387,6 +1578,18 @@ mod tests {
         files.get_mut("CS 136").unwrap()[3].changed = None;
         let c = run_knowing(&server, &known(files)).await;
         assert_eq!((asked.try_iter().count(), c.files["CS 136"].len()), (1, 20));
+        // So are those that an earlier version read, after the new ones.
+        let mut files = c.files;
+        let all = files.get_mut("CS 136").unwrap();
+        all.iter_mut().for_each(|f| f.reader = 0);
+        all.retain(|f| f.id != 1);
+        let c = run_knowing(&server, &known(files)).await;
+        let mut ids: Vec<u64> = asked.try_iter().collect();
+        ids.sort();
+        let newest: Vec<u64> = std::iter::once(1).chain(7..=20).collect();
+        assert_eq!((ids, c.files["CS 136"].len()), (newest, 20));
+        let c = run_knowing(&server, &known(c.files)).await;
+        assert_eq!((asked.try_iter().count(), c.files["CS 136"].len()), (5, 20));
     }
 
     #[tokio::test]

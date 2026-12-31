@@ -28,7 +28,8 @@ type Planner = {
   change: (e: Entry, action: Action, text: string) => Promise<boolean>;
   add: (item: New) => Promise<boolean>;
   checking: Checking | null;
-  check: () => Promise<void>;
+  /** Reads the sites, for every course or only one. */
+  check: (only?: string) => Promise<void>;
   signIn: (site: Site) => Promise<void>;
   signingIn: Site | null;
   /** Where you signed in since the last check. */
@@ -121,11 +122,11 @@ export function Provider({
   }, [toast]);
 
   const checks = useRef(0);
-  const check = async () => {
+  const check = async (only?: string) => {
     const mine = ++checks.current;
     setChecking({ all: [], read: [] });
     try {
-      setSaved((await api.check(false)).saved);
+      setSaved((await api.check(false, only)).saved);
     } catch (e) {
       // Another check goes on instead.
       if (mine !== checks.current) return;
@@ -135,7 +136,7 @@ export function Provider({
       await api.saved().then(setSaved, () => {});
     }
     setChecking(null);
-    setSignedIn([]);
+    if (!only) setSignedIn([]);
   };
   const signIn = async (site: Site) => {
     if (signingIn) return;
@@ -266,10 +267,16 @@ export const useEntries = () => {
   const { saved } = usePlanner();
   return useMemo(() => {
     const at = (e: Entry) => `${e.when!.day} ${e.when!.time ?? "99"}`;
+    const inOrder = (a: Entry, b: Entry) => (at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0);
     const here = saved.entries.filter((e) => !e.gone);
     return {
-      dated: here.filter((e) => e.when).sort((a, b) => (at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0)),
+      dated: here.filter((e) => e.when).sort(inOrder),
       undated: here.filter((e) => !e.when && !e.done),
+      /** Everything at the time that counts, which may be when it closes. */
+      timed: here
+        .map((e) => (e.closing ? { ...e, when: e.closes } : e))
+        .filter((e) => e.when)
+        .sort(inOrder),
     };
   }, [saved]);
 };

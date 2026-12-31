@@ -9,6 +9,7 @@ fn main() {
         "add",
         "undo",
         "choose_section",
+        "choose_outline",
         "open_site",
         "sign_in",
         "show_sign_in",

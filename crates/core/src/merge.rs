@@ -7,7 +7,7 @@ use chrono_tz::America::Toronto;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-use crate::types::{Deadline, Source};
+use crate::types::{split_old_date, Deadline, Source};
 
 /// A date that one source gave.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -114,10 +114,11 @@ pub fn reconcile(saved: &[Merged], fresh: &[Merged]) -> Vec<Update> {
             continue;
         }
         let f = fresh.iter().position(|m| key(&m.deadline) == k).unwrap();
+        // The outline's IDs are its names, so there it is only written in another way.
         let shares_source = fresh[f]
             .sources
             .iter()
-            .any(|(a, _)| saved[i].sources.iter().any(|(b, _)| a == b));
+            .any(|(a, _)| *a != Source::Outline && saved[i].sources.iter().any(|(b, _)| a == b));
         if before[f].is_empty() && !shares_source {
             before[f].push(i);
         }
@@ -174,11 +175,15 @@ fn carry_over(saved: &Merged, mut fresh: Merged, all_fresh: &[Merged]) -> Merged
         deadline.title = saved.deadline.title.clone();
     }
     let mut sources = fresh.sources;
-    sources.extend(missing);
     deadline.weight = deadline.weight.or_else(|| saved.deadline.weight.clone());
     deadline.closes_at = deadline.closes_at.or(saved.deadline.closes_at);
-    deadline.date_text = deadline.date_text.or_else(|| saved.deadline.date_text.clone());
+    let site_read = |site: &str| sources.iter().any(|(s, _)| s.site() == site);
+    let words = saved.deadline.date_text.iter().flat_map(|t| t.lines());
+    let words = words.filter(|l| split_old_date(l).is_none_or(|(site, _)| !site_read(site)));
+    let words = words.collect::<Vec<_>>().join("\n");
+    deadline.date_text = deadline.date_text.or(Some(words).filter(|w| !w.is_empty()));
     deadline.sitting = deadline.sitting.or_else(|| saved.deadline.sitting.clone());
+    sources.extend(missing);
     build(deadline, sources, dates)
 }
 
@@ -212,7 +217,9 @@ fn combine(items: Vec<Deadline>) -> Merged {
     let dates = items.iter().filter_map(source_date).collect();
     let weight = items.iter().find_map(|d| d.weight.clone());
     let closes_at = items.iter().find_map(|d| d.closes_at);
-    let date_text = items.iter().find_map(|d| d.date_text.clone());
+    let mut words: Vec<&str> = items.iter().filter_map(|d| d.date_text.as_deref()).collect();
+    words.dedup();
+    let date_text = (!words.is_empty()).then(|| words.join("\n"));
     let sitting = items.iter().find_map(|d| d.sitting.clone());
     let submitted = items.iter().any(|d| d.submitted);
     let first = items.into_iter().next().expect("combine needs an item");
@@ -622,6 +629,31 @@ mod tests {
         assert_eq!(
             diff(&[], &fresh),
             [Change::New(fresh[0].clone()), Change::DateNeeded(fresh[1].clone())]
+        );
+    }
+
+    #[test]
+    fn an_old_date_goes_once_its_site_has_a_new_one() {
+        let old = Deadline {
+            due_at: None,
+            date_text: Some("LEARN: Feb 3, 2026".into()),
+            ..learn("1", "Essay", FEB3_LATE)
+        };
+        let week = Deadline {
+            date_text: Some("Week 5".into()),
+            ..outline("o", "Essay", None)
+        };
+        let saved = merge(vec![old], vec![week]);
+        assert_eq!(
+            saved[0].deadline.date_text.as_deref(),
+            Some("LEARN: Feb 3, 2026\nWeek 5")
+        );
+        // The outline can't be read this time.
+        let fresh = merge(vec![learn("1", "Essay", FEB3_LATE)], vec![]);
+        let after = reconcile(&saved, &fresh).remove(0).after.deadline;
+        assert_eq!(
+            (after.due_at, after.date_text.as_deref()),
+            (at(FEB3_LATE), Some("Week 5"))
         );
     }
 

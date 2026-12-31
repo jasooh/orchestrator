@@ -24,6 +24,8 @@ export type Item = {
   room?: string;
   seat?: string;
   submitted?: boolean;
+  /** Which of several outlines it is in. */
+  outline?: string;
 };
 type Trouble = { part: string; problem: string };
 export type Sites = {
@@ -31,11 +33,14 @@ export type Sites = {
   names?: Record<string, string>;
   items: Item[];
   lines?: Record<string, string[]>;
+  no_outline?: string[];
+  no_dates?: string[];
+  several?: Record<string, { id: string; label: string }[]>;
   problems?: Trouble[];
   failing?: Record<string, Trouble[]>;
   newer?: string;
   grades?: Partial<Grade>[];
-  posts?: Record<string, { text: string; from: string }[]>;
+  posts?: Record<string, { text: string; from: string; posted?: string }[]>;
   files?: Record<string, { id: number; title: string; changed: null; lines: string[]; unreadable: boolean }[]>;
   meetings?: Record<
     string,
@@ -49,6 +54,9 @@ export function on(text: string): When {
     [time, until] = times.split("-");
   return { day: `2027-${day}`, ...(time && { time }), ...(until && { until }) };
 }
+
+/** Something announced on February 2. */
+export const post = (text: string) => ({ text, from: "Announcement, Feb 2", posted: "2027-02-02" });
 
 export async function startBench() {
   const child = spawn("cargo", ["test", "--quiet", "-p", "planner", "--lib", "bench::bench", "--", "--ignored", "--nocapture"], {
@@ -253,6 +261,64 @@ export const semester = (): Sites => ({
     "STAT 231": [{ section: "001", kind: "LEC", days: [1, 3, 5], dates: every, from: "11:30", until: "12:20", room: "STC 1012" }],
   },
 });
+
+/** The same one with a missing outline, one without dates, and two of MATH 239. */
+export const outlined = (): Sites => {
+  const s = semester();
+  const outline = (n: number) => `/viewer/view/a${n}`;
+  return {
+    ...s,
+    no_outline: ["CS 241"],
+    no_dates: ["PHYS 121"],
+    several: {
+      "MATH 239": [
+        { id: outline(1), label: "Section 001, Made Up" },
+        { id: outline(2), label: "Section 002, Some One" },
+      ],
+    },
+    items: [
+      ...s.items,
+      { source: "Outline", course: "MATH 239", title: "Assignment 6", when: on("02-08"), outline: outline(1) },
+      { source: "Outline", course: "MATH 239", title: "Assignment 7", when: on("02-09"), outline: outline(2) },
+    ],
+  };
+};
+
+/** The same one with days in doubt, and pages that still have the dates of last year. */
+export const doubtful = (): Sites => {
+  const s = semester();
+  const old = (course: string, title: string, day: string): Item => ({
+    source: "LearnDropbox",
+    course,
+    title,
+    when: { day: `2026-${day}`, time: "23:59" },
+  });
+  return {
+    ...s,
+    items: [
+      ...s.items,
+      old("CS 241", "Assignment 4", "02-09"),
+      ...["Lab 3", "Lab 4", "Lab 5", "Lab 6"].map((lab) => old("PHYS 121", lab, "02-10")),
+      {
+        source: "Outline",
+        course: "MATH 239",
+        title: "Project",
+        says: "Section 001 due: Mar 2, 5 pm\nSection 002 due: Mar 4, 5 pm",
+      },
+      { source: "Outline", course: "PHYS 121", title: "Midterm", test: true, when: on("03-02"), says: "Mar 2 at 7:00", worth: "20%" },
+    ],
+  };
+};
+
+/** The same one with something that only closes, and something late that is still taken. */
+export const closing = (): Sites => {
+  const s = semester();
+  const items: Item[] = [
+    { source: "LearnDropbox", course: "PHYS 121", title: "Reflection", closes: on("02-05 23:59"), worth: "5%" },
+    { source: "LearnDropbox", course: "STAT 231", title: "Response", when: on("02-03 23:59"), closes: on("02-06 17:00") },
+  ];
+  return { ...s, items: [...s.items, ...items] };
+};
 
 /** The same one a day before: a date, a room and a mark are still to come. */
 export const dayBefore = (): Sites => {

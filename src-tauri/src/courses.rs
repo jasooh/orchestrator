@@ -315,6 +315,7 @@ pub(crate) mod tests {
             title: "Made Up".into(),
             term: term(at),
             path: Some("/viewer/view/a".into()),
+            label: String::new(),
         }
     }
 

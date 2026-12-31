@@ -1,17 +1,36 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { problems, siteNames, type Entry, type Part, type Source, type Update } from "../api.ts";
 import { api } from "../api.ts";
 import { Button } from "../components/ui/button.tsx";
 import { Slider } from "../components/ui/slider.tsx";
 import { full, monthDay, near, over, short, since } from "../dates.ts";
-import { siteName } from "../parts/Item.tsx";
 import { Add } from "../parts/Add.tsx";
+import { ChooseOutline } from "../parts/Outline.tsx";
 import { phone } from "../phone.ts";
 import { Figure, Heading, Screen, ToCalendar, ToSettings } from "../parts/Shell.tsx";
 import { SignIn } from "../parts/SignIn.tsx";
 import { Name } from "../parts/Tick.tsx";
 import { useEntries, usePlanner } from "../state.tsx";
-import { none, percent, questions, sameTime, twoDates, updateText, weight, worth } from "../words.ts";
+import {
+  changes,
+  choices,
+  closes,
+  exact,
+  none,
+  NOT_LISTED,
+  offered,
+  oldNotes,
+  outlineNotes,
+  percent,
+  questions,
+  sameTime,
+  siteName,
+  told,
+  twoDates,
+  updateText,
+  whole,
+  worth,
+} from "../words.ts";
 
 const partNames: Partial<Record<Part, string>> = {
   Submissions: "Submissions",
@@ -23,7 +42,7 @@ const FEW = 6;
 
 export const School = () => {
   const { saved, now, checking, check, signingIn, at } = usePlanner();
-  const next = useEntries().dated.find((e) => !e.done && !over(e.when!, now) && e.when!.day >= now.day);
+  const next = useEntries().timed.find((e) => !e.done && !over(e.when!, now) && e.when!.day >= now.day);
   useEffect(() => document.querySelector(`main [aria-label="${at}"]`)?.scrollIntoView(), []);
   const [picked, pick] = useState<string | null>(null);
   const course = saved.courses.find((c) => c === picked) ?? saved.courses.find((c) => saved.standings[c]) ?? saved.courses[0];
@@ -152,9 +171,9 @@ const Deleted = () => {
 
 const GradeRow = ({ course, on, press }: { course: string; on: boolean; press: () => void }) => {
   const { saved, now } = usePlanner();
-  const { dated } = useEntries();
+  const { timed } = useEntries();
   const aim = saved.standings[course];
-  const next = dated.find((e) => e.course === course && !e.done && !over(e.when!, now));
+  const next = timed.find((e) => e.course === course && !e.done && !over(e.when!, now));
   const day = next && (next.when!.day === now.day ? "today" : short(next.when!.day, now.day));
   if (phone)
     return (
@@ -192,12 +211,20 @@ const GradeRow = ({ course, on, press }: { course: string; on: boolean; press: (
   );
 };
 
+/** Its site, if its words don't start with that. */
+const from = (e: Entry) => {
+  const site = siteName(e.from ?? "Outline");
+  return !e.need!.says?.startsWith(`${site}: `) && site;
+};
+
 /** What has no date, and what has two. */
 const Questions = () => {
   const { saved, now, change, edit } = usePlanner();
   const { dated, undated } = useEntries();
   const missing = questions(undated, saved.sources),
-    two = dated.filter(twoDates);
+    two = dated.filter((e) => twoDates(e, now)),
+    changed = dated.filter((e) => changes(e, now));
+  const days = (e: Entry) => offered(e, saved.span?.last).slice(0, 5);
   return (
     <>
       {missing.length > 0 && (
@@ -210,16 +237,22 @@ const Questions = () => {
             >
               <div className="min-w-0 flex-1 leading-[1.4]">
                 <span className="font-semibold">{e.title || e.course}</span>{" "}
-                <span className="text-mid">{[e.title && e.course, siteName(e.from ?? "Outline")].filter(Boolean).join(", ")}</span>
+                <span className="text-mid">{[e.title && e.course, from(e), e.unlisted && NOT_LISTED].filter(Boolean).join(", ")}</span>
+                {e.closes && (
+                  <p className="words text-[14px] text-mid">
+                    {over(e.closes, now) ? "Closed" : "Closes"} {full(e.closes, now.day)}
+                  </p>
+                )}
                 {e.need!.says && <p className="words text-[14px] text-mid">{e.need!.says}</p>}
+                <Announced entry={e} />
                 <div className="mt-2 flex flex-wrap items-center gap-2 phone:min-h-11">
-                  {e.need!.days.slice(0, 5).map((d) => (
+                  {days(e).map((d) => (
                     <button
-                      key={d.day}
+                      key={full(d, now.day)}
                       type="button"
                       className="h-8 rounded border border-edge px-2.5 phone:h-11 text-[14px] font-semibold hover:border-ink"
                       onClick={() => {
-                        const when = { day: d.day, time: d.time };
+                        const when = { day: d.day, time: d.time, until: d.until };
                         // A sentence needs a name first.
                         if (!e.title) return edit(e.id, when);
                         void change(e, { date: { when, ...(e.need!.line && { title: e.title }) } }, `${e.title}: ${full(d, now.day)}`);
@@ -229,16 +262,18 @@ const Questions = () => {
                     </button>
                   ))}
                   <button type="button" className="link reach mr-1 text-[14px]" onClick={() => edit(e.id)}>
-                    {e.need!.days.length ? "Other date" : "Add date"}
+                    {days(e).length ? "Other date" : "Add date"}
                   </button>
                 </div>
               </div>
               <button
                 type="button"
                 className="link reach text-[14px]"
-                onClick={() => void change(e, "delete", `${e.title || "Question"} removed`)}
+                onClick={() =>
+                  void (e.need!.line ? change(e, "delete", "Question removed") : change(e, { later: true }, `${e.title}: no date yet`))
+                }
               >
-                {e.need!.line ? "Not a deadline" : "Remove"}
+                {e.need!.line ? "Not a deadline" : "No date yet"}
               </button>
             </div>
           ))}
@@ -252,39 +287,75 @@ const Questions = () => {
           ))}
         </section>
       )}
+      {changed.length > 0 && (
+        <section aria-label="Changes" className="mt-6">
+          <h2 className="head mb-2">Changes</h2>
+          {changed.map((e) => (
+            <Changed key={e.id} entry={e} />
+          ))}
+        </section>
+      )}
     </>
   );
 };
 
+/** The words of what was announced about it. */
+const Announced = ({ entry: e, from = true }: { entry: Entry; from?: boolean }) => {
+  const { now } = usePlanner();
+  return told(e, now).map((t) => (
+    <p key={t.says} className="words text-[14px] text-mid">
+      {t.says}
+      {from && <span className="block">{t.from}</span>}
+    </p>
+  ));
+};
+
 const Two = ({ entry: e }: { entry: Entry }) => {
   const { now, change } = usePlanner();
-  const clash = e.clash.length > 0;
-  const button = "min-h-11 rounded border border-edge px-3 py-1 text-left leading-[1.3] hover:border-ink phone:flex-1";
   return (
     <div className="flex items-center gap-4 border-t border-line py-2.5 phone:flex-wrap phone:gap-2">
       <div className="min-w-0 flex-1 leading-[1.4] phone:basis-full">
         <Name entry={e} className="block" />
         <span className="text-[14px] text-mid">{e.course}</span>
+        <Announced entry={e} from={false} />
       </div>
-      {clash && (
-        <button type="button" className={button} onClick={() => void change(e, "keep", `${e.title}: ${full(e.when!, now.day)}`)}>
-          <span className="block font-semibold">{full(e.when!, now.day)}</span>
-          <span className="text-[14px] text-mid">Yours</span>
-        </button>
-      )}
-      {(clash ? e.clash : e.two).map((s) => (
+      {choices(e, now).map((c) => (
         <button
-          key={s.from}
+          key={`${c.from} ${c.text}`}
           type="button"
-          className={button}
-          onClick={() =>
-            void change(e, clash ? { use: s.when } : { date: { when: s.when, settle: true } }, `${e.title}: ${full(s.when, now.day)}`)
-          }
+          className="min-h-11 rounded border border-edge px-3 py-1 text-left leading-[1.3] hover:border-ink phone:flex-1"
+          onClick={() => void change(e, c.action, `${e.title}: ${c.text}`)}
         >
-          <span className="block font-semibold">{full(s.when, now.day)}</span>
-          <span className="text-[14px] text-mid">{siteName(s.from)}</span>
+          <span className="block font-semibold">{c.text}</span>
+          <span className="text-[14px] text-mid">{c.from}</span>
         </button>
       ))}
+    </div>
+  );
+};
+
+const Changed = ({ entry: e }: { entry: Entry }) => {
+  const { now, change, edit } = usePlanner();
+  const cancelled = told(e, now).some((t) => t.cancelled);
+  return (
+    <div className="flex items-center gap-4 border-t border-line py-2.5 phone:flex-wrap phone:gap-2 phone:pb-4">
+      <div className="min-w-0 flex-1 leading-[1.4] phone:mb-1 phone:basis-full">
+        <Name entry={e} className="block" />
+        <span className="text-[14px] text-mid">{[e.course, full(e.when!, now.day)].join(", ")}</span>
+        <Announced entry={e} />
+      </div>
+      <Button size="small" onClick={() => void change(e, "keep", `${e.title}: ${full(e.when!, now.day)}`)}>
+        Keep
+      </Button>
+      {cancelled ? (
+        <Button size="small" onClick={() => void change(e, "delete", `${e.title} deleted`)}>
+          Delete
+        </Button>
+      ) : (
+        <Button size="small" onClick={() => edit(e.id)}>
+          Other date
+        </Button>
+      )}
     </div>
   );
 };
@@ -324,37 +395,76 @@ const Updates = ({ today }: { today: string }) => {
 };
 
 const SourceRow = ({ source: s }: { source: Source }) => {
-  const { now } = usePlanner();
+  const { saved, now } = usePlanner();
   const at = s.checked && since(s.checked, now.day);
   const missing = s.missing.map((p) => partNames[p] ?? p);
   return (
-    <div className="flex min-h-10 items-center border-t border-line">
-      <span className="w-40 shrink-0 font-semibold phone:w-[124px]">{siteNames[s.site]}</span>
-      <span className={`min-w-0 flex-1 ${s.problem ? "text-alert" : "text-mid"}`}>
-        {s.problem ? `${problems[s.problem]}${at ? `, last checked ${at}` : ""}` : (at ?? "Not checked")}
-        {missing.length > 0 && <span className="text-mid">. Not available: {missing.join(", ")}</span>}
-      </span>
-      {s.problem === "SignedOut" && !phone && <SignIn site={s.site} solid className="my-1" />}
+    <div className="border-t border-line">
+      <div className="flex min-h-10 items-center">
+        <span className="w-40 shrink-0 font-semibold phone:w-[124px]">{siteNames[s.site]}</span>
+        <span className={`min-w-0 flex-1 ${s.problem ? "text-alert" : "text-mid"}`}>
+          {s.problem ? `${problems[s.problem]}${at ? `, last checked ${at}` : ""}` : (at ?? "Not checked")}
+          {missing.length > 0 && <span className="text-mid">. Not available: {missing.join(", ")}</span>}
+        </span>
+        {s.problem === "SignedOut" && !phone && <SignIn site={s.site} solid className="my-1" />}
+      </div>
+      {s.site === "Outline" ? <Outlines /> : <Notes texts={oldNotes(saved, s.site)} />}
     </div>
   );
 };
 
+const noteRow = "flex min-h-8 items-center gap-4 phone:min-h-11";
+/** What there is to know about a site's pages, under its name. */
+const Notes = ({ texts, children }: { texts: string[]; children?: ReactNode }) => (
+  <div className="pb-1.5 pl-40 empty:hidden phone:pl-[124px]">
+    {texts.map((text) => (
+      <p key={text} className={noteRow}>
+        {text}
+      </p>
+    ))}
+    {children}
+  </div>
+);
+
+/** The courses whose outline isn't there, says nothing or isn't known. */
+const Outlines = () => {
+  const { saved } = usePlanner();
+  const [choosing, choose] = useState<string | null>(null);
+  return (
+    <Notes texts={outlineNotes(saved, "Not found", "Not read yet")}>
+      {saved.outlines
+        .filter((o) => o.state === "several")
+        .map((o) => (
+          <div key={o.course} className={noteRow}>
+            <span className="min-w-0 flex-1">
+              {o.choices.length} outlines: {whole(o.course)}
+            </span>
+            <button type="button" className="link reach" aria-label={`Choose ${o.course} outline`} onClick={() => choose(o.course)}>
+              Choose
+            </button>
+          </div>
+        ))}
+      <ChooseOutline course={choosing} close={() => choose(null)} />
+    </Notes>
+  );
+};
+
 const Course = ({ course }: { course: string }) => {
-  const { saved, now, attempt } = usePlanner();
-  const { dated, undated } = useEntries();
+  const { saved, now, attempt, edit } = usePlanner();
+  const { dated, timed, undated } = useEntries();
   const aim = saved.standings[course];
   const [target, setTarget] = useState(aim?.target ?? 80);
   useEffect(() => setTarget(aim?.target ?? 80), [course, aim?.target]);
 
   const left = [
-    ...dated.filter((e) => e.course === course && !e.done && !(e.test && over(e.when!, now))),
-    ...undated.filter((e) => e.course === course && !e.need?.line && !e.need?.noted.length),
+    ...timed.filter((e) => e.course === course && !e.done && !(e.test && over(e.when!, now))),
+    ...undated.filter((e) => e.course === course && !e.closing && !e.need?.line && !e.need?.noted.length),
   ];
   const marks = saved.grades.filter((g) => g.course === course);
   // As the Rust side works it out, to follow the handle while it moves.
   const share = aim ? 100 - aim.now.graded : 0;
   const needed = aim && share > 0 ? Math.max(0, (target * 100 - aim.now.average * aim.now.graded) / share) : null;
-  const longest = Math.max(50, ...left.map((e) => weight(e) ?? 0));
+  const longest = Math.max(50, ...left.map((e) => e.weight ?? 0));
   return (
     <>
       <Figure label={phone ? "Average" : course} big={aim ? percent(aim.now.average) : "–"}>
@@ -395,14 +505,15 @@ const Course = ({ course }: { course: string }) => {
                   <Name entry={e} className="block" />
                 </div>
                 {e.when && sameTime(e, dated, now).length > 0 && <span className="ml-3 shrink-0 text-alert">Same time</span>}
-                {e.unlisted && <span className="ml-3 text-mid">Not listed</span>}
+                {e.unlisted && <span className="ml-3 text-mid">{NOT_LISTED}</span>}
+                {e.closing && <span className="ml-3 text-mid">{closes(e, now)}</span>}
                 <span className={`ml-3 shrink-0 ${e.when && e.when.day <= now.day ? "text-alert" : "text-mid"}`}>
                   {e.when ? (e.when.day <= now.day ? near({ day: e.when.day }, now.day) : monthDay(e.when.day)) : "No date"}
                 </span>
                 <strong className="w-12 shrink-0 text-right font-semibold">{worth(e)}</strong>
               </div>
-              {weight(e) !== null && (
-                <div aria-hidden className="mt-1.5 h-1.5 rounded-r-[3px] bg-ink" style={{ width: `${(weight(e)! / longest) * 96}%` }} />
+              {e.weight !== null && (
+                <div aria-hidden className="mt-1.5 h-1.5 rounded-r-[3px] bg-ink" style={{ width: `${(e.weight / longest) * 96}%` }} />
               )}
             </li>
           ))}
@@ -414,9 +525,20 @@ const Course = ({ course }: { course: string }) => {
           <h2 className="head mb-2">Graded</h2>
           <ul>
             {marks.map((g) => (
-              <li key={g.id} className="flex min-h-[38px] items-center gap-3 border-t border-rule">
-                <span className="min-w-0 flex-1 truncate">{g.title}</span>
-                <strong className="font-semibold">{g.percent === null ? g.shown : percent(g.percent)}</strong>
+              <li key={g.id} className="flex min-h-[38px] items-center border-t border-rule phone:min-h-11">
+                {g.entry ? (
+                  <button type="button" className="reach min-w-0 flex-1 truncate text-left hover:underline" onClick={() => edit(g.entry!)}>
+                    {g.title}
+                  </button>
+                ) : (
+                  <span className="min-w-0 flex-1 truncate">{g.title}</span>
+                )}
+                <span className="ml-3 shrink-0 text-mid">
+                  {g.percent !== null && g.weight ? `Worth ${exact(g.weight)}` : "Not counted"}
+                </span>
+                <strong className="ml-3 min-w-12 shrink-0 text-right font-semibold">
+                  {g.percent === null ? g.shown : percent(g.percent)}
+                </strong>
               </li>
             ))}
           </ul>

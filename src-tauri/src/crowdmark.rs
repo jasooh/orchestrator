@@ -147,7 +147,7 @@ pub async fn read(client: &Access, base: &Url) -> Result<Found, Problem> {
                 weight: None,
                 date_text: None,
                 sitting: None,
-                submitted: false,
+                submitted: a.attributes.submitted_at.is_some(),
             },
         ));
     }
@@ -258,6 +258,26 @@ mod tests {
         assert_eq!((found[0].course.as_str(), found[0].title.as_str()), ("MATH 138", "A3"));
         assert_eq!(found[0].due_at, at(FEB3_LATE));
         assert_eq!(found[1].due_at, at(FEB5_LATE), "falls back to the class date");
+    }
+
+    #[tokio::test]
+    async fn a_hand_in_time_is_a_submission() {
+        let due = "\"2027-02-04T04:59:00.000Z\"";
+        let body = page(
+            &[
+                assignment("1", due, "\"2027-02-01T15:00:00.000Z\""),
+                assignment("2", due, "null"),
+            ],
+            &[master("1", "A3", "null"), master("2", "A4", "null")],
+            "null",
+        );
+        let server = server(move |_| response("200 OK", "", &body));
+        let (client, base) = client(&server);
+        let found = read(&client, &base).await.unwrap().deadlines;
+        assert_eq!(
+            found.iter().map(|(_, d)| d.submitted).collect::<Vec<_>>(),
+            [true, false]
+        );
     }
 
     #[tokio::test]

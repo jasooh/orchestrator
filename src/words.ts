@@ -1,5 +1,18 @@
-import { OTHER, problems, siteNames, type Entry, type Problem, type Saved, type Source, type Update } from "./api.ts";
-import { inWaterloo, over, overlap, short, since } from "./dates.ts";
+import {
+  OTHER,
+  problems,
+  siteNames,
+  type Action,
+  type Entry,
+  type Outline,
+  type Problem,
+  type Saved,
+  type Site,
+  type Source,
+  type Told,
+  type Update,
+} from "./api.ts";
+import { full, inWaterloo, over, overlap, short, since, type When } from "./dates.ts";
 
 const lower = (s: string) => (/^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
 
@@ -14,19 +27,16 @@ export const place = (e: { room: string | null; seat: string | null }) => [e.roo
 
 export const percent = (n: number) => `${Math.round(n)}%`;
 
-/** How much of the course, if its site says: "20%, best 4 of 5" is 20. */
-export const weight = (e: Entry) => {
-  const found = /(\d{1,3}(?:\.\d+)?)\s*%/.exec(e.worth ?? "");
-  return found && +found[1] <= 100 ? +found[1] : null;
-};
-export const worth = (e: Entry) => (weight(e) === null ? "" : `${weight(e)}%`);
+/** "12.5%" */
+export const exact = (n: number) => `${+n.toFixed(1)}%`;
+/** How much of the course, if that is known. */
+export const worth = (e: Entry) => (e.weight === null ? "" : exact(e.weight));
 
 export const count = (n: number, one: string, many = `${one}s`) => n > 0 && `${n} ${n === 1 ? one : many}`;
 /** "2 exams, 4 due, 45%", the last only if each of them has a weight of its own. */
 export const asOne = (entries: Entry[]) => {
-  const exams = entries.filter((e) => e.test).length;
-  const own = entries.map((e) => (/^\d+(\.\d+)?%$/.test(e.worth ?? "") ? parseFloat(e.worth!) : NaN));
-  const all = own.reduce((a, b) => a + b, 0);
+  const exams = entries.filter((e) => e.test && !e.closing).length;
+  const all = entries.reduce((sum, e) => sum + (e.weight ?? NaN), 0);
   return [count(exams, "exam"), count(entries.length - exams, "due", "due"), all > 0 && percent(all)].filter(Boolean).join(", ");
 };
 
@@ -39,8 +49,9 @@ export function updateText(u: Update, today: string): string {
       return `${u.title} added${day ? `, ${day}` : ""}`;
     case "graded":
       return `${u.title} graded: ${u.detail}`;
-    case "place":
     case "differs":
+      return `${u.title}: ${u.detail}`;
+    case "place":
       return `${u.title}: ${lower(u.detail ?? "new room")}`.replace("Seat", "seat");
     case "two":
       return `${u.title}: two dates`;
@@ -51,11 +62,40 @@ export function updateText(u: Update, today: string): string {
   }
 }
 
+/** Your room or seat and the one that its site has given since. */
+export const places = (e: Entry): Choice[] =>
+  e.differs.flatMap(({ what, from, value }) => {
+    const text = (v: string | null) => (v && what === "seat" ? `Seat ${v}` : (v ?? "None"));
+    return [
+      { from: "Yours", text: text(e[what]), action: { keep_written: what } },
+      { from: siteName(from), text: text(value), action: { use_written: what } },
+    ];
+  });
+
+/** A course that isn't broken between its letters and its number. */
+export const whole = (course: string) => course.replaceAll(" ", "\u00a0");
+
+/** "No outline: CS 241", for each thing that is wrong with some. */
+export const outlineNotes = ({ outlines }: Saved, missing = "No outline", unread = "Outline not read yet"): string[] => {
+  const note = (text: string, state: Outline["state"]) => {
+    const those = outlines.filter((o) => o.state === state).map((o) => whole(o.course));
+    return those.length ? [`${text}: ${those.join(", ")}`] : [];
+  };
+  return [...note(missing, "missing"), ...note("No dates in outline", "empty"), ...note(unread, "unread")];
+};
+
+/** "Old dates: CS 241", for courses whose page still has those of another semester. */
+export const oldNotes = ({ entries }: Saved, site?: Site): string[] => {
+  const left = entries.filter((e) => e.need?.old && !e.need.later && !e.gone && !e.done && !e.when && (!site || e.from === site));
+  const those = [...new Set(left.map((e) => whole(e.course)))];
+  return those.length ? [`Old dates: ${those.join(", ")}`] : [];
+};
+
 type Now = { day: string; time: string };
 /** Without a date, and not answered yet. The soonest that may be meant comes first. */
 export const questions = (undated: Entry[], sources: Source[]) => {
   const asked = undated.filter(({ need: n, when, from }) => {
-    if (!n || when || n.later || n.noted.length) return false;
+    if (!n || when || n.later || n.old || n.noted.length) return false;
     // What was over before the app read any of it is none.
     const first = sources.find((s) => s.site === (from === "Outline" ? "Outline" : "LEARN"))?.first;
     return !(n.line && first && n.days.length && n.days.every((d) => d.day < inWaterloo(new Date(first)).day));
@@ -66,16 +106,15 @@ export const questions = (undated: Entry[], sources: Source[]) => {
 /** With the first day that it may be and that isn't over, if there is one. */
 export const maybe = (e: Entry, now: Now): Entry[] => {
   const when = e.need!.days.find((d) => !over(d, now));
-  return when ? [{ ...e, when }] : [];
+  return when ? [{ ...e, when, closing: false }] : [];
 };
+/** The day that it stands on isn't confirmed. When something closes is. */
+export const unsure = (e: Entry) => !!e.need && !e.closing;
 /** The other tests that are on at the same time, while both are ahead. */
 export const sameTime = (e: Entry, dated: Entry[], now: Now) => {
-  const ahead = (t: Entry) => t.test && !over(t.when!, now);
+  const ahead = (t: Entry) => t.test && !t.closing && !over(t.when!, now);
   return !e.need && ahead(e) ? dated.filter((t) => t.id !== e.id && ahead(t) && overlap(e.when!, t.when!)) : [];
 };
-/** The sites disagree, or one now gives another date than the one kept. */
-export const twoDates = (e: Entry) => !e.gone && !e.done && (e.open || e.clash.length > 0);
-
 const DAY = 86_400_000;
 /** Nothing of your courses has ever been read. */
 export const blank = ({ courses, sources }: Saved) => courses.length > 0 && !sources.some((s) => s.checked);
@@ -97,7 +136,8 @@ export const nextTerm = (saved: Saved, now: Now): string | null => {
   if (!semester || !span) return null;
   if (now.day > span.last) return newer?.name ?? "New term";
   if (unset(saved)) return semester.name;
-  const ahead = (e: Entry) => !e.gone && !e.done && (e.when ? [e.when] : (e.need?.days ?? [])).some((w) => !over(w, now));
+  const days = (e: Entry) => (e.when ? [e.when] : [...(e.need?.days ?? []), ...(e.closes ? [e.closes] : [])]);
+  const ahead = (e: Entry) => !e.gone && !e.done && days(e).some((w) => !over(w, now));
   const classes = lessons.some((l) => l.dates.some(([, last]) => last >= now.day));
   return newer && !no_courses && !classes && !entries.some(ahead) ? newer.name : null;
 };
@@ -124,4 +164,63 @@ export const oldSites = ({ sources, span }: Saved, now: Now): OldSite[] => {
   return old
     .filter((s) => all || s.problem)
     .map((s) => ({ name: siteNames[s.site], text: text(s.problem && problems[s.problem], s.checked), problem: s.problem }));
+};
+
+export const siteName = (from: string) => siteNames[from as Site] ?? from;
+
+/** What was announced about it and may still matter. */
+export const told = (e: Entry, now: Now): Told[] => {
+  const past = (t: Told) => !!e.when && over(e.when, now) && (t.cancelled || (t.days.length > 0 && t.days.every((d) => over(d, now))));
+  return e.gone || e.done ? [] : e.told.filter((t) => !past(t));
+};
+/** The sites disagree, one now gives another date than the one kept, or another was announced. */
+export const twoDates = (e: Entry, now: Now) =>
+  !e.gone && !e.done && !!e.when && (e.open || e.clash.length > 0 || told(e, now).some((t) => t.days.length > 0));
+/** It is said to change or to be cancelled, without another day. */
+export const changes = (e: Entry, now: Now) => !!e.when && !twoDates(e, now) && told(e, now).length > 0;
+/** What is in doubt about it, in two words. */
+export const doubt = (e: Entry, now: Now) => {
+  if (!e.when || unsure(e)) return "";
+  if (told(e, now).some((t) => t.cancelled)) return "Cancelled?";
+  if (twoDates(e, now)) return "Two dates";
+  if (changes(e, now)) return "Changed?";
+  return e.differs.length ? (e.differs[0].what === "room" ? "Two rooms" : "Two seats") : "";
+};
+
+/** The days to choose from: when it closes, if its site says no more, and those in its words. */
+export const offered = (e: Entry, last?: string): When[] => {
+  const closes = e.closing && e.closes && (!last || e.closes.day <= last) ? [e.closes] : [];
+  const same = (d: When) => closes.some((c) => c.day === d.day && (!d.time || d.time === c.time));
+  return [...closes, ...e.need!.days.filter((d) => !same(d))];
+};
+/** Whether its site still takes it, if that matters now: it only closes, it is late, or your date comes after. */
+export const closes = (e: Entry, now: Now): string => {
+  if (!e.closes || !e.when || e.done || (e.test && !e.closing)) return "";
+  if (over(e.closes, now)) return "Closed";
+  if (e.closing) return "Closes";
+  const early = `${e.closes.day} ${e.closes.time}` < `${e.when.day} ${e.when.time ?? "23:59"}`;
+  return early || over(e.when, now) ? `Closes ${full(e.closes, now.day)}` : "";
+};
+
+/** For what its site has dropped. */
+export const NOT_LISTED = "Not listed";
+
+export type Choice = { from: string; text: string; action: Action };
+/** The dates to choose between. */
+export const choices = (e: Entry, now: Now): Choice[] => {
+  const one = (from: string, when: When, action: Action, room?: string | null): Choice => ({
+    from: siteName(from),
+    text: [full(when, now.day), room].filter(Boolean).join(", "),
+    action,
+  });
+  const settle = (when: When): Action => ({ date: { when, settle: true } });
+  const sites = e.clash.length
+    ? e.clash.map((c) => one(c.from, c.when, { use: c.when }))
+    : e.open
+      ? e.two.map((c) => one(c.from, c.when, settle(c.when)))
+      : [];
+  const announced = told(e, now).flatMap((t) => t.days.map((d) => one(t.from, d, settle(d), t.room)));
+  if (!e.when || e.open || !(sites.length + announced.length)) return [...sites, ...announced];
+  const yours = e.clash.length > 0 || e.added || !!e.ext || e.picked || !!e.was?.when;
+  return [one(yours || !e.from ? "Yours" : e.from, e.when, "keep"), ...sites, ...announced];
 };

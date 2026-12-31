@@ -3,6 +3,7 @@ import { api, siteNames, why, type Entry, type Saved, type Site } from "../api.t
 import { between, full, long, mondayOf, monthDay, weekday, near, over, plus, range, since } from "../dates.ts";
 import { Add } from "../parts/Add.tsx";
 import { DayList } from "../parts/DayList.tsx";
+import { ChooseOutline } from "../parts/Outline.tsx";
 import { QuickBar } from "../parts/QuickBar.tsx";
 import { ChooseSection } from "../parts/Sections.tsx";
 import { Figure, Heading, Screen, ToCalendar, ToSettings } from "../parts/Shell.tsx";
@@ -15,15 +16,22 @@ import { useDays, useEntries, usePlanner, useRefused, useSync } from "../state.t
 import {
   asOne,
   blank,
+  closes,
+  doubt,
   examName,
   maybe,
   nextTerm,
   none,
+  NOT_LISTED,
+  oldNotes,
   oldSites,
+  outlineNotes,
   place,
   questions,
   sameTime,
+  told,
   unknown,
+  unsure,
   updateText,
   worth,
 } from "../words.ts";
@@ -34,7 +42,7 @@ const inOrder = (a: Entry, b: Entry) => at(a).localeCompare(at(b));
 
 export const Today = () => {
   const { saved, setSaved, now, signingIn, setup, check, checking, say, attempt } = usePlanner();
-  const { dated, undated } = useEntries();
+  const { timed: dated, undated } = useEntries();
   const [all, setAll] = useState(false);
   const [showDone, setShowDone] = useState(false);
   // What was ticked just now stays where it is, to be seen and taken back.
@@ -52,8 +60,13 @@ export const Today = () => {
   const done = [...dated].reverse().filter((e) => e.done && !doneToday.includes(e) && !ticked.includes(e.id));
   const asked = questions(undated, saved.sources);
   // What isn't confirmed stands here also for today and tomorrow.
-  const unsure = asked.flatMap((e) => maybe(e, now)).filter((e) => e.when!.day <= week);
-  const next = [...open.filter((e) => e.when!.day > tomorrow && e.when!.day <= week), ...unsure].sort(inOrder);
+  const possible = asked.flatMap((e) => maybe(e, now)).filter((e) => e.when!.day <= week);
+  // An announcement may have it sooner than the calendar.
+  const sooner = open.flatMap((e) => {
+    const days = told(e, now).flatMap((t) => t.days.map((when) => ({ ...e, when, room: t.room, seat: null })));
+    return days.filter(({ when }) => when.day < e.when!.day && when.day <= week && !over(when, now)).slice(0, 1);
+  });
+  const next = [...open.filter((e) => e.when!.day > tomorrow && e.when!.day <= week), ...possible, ...sooner].sort(inOrder);
   const later = open.filter((e) => e.when!.day > week);
   // Three weeks and the rest of the last one, and every exam.
   const soonest = plus(mondayOf(plus(now.day, 21)), 6);
@@ -69,10 +82,12 @@ export const Today = () => {
   // A phone has nothing of its own to choose from.
   const alone = phone && !saved.courses.length && sync?.on === false;
   const term = alone ? null : nextTerm(saved, now);
-  const [choosing, choose] = useState<string | null>(null);
+  const [choosing, choose] = useState<{ outline?: string; section?: string }>({});
   const unchosen = saved.sections.filter((s) => !s.chosen);
+  const several = saved.outlines.filter((o) => o.state === "several");
+  const notes = [...outlineNotes(saved), ...oldNotes(saved)];
 
-  const exams = dated.filter((e) => e.test && e.when!.day === now.day && !over(e.when!, now)).length;
+  const exams = dated.filter((e) => e.test && !e.closing && e.when!.day === now.day && !over(e.when!, now)).length;
   const today = useDays(now.day, now.day)?.[0].items ?? [];
   const ahead = today.filter(
     (i) =>
@@ -86,7 +101,7 @@ export const Today = () => {
   const news = updates(saved);
   // On the phone what is due stands right below, and the time between in the Calendar.
   const seen = phone ? rest.filter((i) => i.kind !== "free" && i.kind !== "due") : rest;
-  const further = phone && dated.find((e) => e.test && e.when!.day > now.day);
+  const further = phone && dated.find((e) => e.test && !e.closing && e.when!.day > now.day);
   const notUsed = unused.map((site) => {
     const leave = (out: boolean) => api.leaveOut(site, out);
     return (
@@ -160,6 +175,11 @@ export const Today = () => {
               <span className="block truncate text-[14px] text-mid">
                 {[full(further.when!, now.day), place(further)].filter(Boolean).join(", ")}
               </span>
+              {(doubt(further, now) || further.unlisted) && (
+                <span className="block text-[14px] text-mid">
+                  <Marks entry={further} />
+                </span>
+              )}
               <SameTime entry={further} named />
             </div>
             <span className="shrink-0 font-semibold">{examIn(further, now.day)}</span>
@@ -181,6 +201,7 @@ export const Today = () => {
         old.length > 0 ||
         (!phone && unused.length > 0) ||
         unchosen.length > 0 ||
+        several.length > 0 ||
         term ||
         alone ||
         refused ||
@@ -194,7 +215,9 @@ export const Today = () => {
                 <Tick entry={e} onTick={keep(e.id)} />
                 <div className="ml-[5px] min-w-0 flex-1">
                   <Name entry={e} className="block" />
-                  <span className="block truncate text-[14px] text-mid">{[e.course, worth(e), place(e)].filter(Boolean).join(", ")}</span>
+                  <span className="block truncate phone:whitespace-normal text-[14px] text-mid">
+                    <Marks entry={e} more={[e.course, worth(e), place(e)]} />
+                  </span>
                   <SameTime entry={e} />
                 </div>
                 <span className={`ml-4 whitespace-nowrap ${red ? "font-semibold text-alert" : "text-mid"}`}>
@@ -234,7 +257,14 @@ export const Today = () => {
                 .map((s) => s.kind)
                 .join(", ")}
             >
-              <Button size="small" onClick={() => choose(course)}>
+              <Button size="small" onClick={() => choose({ section: course })}>
+                Choose
+              </Button>
+            </Notice>
+          ))}
+          {several.map((o) => (
+            <Notice key={o.course} name={`${o.course} outline`} text={`${o.choices.length} outlines`}>
+              <Button size="small" onClick={() => choose({ outline: o.course })}>
                 Choose
               </Button>
             </Notice>
@@ -273,7 +303,8 @@ export const Today = () => {
           )}
         </section>
       )}
-      <ChooseSection course={choosing} close={() => choose(null)} />
+      <ChooseSection course={choosing.section ?? null} close={() => choose({})} />
+      <ChooseOutline course={choosing.outline ?? null} close={() => choose({})} />
 
       <section aria-label="Next 7 days" className="mt-6">
         <Heading className="mb-1.5" side={<ToCalendar day={next[0]?.when!.day} />}>
@@ -281,7 +312,7 @@ export const Today = () => {
         </Heading>
         <Rows entries={next} keep={keep} />
       </section>
-      {phone && (asked.length > 0 || news.length > 0) && (
+      {phone && (asked.length > 0 || news.length > 0 || notes.length > 0) && (
         <ul className="mt-5 border-b border-line">
           {news.length > 0 && (
             <Line name={`Updates: ${news.length}`} text={`${updateText(news[0], now.day)}, ${news[0].course}`} at="Updates">
@@ -289,6 +320,7 @@ export const Today = () => {
             </Line>
           )}
           {asked.length > 0 && <NoDate asked={asked} />}
+          <Notes texts={notes} />
         </ul>
       )}
       {phone && notUsed.length > 0 && (
@@ -383,7 +415,20 @@ const Due = ({ text }: { text: string }) =>
       ))
     : text;
 
-const UNSURE = "Not confirmed";
+/** That its date may be wrong, that its site has dropped it or until when it is taken, before the rest of the line. */
+const Marks = ({ entry: e, more = [] }: { entry: Entry; more?: (string | null)[] }) => {
+  const { now } = usePlanner();
+  const text = doubt(e, now);
+  const rest = [e.unlisted && NOT_LISTED, closes(e, now), ...more, unsure(e) && "Not confirmed"].filter(Boolean).join(", ");
+  return (
+    <>
+      {text && <span className="font-semibold text-alert">{text}</span>}
+      {text && rest && ", "}
+      {rest}
+    </>
+  );
+};
+
 const Rows = ({ entries, keep }: { entries: Entry[]; keep?: (id: string) => () => void }) => {
   const { saved, now } = usePlanner();
   const overdue = (e: Entry) => !e.done && e.when!.day < now.day;
@@ -392,14 +437,14 @@ const Rows = ({ entries, keep }: { entries: Entry[]; keep?: (id: string) => () =
     return (
       <ul>
         {entries.map((e) => (
-          <li key={e.id} className="flex min-h-[52px] items-center border-t border-line">
+          <li key={`${e.id} ${e.when!.day}`} className="flex min-h-[52px] items-center border-t border-line">
             <div className="-ml-[13px] shrink-0">
               <Tick entry={e} onTick={keep?.(e.id)} />
             </div>
             <div className="ml-0.5 min-w-0 flex-1">
               <Name entry={e} className="block" />
-              <span className="block truncate text-[14px] text-mid">
-                {[e.course, worth(e), e.need && UNSURE].filter(Boolean).join(", ")}
+              <span className="block truncate phone:whitespace-normal text-[14px] text-mid">
+                <Marks entry={e} more={[e.course, worth(e)]} />
               </span>
               <SameTime entry={e} />
             </div>
@@ -410,16 +455,21 @@ const Rows = ({ entries, keep }: { entries: Entry[]; keep?: (id: string) => () =
         ))}
       </ul>
     );
+  const marked = (e: Entry) => !!doubt(e, now) || e.unlisted || !!closes(e, now) || unsure(e);
   return (
     <ul>
       {entries.map((e) => (
-        <li key={e.id} className="flex min-h-[41px] items-center border-t border-line">
+        <li key={`${e.id} ${e.when!.day}`} className="flex min-h-[41px] items-center border-t border-line">
           <div className="-ml-[11px] shrink-0">
             <Tick entry={e} onTick={keep?.(e.id)} />
           </div>
-          <div className="ml-[3px] flex w-[156px] min-w-[90px] shrink flex-col py-1 pr-3">
+          <div className="ml-[3px] flex w-[156px] min-w-[90px] shrink flex-col items-start py-1 pr-3">
             <Name entry={e} />
-            {e.need && <span className="text-[14px] text-mid">{UNSURE}</span>}
+            {marked(e) && (
+              <span className="text-[14px] text-mid">
+                <Marks entry={e} />
+              </span>
+            )}
             <SameTime entry={e} />
           </div>
           <span className="w-[106px] shrink-0 truncate pr-2">{e.course}</span>
@@ -459,14 +509,23 @@ const NoDate = ({ asked }: { asked: Entry[] }) => {
 /** Questions have a line of their own. */
 const updates = (saved: Saved) => saved.updates.filter((u) => u.kind !== "needs");
 
+/** What is wrong with the outlines and the pages. */
+const Notes = ({ texts }: { texts: string[] }) =>
+  texts.map((text) => (
+    <li key={text} className="flex min-h-11 items-center border-t border-rule py-2 font-semibold phone:border-line">
+      {text}
+    </li>
+  ));
+
 const Panel = () => {
-  const { saved, now } = usePlanner();
+  const { saved, now, edit } = usePlanner();
   const { dated, undated } = useEntries();
+  const notes = [...outlineNotes(saved), ...oldNotes(saved)];
   const exam = dated.find((e) => e.test && !over(e.when!, now));
   const asked = questions(undated, saved.sources);
   // As many as leave room for the buttons below them.
   const room = Math.max(2, Math.min(5, Math.floor((innerHeight - 532) / 56)));
-  const news = updates(saved).slice(0, asked.length ? room - 1 : room);
+  const news = updates(saved).slice(0, Math.max(1, room - notes.length - (asked.length ? 1 : 0)));
   return (
     <>
       {exam && (
@@ -474,6 +533,12 @@ const Panel = () => {
           <strong className="block truncate font-semibold">{examName(exam)}</strong>
           <span className="block text-mid">{[full(exam.when!, now.day), place(exam)].filter(Boolean).join(", ")}</span>
           <SameTime entry={exam} named />
+          {doubt(exam, now) && (
+            <button type="button" className="link reach font-semibold text-alert" onClick={() => edit(exam.id)}>
+              {doubt(exam, now)}
+            </button>
+          )}
+          {exam.unlisted && <span className="block text-mid">{NOT_LISTED}</span>}
         </Figure>
       )}
       <h2 className="head">Updates</h2>
@@ -487,7 +552,10 @@ const Panel = () => {
           </li>
         ))}
         {asked.length > 0 && <NoDate asked={asked} />}
-        {!news.length && !asked.length && <li className="border-t border-rule pt-3 text-mid">{blank(saved) ? "Not checked" : "None"}</li>}
+        <Notes texts={notes} />
+        {!news.length && !asked.length && !notes.length && (
+          <li className="border-t border-rule pt-3 text-mid">{blank(saved) ? "Not checked" : "None"}</li>
+        )}
       </ul>
       <Spend />
     </>

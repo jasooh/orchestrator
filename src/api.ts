@@ -4,7 +4,10 @@ import type { When } from "./dates.ts";
 import { troubles, type Trouble } from "./sync.ts";
 
 export type Said = { from: string; when: When };
-export type Need = { says: string | null; days: { day: string; time: string | null }[]; later: boolean; line: boolean; noted: string[] };
+/** `old`: its site has the date of another semester, as for most of its course. */
+export type Need = { says: string | null; days: When[]; later: boolean; old: boolean; line: boolean; noted: string[] };
+/** What was announced about something and the calendar doesn't have. */
+export type Told = { from: string; says: string; days: When[]; room: string | null; cancelled: boolean };
 export type Entry = {
   id: string;
   mark: string;
@@ -14,7 +17,12 @@ export type Entry = {
   when: When | null;
   room: string | null;
   seat: string | null;
+  /** In its outline's words. */
   worth: string | null;
+  /** What it counts, in percent, if that is known of it alone. */
+  weight: number | null;
+  /** Its mark in percent. */
+  score: number | null;
   from: string | null;
   two: Said[];
   open: boolean;
@@ -22,13 +30,19 @@ export type Entry = {
   was: { title: string; when: When | null; room: string | null; seat: string | null } | null;
   ext: When | null;
   clash: Said[];
-  differs: { what: "title" | "room" | "seat"; from: string; value: string }[];
+  differs: { what: "room" | "seat"; from: string; value: string }[];
   added: boolean;
   gone: boolean;
   done: boolean;
   submitted: boolean;
   unlisted: boolean;
+  closes: When | null;
+  /** What counts is when it closes: there is no date, or a later one. */
+  closing: boolean;
   need: Need | null;
+  told: Told[];
+  /** Every sentence about it. */
+  words: { from: string; text: string }[];
 };
 export type Problem = "SignedOut" | "Offline" | "Down" | "Refused" | "Unreadable" | "Blocked";
 export type Part =
@@ -64,10 +78,25 @@ export type Update = {
   now: When | null;
   detail: string | null;
 };
-export type Grade = { id: string; course: string; title: string; shown: string; percent: number | null; weight: number | null };
+export type Grade = {
+  id: string;
+  course: string;
+  title: string;
+  shown: string;
+  percent: number | null;
+  weight: number | null;
+  entry?: string;
+};
 export type Aim = { now: { average: number; graded: number }; target: number; needed: number | null };
 export type Meeting = { section: string; kind: string; days: number[]; from: string; until: string; room: string | null };
 export type Sections = { course: string; kind: string; sections: [string, Meeting[]][]; chosen: string | null };
+/** A course whose outline gives nothing, or that has several. */
+export type Outline = {
+  course: string;
+  state: "missing" | "several" | "unread" | "empty" | "chosen";
+  choices: { id: string; label: string }[];
+  chosen: string | null;
+};
 export type Term = { code: string; name: string };
 export type Saved = {
   semester: Term | null;
@@ -86,6 +115,7 @@ export type Saved = {
   last_checked: string | null;
   crowdmark: boolean | null;
   unread: string[];
+  outlines: Outline[];
   sources: Source[];
   updates: Update[];
   grades: Grade[];
@@ -117,6 +147,7 @@ export type DayItem = {
   place: string | null;
   id: string | null;
   done: boolean;
+  closes: boolean;
   /** Such as "Weekly", if it comes again. */
   often: string | null;
 };
@@ -157,6 +188,8 @@ export type Action =
   | "keep"
   | { use_written: Fact }
   | { keep_written: Fact }
+  | { worth: number | null }
+  | { mark: number | null }
   | { later: boolean }
   | "delete"
   | "put_back"
@@ -173,6 +206,7 @@ export const api = {
   add: (item: New) => invoke<Done>("add", { new: item }),
   undo: (what: Done["undo"]) => invoke<Saved>("undo", { what }),
   section: (course: string, kind: string, section: string | null) => invoke<Saved>("choose_section", { course, kind, section }),
+  outline: (course: string, outline: string | null) => invoke<Saved>("choose_outline", { course, outline }),
   signIn: (site: Site) => invoke<boolean>("sign_in", { site: site.toLowerCase() }),
   showSignIn: () => invoke("show_sign_in"),
   cancelSignIn: () => invoke("cancel_sign_in"),
@@ -185,7 +219,7 @@ export const api = {
   /** Says whether it opens at login now. */
   finishSetup: () => invoke<boolean>("finish_setup"),
   leaveOut: (site: Site, out: boolean) => invoke<Saved>("leave_out_site", { site, out }),
-  check: (missing: boolean) => invoke<Checked>("check", { missing, only: null }),
+  check: (missing: boolean, only: string | null = null) => invoke<Checked>("check", { missing, only }),
   days: (from: string, to: string) => invoke<Day[]>("days", { from, to }),
   event: (id: number | null, day: string, text: string) => invoke<Wrote>("set_event", { id, day, text }),
   skip: (id: number, day: string, skip: boolean) => invoke<Saved>("skip_event", { id, day, skip }),

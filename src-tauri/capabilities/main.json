@@ -16,6 +16,7 @@
     "allow-add",
     "allow-undo",
     "allow-choose-section",
+    "allow-choose-outline",
     "allow-open-site",
     "allow-sign-in",
     "allow-show-sign-in",

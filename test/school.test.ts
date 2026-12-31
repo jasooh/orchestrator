@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { dayBefore, on, semester, startBench, type Bench, type Sites } from "./bench.ts";
+import { closing, dayBefore, doubtful, on, outlined, post, semester, startBench, type Bench, type Sites } from "./bench.ts";
 
 let bench: Bench;
 before(async () => void (bench = await startBench()));
@@ -57,10 +57,114 @@ test("what needs a date", async () => {
   await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
   await line.getByRole("button", { name: "Not a deadline" }).click();
   await line.waitFor({ state: "detached" });
-  await needs.getByText("Early in the term, with your group").waitFor();
-  await needs.getByRole("button", { name: "Add date" }).click();
-  await page.getByRole("button", { name: "No date yet" }).click();
+  const contract = needs.locator("div.border-t", { hasText: "Early in the term, with your group" });
+  await contract.getByRole("button", { name: "No date yet" }).click();
   await needs.waitFor({ state: "detached" });
+  // Its course still has it.
+  await page.getByRole("complementary").getByText("Group contract").waitFor();
+  await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+  await contract.getByRole("button", { name: "Add date" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "No date yet" }).click();
+  await needs.waitFor({ state: "detached" });
+});
+
+test("dates in doubt, and of last year", async () => {
+  const { page, wrong } = await school(doubtful());
+  const needs = page.getByRole("region", { name: "Needs a date" });
+  const row = (title: string) => needs.locator("div.border-t", { hasText: title });
+  // LEARN still has last year's date. It is no day to choose.
+  const old = row("Assignment 4");
+  assert.equal((await old.locator("p, span").allInnerTexts()).join(" | "), "Assignment 4 | CS 241 | LEARN: Feb 9, 2026");
+  assert.deepEqual(await old.getByRole("button").allInnerTexts(), ["Add date", "No date yet"]);
+  // Two sections, each on a line with its own day.
+  const both = row("Project");
+  assert.equal(await both.locator("p").innerText(), "Section 001 due: Mar 2, 5 pm\nSection 002 due: Mar 4, 5 pm");
+  await both.getByRole("button", { name: "Tue Mar 2, 5:00 pm" }).waitFor();
+  await both.getByRole("button", { name: "Thu Mar 4, 5:00 pm" }).click();
+  await both.waitFor({ state: "detached" });
+
+  // Most of a course from last year is one thing to know, and nothing to ask.
+  assert.equal(await needs.getByText("Lab").count(), 0);
+  await page.getByRole("region", { name: "Sources" }).getByText("Old dates: PHYS 121").waitFor();
+  await page
+    .getByRole("region", { name: "Grades" })
+    .getByRole("button", { name: /^PHYS 121/ })
+    .click();
+  const left = page.getByRole("complementary").getByRole("listitem");
+  await left.filter({ hasText: "Lab 3" }).getByText("No date").waitFor();
+  // The day is clear and the time isn't, so the window has the words.
+  await left.filter({ hasText: "Midterm" }).getByText("Mar 2").waitFor();
+  await left.getByRole("button", { name: "Midterm" }).click();
+  await page.getByRole("dialog").getByText("Mar 2 at 7:00").waitFor();
+  assert.equal(await page.getByLabel("From").inputValue(), "");
+  assert.deepEqual(wrong, []);
+});
+
+test("what only closes, and until when late work is taken", async () => {
+  const { page, wrong } = await school(closing());
+  const row = page.getByRole("region", { name: "Needs a date" }).locator("div.border-t", { hasText: "Reflection" });
+  await row.getByText("Closes Fri 5, 11:59 pm").waitFor();
+  await page.getByRole("region", { name: "Grades" }).getByText("Reflection, Fri 5").waitFor();
+  const panel = page.getByRole("complementary");
+  const left = panel.getByRole("listitem");
+  await page
+    .getByRole("region", { name: "Grades" })
+    .getByRole("button", { name: /^PHYS 121/ })
+    .click();
+  assert.match(await left.filter({ hasText: "Reflection" }).innerText(), /Closes\s+Feb 5\s+5%/);
+  await row.getByRole("button", { name: "Fri 5, 11:59 pm" }).click();
+  await row.waitFor({ state: "detached" });
+  assert.match(await left.filter({ hasText: "Reflection" }).innerText(), /^Reflection\s+Feb 5\s+5%/);
+
+  await page
+    .getByRole("region", { name: "Grades" })
+    .getByRole("button", { name: /^STAT 231/ })
+    .click();
+  await left.getByRole("button", { name: "Response" }).click();
+  const closes = page.getByRole("dialog").getByText("Closes", { exact: true });
+  assert.equal(await closes.locator("xpath=following-sibling::*").innerText(), "Sat 6, 5:00 pm");
+  assert.deepEqual(wrong, []);
+});
+
+test("what a mark counts, and your own", async () => {
+  const sites = semester();
+  // The outline has one weight for all quizzes, and LEARN gives none.
+  const words = "10%, shared by Quizzes 1-5";
+  sites.items.push({ source: "Outline", course: "CS 241", title: "Quiz 1", when: on("02-01 23:59"), worth: words });
+  sites.items.push({ source: "Outline", course: "CS 241", title: "Quiz 2", when: on("02-20 23:59"), worth: words });
+  sites.grades!.push({ id: "q", course: "CS 241", title: "Quiz 1", shown: "6 / 10", percent: 60, weight: null });
+  const { page, wrong } = await school(sites);
+  await page
+    .getByRole("region", { name: "Grades" })
+    .getByRole("button", { name: /^CS 241/ })
+    .click();
+  const panel = page.getByRole("complementary");
+  const rows = async (region: string) =>
+    (await panel.getByRole("region", { name: region }).getByRole("listitem").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
+  assert.deepEqual(await rows("Graded"), ["A1 Worth 8% 84%", "Quiz 1 Not counted 60%"]);
+  assert.ok((await rows("Remaining")).includes("Quiz 2 Feb 20"));
+
+  const dialog = page.getByRole("dialog");
+  await panel.getByRole("region", { name: "Graded" }).getByRole("button", { name: "Quiz 1" }).click();
+  await dialog.getByText(words).waitFor();
+  const [worth, mark] = [dialog.getByLabel("Worth (%)"), dialog.getByLabel("Mark (%)")];
+  assert.deepEqual([await worth.inputValue(), await mark.inputValue()], ["", "60"]);
+  const save = dialog.getByRole("button", { name: "Save" });
+  await worth.fill("120");
+  assert.equal(await save.isDisabled(), true);
+  await worth.fill("2");
+  await mark.fill("70");
+  await save.click();
+  await page.getByText("Quiz 1 saved").waitFor();
+  assert.deepEqual(await rows("Graded"), ["A1 Worth 8% 84%", "Quiz 1 Worth 2% 70%"]);
+  await panel.getByText("81%", { exact: true }).waitFor();
+  // Without yours it is LEARN's again.
+  await panel.getByRole("region", { name: "Graded" }).getByRole("button", { name: "Quiz 1" }).click();
+  await mark.fill("");
+  await save.click();
+  await panel.getByText("Worth 2%").waitFor();
+  await panel.getByText("60%", { exact: true }).waitFor();
+  assert.deepEqual(wrong, []);
 });
 
 test("a question stays until it is answered, and one with a day comes first", async () => {
@@ -96,6 +200,52 @@ test("two dates", async () => {
   assert.equal(saved.entries.find((e) => e.title === "Quiz 4")!.when!.day, "2027-02-17");
 });
 
+test("a date that is announced waits on what it is about", async () => {
+  const sites = semester();
+  const SAYS = "The midterm is moved to Tuesday, February 9 at 7 pm in RCH 101.";
+  sites.posts = { "MATH 239": [post(SAYS)] };
+  const { page, wrong } = await school(sites);
+  const midterm = async () => (await bench.call("saved")).entries.filter((e) => e.when && e.title === "Midterm" && e.course === "MATH 239");
+  const two = page.getByRole("region", { name: "Two dates" });
+  await two.getByText(SAYS).waitFor();
+  assert.equal(await page.getByRole("region", { name: "Needs a date" }).getByText(SAYS).count(), 0);
+  // Keeping what Odyssey says answers it too.
+  await two.getByRole("button", { name: "Wed 10, 7:00 pm Odyssey" }).click();
+  await two.waitFor({ state: "detached" });
+  assert.equal((await midterm())[0].when!.day, "2027-02-10");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await two.getByRole("button", { name: "Tue 9, 7:00 pm, RCH 101 Announcement, Feb 2" }).click();
+  await two.waitFor({ state: "detached" });
+  const [m, second] = await midterm();
+  assert.deepEqual([m.when!.day, m.when!.time, m.room, second], ["2027-02-09", "19:00", "RCH 101", undefined]);
+  // Where it is from can still be read.
+  await page.getByRole("button", { name: /^MATH 239/ }).click();
+  await page.getByRole("complementary").getByRole("button", { name: "Midterm" }).click();
+  await page.getByRole("dialog").getByText(SAYS).waitFor();
+  assert.deepEqual(wrong, []);
+});
+
+test("something cancelled or changed is kept until you say otherwise", async () => {
+  const sites = semester();
+  sites.posts = { "MATH 239": [post("The midterm is cancelled.")], "CS 241": [post("Everyone gets 48 more hours for A3.")] };
+  const { page } = await school(sites);
+  const changes = page.getByRole("region", { name: "Changes" });
+  const row = (text: string) => changes.locator("div.border-t", { hasText: text });
+  await row("The midterm is cancelled.").getByText("Announcement, Feb 2").waitFor();
+  await row("48 more hours").getByRole("button", { name: "Other date" }).click();
+  await page.getByLabel("Date", { exact: true }).fill("2027-02-07");
+  await page.getByRole("button", { name: "Save" }).click();
+  await row("48 more hours").waitFor({ state: "detached" });
+  await row("The midterm is cancelled.").getByRole("button", { name: "Keep" }).click();
+  await changes.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Undo" }).click();
+  await changes.getByRole("button", { name: "Delete" }).click();
+  await changes.waitFor({ state: "detached" });
+  const { entries } = await bench.call("saved");
+  assert.equal(entries.find((e) => e.title === "Midterm" && e.course === "MATH 239")!.gone, true);
+  assert.equal(entries.find((e) => e.title === "A3")!.when!.day, "2027-02-07");
+});
+
 test("an edit stays when the site changes its date", async () => {
   const { page } = await school(semester());
   await page.getByRole("complementary").getByRole("button", { name: "A3" }).click();
@@ -129,6 +279,48 @@ test("sources", async () => {
   assert.equal(await out.evaluate((e) => getComputedStyle(e).color), RED);
   assert.equal(await row("Crowdmark").getByRole("button", { name: "Sign in" }).count(), 1);
   await row("LEARN").getByText("Not available: Submissions").waitFor();
+});
+
+test("an outline that is missing, or that there are two of", async () => {
+  const { page, wrong } = await school(outlined());
+  const sources = page.getByRole("region", { name: "Sources" });
+  await sources.getByText("Not found: CS 241").waitFor();
+  await sources.getByText("No dates in outline: PHYS 121").waitFor();
+  await sources.getByText("2 outlines: MATH 239").waitFor();
+  await sources.getByRole("button", { name: "Choose MATH 239 outline" }).click();
+  const dialog = page.getByRole("dialog", { name: "MATH 239 outline" });
+  await dialog.getByRole("button", { name: "Section 001, Made Up" }).waitFor();
+  await dialog.getByRole("button", { name: "Section 002, Some One" }).click();
+  await dialog.waitFor({ state: "detached" });
+  // It is read at once, and only this one.
+  await page.getByRole("region", { name: "Updates" }).getByText("Assignment 7 added, Tue 9").waitFor();
+  await sources.getByText("2 outlines").waitFor({ state: "detached" });
+  const { entries } = await bench.call("saved");
+  assert.ok(!entries.some((e) => e.title === "Assignment 6"));
+
+  // The wrong one, seen later. What only that one had goes with it.
+  await page.getByRole("navigation").getByRole("button", { name: "Settings" }).click();
+  const field = page.getByLabel("MATH 239 outline");
+  assert.equal(await field.evaluate((s: HTMLSelectElement) => s.selectedOptions[0].text), "Section 002, Some One");
+  await field.selectOption({ label: "Section 001, Made Up" });
+  await page.getByRole("navigation").getByRole("button", { name: "School" }).click();
+  await page.getByRole("region", { name: "Updates" }).getByText("Assignment 6 added, Mon 8").waitFor();
+  const after = await bench.call("saved");
+  assert.deepEqual(
+    after.entries.filter((e) => /Assignment [67]/.test(e.title)).map((e) => e.title),
+    ["Assignment 6"],
+  );
+  assert.deepEqual(wrong, []);
+});
+
+test("the choice of an outline waits until its site can be read", async () => {
+  const { page } = await school(outlined());
+  const sources = page.getByRole("region", { name: "Sources" });
+  await page.evaluate(() => ((window as any).fake.fail = { check: { reason: "Problem", detail: "Offline" } }));
+  await sources.getByRole("button", { name: "Choose MATH 239 outline" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Section 002, Some One" }).click();
+  await sources.getByText("Not read yet: MATH 239").waitFor();
+  assert.equal(await sources.getByText("2 outlines").count(), 0);
 });
 
 test("unreadable PDFs and updates", async () => {
