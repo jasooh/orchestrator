@@ -13,6 +13,7 @@ export const Bills = () => {
   const { view, act } = useMoney();
   const save = (id: number | null, before: string) => (text: string) => act({ bill: { id, text } }, written(before, text));
   const cards = view.accounts.filter((a) => a.kind === "card" && a.minimum > 0);
+  const next = view.bills.flatMap((b) => b.next ?? []).sort()[0];
   return (
     <div className="grid shrink-0 gap-4 pb-6">
       {view.repeats.length > 0 && (
@@ -33,7 +34,7 @@ export const Bills = () => {
           ))}
         </Box>
       )}
-      <Box title="Bills" side={<ToCalendar />}>
+      <Box title="Bills" side={<ToCalendar day={next} />}>
         {view.bills.map((b) => (
           <div
             key={b.id}

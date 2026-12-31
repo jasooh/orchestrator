@@ -66,6 +66,21 @@ test("the day of a card's minimum is asked for, never guessed", async () => {
   assert.deepEqual(wrong, []);
 });
 
+test("the calendar opens on the day of the next bill", async () => {
+  const { page, wrong } = await filled();
+  for (const [tab, region] of [
+    ["Overview", "Bills and income"],
+    ["Bills", "Bills"],
+  ]) {
+    await page.getByRole("button", { name: tab, exact: true }).click();
+    await box(page, region).getByRole("button", { name: "Calendar" }).click();
+    await page.getByRole("complementary").getByText("Feb 8", { exact: true }).waitFor();
+    await page.getByRole("complementary").getByText("1 bill", { exact: true }).waitFor();
+    await nav(page, "Money");
+  }
+  assert.deepEqual(wrong, []);
+});
+
 test("a card payment that is late stands on Today", async () => {
   await fill(bench);
   await bench.call("shut_money");

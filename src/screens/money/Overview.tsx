@@ -133,23 +133,23 @@ const CheckIn = () => {
 
 /** Two things are to be paid on a card. */
 const named = (c: Coming) => (c.what?.startsWith("card ") ? `${c.name} minimum` : c.name);
+const isMove = (c: Coming) => c.what === "save" || c.what === "use";
 /** What a tick says about it. */
-const did = (c: Coming) => (c.what === "pay" ? "received" : c.what === "save" || c.what === "use" ? "moved" : "paid");
+const did = (c: Coming) => (c.what === "pay" ? "received" : isMove(c) ? "moved" : "paid");
 const Due = () => {
   const { view, act } = useMoney();
   const { now } = usePlanner();
   const [open, setOpen] = useState<Coming | null>(null);
   const last = useRef<Coming | null>(null);
   if (open) last.current = open;
+  // What is moved between your own accounts isn't on the Calendar.
+  const next = view.coming.find((c) => c.day >= now.day && !isMove(c));
   const done = (c: Coming, cents: number) => {
-    const text =
-      c.what === "save" || c.what === "use"
-        ? `${exact(cents)} moved ${c.what === "save" ? "to" : "from"} savings`
-        : `${named(c)} ${did(c)}`;
+    const text = isMove(c) ? `${exact(cents)} moved ${c.what === "save" ? "to" : "from"} savings` : `${named(c)} ${did(c)}`;
     return act({ pay: { what: c.what!, due: c.day, cents } }, text);
   };
   return (
-    <Box title="Bills and income" side={<ToCalendar />}>
+    <Box title="Bills and income" side={<ToCalendar day={next?.day} />}>
       {view.coming.map((c, i) => {
         const text = c.cents > 0 ? `+${about(c.cents)}` : exact(-c.cents);
         const of = `${named(c)}, ${monthDay(c.day)}`;

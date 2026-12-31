@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
 import type { Locator, Page } from "playwright";
-import { on, semester, startBench, type Bench } from "./bench.ts";
+import { type Bench, on, post, semester, startBench } from "./bench.ts";
 
 let bench: Bench;
 before(async () => void (bench = await startBench()));
@@ -239,6 +239,34 @@ test("a day with something that isn't confirmed", async () => {
   const item = page.getByRole("dialog", { name: "STAT 231" });
   assert.equal(await item.getByLabel("Date", { exact: true }).inputValue(), "2027-02-11");
   assert.equal(await item.getByLabel("Time").inputValue(), "16:30");
+});
+
+test("saving an announced day answers it", async () => {
+  // With its time, and with only the day.
+  for (const [text, time] of [
+    ["The midterm is moved to February 11 at 4:30 pm.", "16:30"],
+    ["The midterm is moved to February 11.", "19:00"],
+  ]) {
+    const sites = semester();
+    sites.posts = { "MATH 239": [post(text)] };
+    await bench.seed(sites);
+    const { page, wrong } = await calendar();
+    await day(page, "February 11").click();
+    const row = page.getByRole("region", { name: "Day" }).getByRole("listitem").filter({ hasText: "MATH 239 midterm" });
+    await row.getByText("Not confirmed").waitFor();
+    await row.getByRole("button").click();
+    const item = page.getByRole("dialog", { name: "MATH 239" });
+    assert.equal(await item.getByLabel(/^(From|Time)$/).inputValue(), time);
+    await item.getByRole("button", { name: "Save" }).click();
+    await item.waitFor({ state: "detached" });
+    await row.getByText("Not confirmed").waitFor({ state: "detached" });
+    const midterm = (await bench.call("saved")).entries.find((e: { course: string; test: boolean }) => e.course === "MATH 239" && e.test);
+    assert.deepEqual([midterm.when.day, midterm.when.time, midterm.told], ["2027-02-11", time, []], text);
+    await day(page, "February 10").click();
+    assert.equal(await page.getByRole("region", { name: "Day" }).getByText("Not confirmed").count(), 0);
+    assert.deepEqual(wrong, []);
+    await page.context().close();
+  }
 });
 
 test("the month says which course, and shows an exam first", async () => {
