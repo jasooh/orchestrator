@@ -234,6 +234,20 @@ export function useSync(): State | null {
   return state;
 }
 
+/** Whether the system shows no alerts, which only a phone can tell. Asked again
+ * when you come back from its settings. */
+export function useRefused(): boolean {
+  const { now } = usePlanner();
+  const [refused, setRefused] = useState(false);
+  useEffect(() => {
+    const look = () => void api.options().then((o) => setRefused(o.refused));
+    look();
+    addEventListener("focus", look);
+    return () => removeEventListener("focus", look);
+  }, [now.time]);
+  return refused;
+}
+
 /** What is on each day, kept up with every change. */
 export function useDays(from: string, to: string): Day[] | null {
   const { saved } = usePlanner();

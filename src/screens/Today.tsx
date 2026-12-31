@@ -11,7 +11,7 @@ import { Spend } from "../parts/Spend.tsx";
 import { Name, Tick } from "../parts/Tick.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { phone } from "../phone.ts";
-import { useDays, useEntries, usePlanner, useSync } from "../state.tsx";
+import { useDays, useEntries, usePlanner, useRefused, useSync } from "../state.tsx";
 import {
   asOne,
   blank,
@@ -64,7 +64,8 @@ export const Today = () => {
     old = oldSites(saved, now);
   const unused: Site[] = saved.sources.filter((s) => s.left_out).map((s) => s.site);
   if (saved.crowdmark === null && saved.sources.some((s) => s.checked)) unused.push("Crowdmark");
-  const sync = useSync();
+  const sync = useSync(),
+    refused = useRefused();
   // A phone has nothing of its own to choose from.
   const alone = phone && !saved.courses.length && sync?.on === false;
   const term = alone ? null : nextTerm(saved, now);
@@ -182,6 +183,7 @@ export const Today = () => {
         unchosen.length > 0 ||
         term ||
         alone ||
+        refused ||
         done.length > 0) && (
         <section aria-label="To do" className="mt-[26px] phone:mt-5">
           <h2 className="head mb-2">To do</h2>
@@ -258,6 +260,7 @@ export const Today = () => {
             </Notice>
           ))}
           {!phone && notUsed}
+          {refused && <Notice name="Notifications off" text="No alerts on this phone" />}
           {done.length > 0 && (
             <button type="button" className="link reach mt-2 text-[14px]" aria-expanded={showDone} onClick={() => setShowDone(!showDone)}>
               Done: {done.length}
@@ -342,7 +345,7 @@ const byWeek = (entries: Entry[], after: string) => {
 };
 
 /** Something else to see to, among what there is to do. */
-const Notice = ({ name, text, bad, children }: { name: string; text?: string; bad?: boolean; children: ReactNode }) => (
+const Notice = ({ name, text, bad, children }: { name: string; text?: string; bad?: boolean; children?: ReactNode }) => (
   <div className="mb-1 flex min-h-[52px] items-center rounded bg-row py-1 pr-2 pl-[47px] phone:pl-[51px]">
     <div className="min-w-0 flex-1">
       <span className="block font-semibold">{name}</span>

@@ -167,6 +167,7 @@ export async function startBench() {
             return typeof w.fake.signIn[args.site] === "function" ? w.fake.signIn[args.site]() : (w.fake.signIn[args.site] ?? true);
           const { ok, error } = w.fake.fail?.[name] ? { ok: null, error: w.fake.fail[name] } : await w.bench(name, args);
           if (error) throw error;
+          if (name === "options") return { ...ok, refused: !!w.fake.refused };
           if (name !== "check") return ok;
           const stopped = new Promise((_, fail) => (stop = () => fail({ reason: "Stopped" })));
           stopped.catch(() => {});

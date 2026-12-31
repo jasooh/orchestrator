@@ -30,6 +30,7 @@ pub(crate) use planner_core::{dated, exam, grades, lessons, merge, outline, own,
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
 use std::sync::OnceLock;
 
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
@@ -1480,6 +1481,8 @@ fn target(app: AppHandle, course: String, percent: f64) -> Result<Saved, Failure
 struct Options {
     alerts: Prefs,
     open_at_login: bool,
+    /// The system doesn't show them.
+    refused: bool,
 }
 
 #[tauri::command]
@@ -1491,6 +1494,7 @@ fn options(app: AppHandle) -> Result<Options, Failure> {
         open_at_login: app.autolaunch().is_enabled().unwrap_or(false),
         #[cfg(mobile)]
         open_at_login: false,
+        refused: !notify::ALLOWED.load(Ordering::Relaxed),
     })
 }
 
@@ -1779,6 +1783,7 @@ mod tests {
             "pin_wrong",
             "alerts_sent",
             "updates_told",
+            "updates_waiting",
             "finger",
             "sync",
             "sites",
@@ -1810,6 +1815,7 @@ mod tests {
             lock::WRONG,
             lock::FINGER,
             notify::TOLD,
+            notify::WAITING,
         ] {
             assert_ne!(planner_core::sync::shared(name), stays.contains(&name), "{name}");
             seen += 1;

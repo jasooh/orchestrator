@@ -18,8 +18,9 @@ object Native {
   }
 
   private external fun key(key: ByteArray)
-  external fun seen(seen: Boolean)
-  private external fun look(folder: String, sync: Boolean): String
+  /** Whether someone is looking, and whether alerts can be shown. */
+  external fun seen(seen: Boolean, alerts: Boolean)
+  private external fun look(folder: String, sync: Boolean, alerts: Boolean): String
 
   private var ready = false
 
@@ -35,7 +36,7 @@ object Native {
   @Synchronized
   fun look(context: Context, sync: Boolean): String {
     start(context)
-    return look(folder(context).path, sync)
+    return look(folder(context).path, sync, Alerts.allowed(context))
   }
 }
 

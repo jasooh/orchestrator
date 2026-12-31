@@ -346,6 +346,24 @@ test("nothing is said of what was never read", async () => {
   await page.locator("section").first().getByText("1left today").waitFor();
 });
 
+test("a phone that shows no alerts says so", async () => {
+  await bench.seed(semester());
+  const { page } = await bench.open({ phone: true });
+  const todo = page.getByRole("region", { name: "To do" });
+  await todo.getByText("Quiz 3").waitFor();
+  assert.equal(await todo.getByText("Notifications off").count(), 0);
+  const refuse = (yes: boolean) =>
+    page.evaluate((yes) => {
+      (window as any).fake.refused = yes;
+      // Back from the system's settings.
+      dispatchEvent(new Event("focus"));
+    }, yes);
+  await refuse(true);
+  await todo.getByText("Notifications off").waitFor();
+  await refuse(false);
+  await todo.getByText("Notifications off").waitFor({ state: "detached" });
+});
+
 test("the next exam", async () => {
   await bench.seed(semester());
   const panel = async (now?: string) => {

@@ -53,31 +53,34 @@ extern "system" fn Java_app_planner_desktop_Native_key(env: JNIEnv, _: JClass, k
     }
 }
 
-/// Whether someone is looking.
+/// Whether someone is looking, and whether alerts can be shown.
 #[no_mangle]
-extern "system" fn Java_app_planner_desktop_Native_seen(_: JNIEnv, _: JClass, seen: jboolean) {
+extern "system" fn Java_app_planner_desktop_Native_seen(_: JNIEnv, _: JClass, seen: jboolean, alerts: jboolean) {
     sync::SEEN.store(seen != 0, Ordering::Relaxed);
+    notify::ALLOWED.store(alerts != 0, Ordering::Relaxed);
 }
 
 /// Alerts to show now, and when to look again, as JSON. Asks the other devices
-/// first if `sync` is set. Empty if it failed, and then it is tried again later.
+/// first if `sync` is set. None if `alerts` can't be shown. Empty if it failed,
+/// and then it is tried again later.
 #[no_mangle]
 extern "system" fn Java_app_planner_desktop_Native_look(
     mut env: JNIEnv,
     _: JClass,
     folder: JString,
     sync: jboolean,
+    alerts: jboolean,
 ) -> jstring {
     let folder: String = env.get_string(&folder).map(Into::into).unwrap_or_default();
     // A fault must not reach Java, which would end the app.
-    let found = std::panic::catch_unwind(|| look(Path::new(&folder), sync != 0));
+    let found = std::panic::catch_unwind(|| look(Path::new(&folder), sync != 0, alerts != 0));
     let text = found.ok().and_then(Result::ok).unwrap_or_default();
     env.new_string(text)
         .map(|t| t.into_raw())
         .unwrap_or(std::ptr::null_mut())
 }
 
-fn look(folder: &Path, sync: bool) -> Result<String, Failure> {
+fn look(folder: &Path, sync: bool, alerts: bool) -> Result<String, Failure> {
     let key = KEY.get().ok_or_else(|| Failure::Internal("no key".into()))?;
     if sync {
         let place = folder.to_owned();
@@ -95,7 +98,7 @@ fn look(folder: &Path, sync: bool) -> Result<String, Failure> {
         // Without a network there are still alerts to show.
         let _ = run.block_on(with.go());
     }
-    let found = notify::look(&desk(folder, &Key(*key))?, Utc::now())?;
+    let found = notify::look(&desk(folder, &Key(*key))?, alerts, Utc::now())?;
     let told = serde_json::json!({ "show": found.show, "next": found.next.timestamp_millis() });
     Ok(told.to_string())
 }

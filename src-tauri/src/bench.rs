@@ -420,7 +420,8 @@ impl Bench {
             }
             "options" => json!(Options {
                 alerts: json_setting(&db()?, notify::PREFS)?,
-                open_at_login: false
+                open_at_login: false,
+                refused: false,
             }),
             "set_alerts" => json!(set_json(&db()?, notify::PREFS, &read::<Prefs>(&args["alerts"])?)?),
             "note_versions" => json!(lines::note_versions(&db()?)?),
