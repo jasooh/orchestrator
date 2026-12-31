@@ -161,6 +161,7 @@ export type Action =
   | { keep_written: Fact }
   | { worth: number | null }
   | { mark: number | null }
+  | { test: boolean }
   | { later: boolean }
   | "delete"
   | "put_back"

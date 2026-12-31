@@ -1152,6 +1152,40 @@ fn deleting_and_putting_back_keeps_it_done() {
     assert_eq!(ticked(&app), ["A3"]);
 }
 
+// Exams
+
+#[test]
+fn whether_it_is_an_exam_is_yours_to_say() {
+    let mut app = App::new(vec![learn("02-05 23:59")]);
+    app.act("A3", Action::Test(true));
+    assert_eq!(app.check(vec![learn("02-05 14:30")]), ["Moved A3"]);
+    let e = app.entry("A3");
+    assert!(e.test && app.try_to(&e, Action::Done(true)).is_err());
+    app.act("A3", Action::Test(false));
+    assert_eq!((app.entry("A3").test, app.mine.len()), (false, 0));
+    // Written at home, so it can be finished.
+    let mut app = App::new(vec![from(Source::Outline, "Midterm", Some("02-05 23:59"))]);
+    app.act("Midterm", Action::Test(false))
+        .act("Midterm", Action::Done(true));
+    assert_eq!(ticked(&app), ["Midterm"]);
+
+    // One of your own. Then a site lists it as a quiz.
+    let new = New {
+        course: "CS 136".into(),
+        title: "A3".into(),
+        when: when("02-05 14:30"),
+        test: true,
+        room: Some("MC 4021".into()),
+        seat: None,
+    };
+    let mut app = App::new(vec![]);
+    app.mine.push(add(&new, 1, winter()).unwrap());
+    app.next = 2;
+    app.check(vec![learn("02-05 14:30")]);
+    let e = app.entry("A3");
+    assert_eq!((e.test, e.room.as_deref(), e.added), (true, Some("MC 4021"), false));
+}
+
 // What it counts
 
 #[test]

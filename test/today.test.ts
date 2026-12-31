@@ -253,6 +253,40 @@ test("nothing due, and midnight", async () => {
   await page.getByRole("img", { name: "0 of 1 done" }).waitFor();
 });
 
+test("an exam of your own", async () => {
+  await bench.seed(semester());
+  for (const phone of [false, true]) {
+    const { page, wrong } = await bench.open({ phone });
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Name").fill("Oral");
+    await dialog.getByLabel("Course").selectOption("CS 241");
+    await dialog.getByLabel("Date", { exact: true }).fill("2027-02-08");
+    await dialog.getByRole("checkbox", { name: "Exam" }).click();
+    await dialog.getByLabel("From").fill("13:00");
+    await dialog.getByLabel("Until").fill("13:30");
+    await dialog.getByLabel("Room").fill("DC 2310");
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await page.getByText("Mon 8, 1:00 pm, DC 2310").waitFor();
+    await page.getByText("CS 241 oral").waitFor();
+    const row = page.getByRole("region", { name: "Next 7 days" }).getByRole("button", { name: "Oral", exact: true });
+    // It isn't one after all.
+    await row.click();
+    assert.equal(await dialog.getByLabel("Until").inputValue(), "13:30");
+    await dialog.getByRole("checkbox", { name: "Exam" }).click();
+    assert.equal(await dialog.getByLabel("Room").count(), 0);
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await page.getByText("Oral saved").waitFor();
+    await page.getByText("Wed 10, 7:00 pm, MC 4021, seat 112").waitFor();
+    await page.getByRole("region", { name: "Next 7 days" }).getByRole("checkbox", { name: /^Oral/ }).waitFor();
+    await row.click();
+    await dialog.getByRole("button", { name: "Delete" }).click();
+    await row.waitFor({ state: "detached" });
+    assert.deepEqual(wrong, []);
+    await page.context().close();
+  }
+});
+
 test("adding something", async () => {
   await bench.seed(semester());
   const { page } = await bench.open();
