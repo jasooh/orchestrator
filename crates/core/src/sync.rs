@@ -12,6 +12,7 @@ use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Result};
 use serde_json::{Map, Value};
 
 use crate::changes::{self, Change};
+use crate::own::is_bare;
 use crate::{money, store};
 
 #[cfg(test)]
@@ -66,12 +67,18 @@ const COLLECTED: [&str; 4] = ["deadline", "update", "setting", "map"];
 
 /// What isn't there and what is empty are the same, but not where empty means
 /// that you switched it off.
-fn tidy(item: &str, fields: Map<String, Value>) -> Map<String, Value> {
-    let off = |field: &str| item == "alerts" && ["summary", "quiet"].contains(&field);
+fn tidy(item: &str, mut fields: Map<String, Value>) -> Map<String, Value> {
+    let off = |name: &str| item == "alerts" && ["check_in", "summary", "quiet"].contains(&name);
+    fields.retain(|name, v| (!v.is_null() || off(name)) && (name != "gone" || *v != false));
     fields
-        .into_iter()
-        .filter(|(name, v)| !v.is_null() || off(name))
-        .collect()
+}
+
+/// A new record with only what is in it.
+pub(crate) fn tidied(record: Value) -> Value {
+    match record {
+        Value::Object(fields) => Value::Object(tidy("", fields)),
+        other => other,
+    }
 }
 
 fn object(item: &str, text: &str) -> Option<Map<String, Value>> {
@@ -118,7 +125,10 @@ pub fn tables(db: &Connection) -> Result<Tables> {
         while let Some(r) = rows.next()? {
             let item: String = r.get(1)?;
             let data = object(&item, &r.get::<_, String>(2)?).unwrap_or_default();
-            all.insert((r.get(0)?, item), data);
+            let kind: String = r.get(0)?;
+            if kind != "mine" || !is_bare(&data) {
+                all.insert((kind, item), data);
+            }
         }
     }
     let note: Option<String> = db
@@ -159,7 +169,8 @@ fn fold(changes: &[Change]) -> Option<Map<String, Value>> {
     for c in changes.iter().filter(|c| !c.field.is_empty()) {
         fields.insert(c.field.clone(), c.value.clone());
     }
-    Some(tidy(&last.item, fields))
+    let fields = tidy(&last.item, fields);
+    (last.kind != "mine" || !is_bare(&fields)).then_some(fields)
 }
 
 /// How everything stands in the record.

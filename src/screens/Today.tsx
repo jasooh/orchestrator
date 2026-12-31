@@ -12,6 +12,7 @@ import { Spend } from "../parts/Spend.tsx";
 import { Name, Tick } from "../parts/Tick.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { phone } from "../phone.ts";
+import { troubles } from "../sync.ts";
 import { useDays, useEntries, usePlanner, useRefused, useSync } from "../state.tsx";
 import {
   asOne,
@@ -41,7 +42,7 @@ const at = (e: Entry) => `${e.when!.day} ${e.when!.time ?? "99"}`;
 const inOrder = (a: Entry, b: Entry) => at(a).localeCompare(at(b));
 
 export const Today = () => {
-  const { saved, setSaved, now, signingIn, setup, check, checking, say, attempt } = usePlanner();
+  const { saved, setSaved, now, go, signingIn, setup, check, checking, say, attempt } = usePlanner();
   const { timed: dated, undated } = useEntries();
   const [all, setAll] = useState(false);
   const [showDone, setShowDone] = useState(false);
@@ -73,12 +74,13 @@ export const Today = () => {
   const few = later.filter((e) => e.test || e.when!.day <= soonest);
   const mustDo = soon.filter((e) => !e.test && e.when!.day <= now.day);
   const left = mustDo.filter((e) => !e.done).length;
-  const out = saved.sources.filter((s) => s.problem === "SignedOut" && !s.left_out),
-    old = oldSites(saved, now);
-  const unused: Site[] = saved.sources.filter((s) => s.left_out).map((s) => s.site);
-  if (saved.crowdmark === null && saved.sources.some((s) => s.checked)) unused.push("Crowdmark");
   const sync = useSync(),
     refused = useRefused();
+  // A phone gets its dates by sync, so there is one reason for both.
+  const out = saved.sources.filter((s) => s.problem === "SignedOut" && !s.left_out),
+    old = phone && sync?.stopped ? [] : oldSites(saved, now);
+  const unused: Site[] = saved.sources.filter((s) => s.left_out).map((s) => s.site);
+  if (saved.crowdmark === null && saved.sources.some((s) => s.checked)) unused.push("Crowdmark");
   // A phone has nothing of its own to choose from.
   const alone = phone && !saved.courses.length && sync?.on === false;
   const term = alone ? null : nextTerm(saved, now);
@@ -205,6 +207,7 @@ export const Today = () => {
         term ||
         alone ||
         refused ||
+        sync?.stopped ||
         done.length > 0) && (
         <section aria-label="To do" className="mt-[26px] phone:mt-5">
           <h2 className="head mb-2">To do</h2>
@@ -289,6 +292,13 @@ export const Today = () => {
               )}
             </Notice>
           ))}
+          {sync?.stopped && (
+            <Notice name={`Not synced since ${since(sync.stopped, now.day)}`} text={sync.trouble ? troubles[sync.trouble] : undefined} bad>
+              <Button size="small" onClick={() => go("settings")}>
+                Settings
+              </Button>
+            </Notice>
+          )}
           {!phone && notUsed}
           {refused && <Notice name="Notifications off" text="No alerts on this phone" />}
           {done.length > 0 && (

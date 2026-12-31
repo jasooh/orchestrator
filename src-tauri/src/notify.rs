@@ -15,6 +15,7 @@ use tauri::AppHandle;
 use tauri_plugin_notification::NotificationExt;
 
 use crate::own::{Kind, When};
+use crate::sync::{self, How};
 use crate::{background, store, Failure, Saved};
 
 pub const PREFS: &str = "alerts";
@@ -31,14 +32,25 @@ pub const TOLD: &str = "updates_told";
 
 /// What to show now, as title and text. Remembers it as shown first, so that a
 /// fault never shows it over and over. `tried` is whether the sites were really
-/// tried.
+/// tried, and `how` is how sync went.
 #[cfg(desktop)]
-fn due(db: &Connection, tried: bool, now: DateTime<Utc>) -> Result<Vec<(String, String)>, Failure> {
+fn due(db: &Connection, tried: bool, how: How, now: DateTime<Utc>) -> Result<Vec<(String, String)>, Failure> {
     let mut prefs: Prefs = crate::json_setting(db, PREFS)?;
     prefs.signed_out &= alerts::quiet_until(&prefs, now).is_none();
     let saved = crate::read_saved(db)?;
     let old = background::not_read(&saved, false, now).filter(|_| tried);
+    // A single try may have come before the network.
+    let off = not_synced(db, how, now)?.filter(|_| how.failed >= 3);
+    let old = old.into_iter().chain(off).collect();
     due_of(db, &prefs, &saved, old, &plan(db, &prefs, &saved, now)?, now)
+}
+
+/// Sync that has stopped, and why.
+fn not_synced(db: &Connection, how: How, now: DateTime<Utc>) -> Result<Option<(String, String)>, Failure> {
+    let since = |at: DateTime<Utc>| at.with_timezone(&chrono_tz::America::Toronto).format("%a %b %-d");
+    let why = how.trouble.map_or(alerts::OLD, |t| t.words());
+    let title = |at| (format!("Not synced since {}", since(at)), why.to_owned());
+    Ok(sync::stopped(db, now)?.map(title))
 }
 
 fn plan(db: &Connection, prefs: &Prefs, saved: &Saved, now: DateTime<Utc>) -> Result<Vec<Alert>, Failure> {
@@ -52,7 +64,7 @@ fn due_of(
     db: &Connection,
     prefs: &Prefs,
     saved: &Saved,
-    old: Option<(String, String)>,
+    old: Vec<(String, String)>,
     plan: &[Alert],
     now: DateTime<Utc>,
 ) -> Result<Vec<(String, String)>, Failure> {
@@ -60,16 +72,20 @@ fn due_of(
     let known: BTreeSet<String> = sent.iter().cloned().collect();
     let mut ready = alerts::ready(plan, &known, now);
     if prefs.signed_out {
-        let out = alerts::signed_out(&background::signed_out(&saved.sources), &known, now);
-        ready.extend(match (out, old) {
-            // One alert has room for both.
-            (Some(mut out), Some((not_read, _))) => {
-                out.body = not_read;
-                Some(out)
+        let mut out = alerts::signed_out(&background::signed_out(&saved.sources), &known, now);
+        let mut old = old.into_iter();
+        if out.is_none() {
+            let first = old.next();
+            out = first.and_then(|(title, body)| alerts::not_up_to_date(title, body, &known, now));
+        }
+        // One alert has room for all of it.
+        let also: Vec<_> = old.map(|(title, _)| title).collect();
+        ready.extend(out.map(|mut out| {
+            if !also.is_empty() {
+                out.body = also.join(", ");
             }
-            (None, Some((title, body))) => alerts::not_up_to_date(title, body, &known, now),
-            (out, None) => out,
-        });
+            out
+        }));
     }
     if ready.is_empty() {
         return Ok(vec![]);
@@ -126,8 +142,8 @@ pub struct Look {
     pub next: DateTime<Utc>,
 }
 
-#[cfg_attr(desktop, allow(dead_code))] // Only a phone looks ahead.
 /// What may not be shown now isn't marked as shown.
+#[cfg_attr(desktop, allow(dead_code))] // Only a phone looks ahead.
 pub fn look(db: &Connection, allowed: bool, now: DateTime<Utc>) -> Result<Look, Failure> {
     let mut prefs: Prefs = crate::json_setting(db, PREFS)?;
     let saved = crate::read_saved(db)?;
@@ -142,11 +158,12 @@ pub fn look(db: &Connection, allowed: bool, now: DateTime<Utc>) -> Result<Look, 
         .min()
         .unwrap_or(now);
     let quiet = alerts::quiet_until(&prefs, now);
-    let old = background::not_read(&saved, true, now);
+    // It gets its dates by sync, so there is one reason for both.
+    let old = not_synced(db, sync::how(), now)?.or_else(|| background::not_read(&saved, true, now));
     let out = prefs.signed_out && (old.is_some() || !background::signed_out(&saved.sources).is_empty());
     prefs.signed_out &= quiet.is_none();
     let mut show = match allowed {
-        true => due_of(db, &prefs, &saved, old, &plan, now)?,
+        true => due_of(db, &prefs, &saved, old.into_iter().collect(), &plan, now)?,
         false => vec![],
     };
 
@@ -188,7 +205,7 @@ fn news(db: &Connection, found: &[Happened], now: DateTime<Utc>) -> Result<Optio
 
 #[cfg(desktop)]
 pub fn show_due(app: &AppHandle, tried: bool) -> Result<(), Failure> {
-    for (title, body) in due(&crate::database(app)?, tried, Utc::now())? {
+    for (title, body) in due(&crate::database(app)?, tried, sync::how(), Utc::now())? {
         show(app, title, body);
     }
     show_changes(app, &[])
@@ -222,13 +239,13 @@ mod tests {
         check_all(&db, "2027-02-05T22:00:00Z");
         let now = |t: &str| t.parse().unwrap();
         // 4 hours before, and the one of two days before was slept through.
-        let shown = due(&db, true, now("2027-02-05T18:00:30Z")).unwrap();
+        let shown = due(&db, true, How::default(), now("2027-02-05T18:00:30Z")).unwrap();
         assert!(
             shown.contains(&("A3 due today, 5:00 pm".into(), "CS 136".into())),
             "{shown:?}"
         );
         assert_eq!(shown.iter().filter(|(t, _)| t.starts_with("A3")).count(), 1);
-        assert_eq!(due(&db, true, now("2027-02-05T18:01:00Z")).unwrap(), []);
+        assert_eq!(due(&db, true, How::default(), now("2027-02-05T18:01:00Z")).unwrap(), []);
     }
 
     #[test]
@@ -360,7 +377,7 @@ mod tests {
         let night = at("2027-02-04T05:30:00Z");
         let found = look(&db, true, night).unwrap();
         assert_eq!((found.show.len(), found.next), (0, at("2027-02-04T13:00:00Z")));
-        assert_eq!(due(&db, true, night).unwrap(), []);
+        assert_eq!(due(&db, true, How::default(), night).unwrap(), []);
         let morning = look(&db, true, found.next).unwrap().show;
         assert_eq!(morning, [("A3 due tomorrow, 5:00 pm".into(), "CS 136".into())]);
     }
@@ -371,7 +388,7 @@ mod tests {
         crate::note_failure(&db, crate::session::Problem::SignedOut).unwrap();
         let now = |t: &str| t.parse().unwrap();
         let said = |t| {
-            due(&db, true, now(t))
+            due(&db, true, How::default(), now(t))
                 .unwrap()
                 .into_iter()
                 .map(|(t, _)| t)
@@ -390,7 +407,11 @@ mod tests {
 
     /// Only what is said about the sites.
     fn of_sites(shown: Vec<(String, String)>) -> Vec<(String, String)> {
-        let about = |t: &str| t.contains("not checked") || t.starts_with("Signed out");
+        let about = |t: &str| {
+            ["not checked", "Signed out", "Not synced"]
+                .iter()
+                .any(|x| t.contains(x))
+        };
         shown.into_iter().filter(|(title, _)| about(title)).collect()
     }
 
@@ -403,7 +424,7 @@ mod tests {
         let db = winter();
         // Read on Monday at 7 am.
         check_all(&db, "2027-02-20T22:00:00Z");
-        let at = |t: &str, tried| of_sites(due(&db, tried, t.parse().unwrap()).unwrap());
+        let at = |t: &str, tried| of_sites(due(&db, tried, How::default(), t.parse().unwrap()).unwrap());
         assert_eq!(at("2027-02-03T18:00:00Z", true), [], "it was shut, and checks now");
         crate::note_failure(&db, Problem::Down).unwrap();
         let old = said("School not checked since Mon Feb 1", "LEARN: site down");
@@ -441,7 +462,7 @@ mod tests {
         for day in ["02", "03"] {
             check_at(&db, day, failing(&[(Part::Odyssey, Problem::Down)]));
         }
-        let at = |t: &str| of_sites(due(&db, true, t.parse().unwrap()).unwrap());
+        let at = |t: &str| of_sites(due(&db, true, How::default(), t.parse().unwrap()).unwrap());
         assert_eq!(
             at("2027-02-03T18:00:00Z"),
             [said("Odyssey not checked since Mon Feb 1", "Site down")]
@@ -475,6 +496,30 @@ mod tests {
         assert_eq!(of_sites(at("2027-02-03T13:00:00Z").show), old);
         assert_eq!(of_sites(at("2027-02-03T18:00:00Z").show), []);
         assert_eq!(of_sites(at("2027-02-04T18:00:00Z").show), old);
+    }
+
+    #[test]
+    fn sync_that_has_stopped_is_said_once_a_day() {
+        let db = winter();
+        check_all(&db, "2027-02-20T22:00:00Z");
+        let link = r#"{"url":"","pass":"","key":"","read":0,"sent":0,"start":0,"last":"2027-01-31T17:00:00Z"}"#;
+        store::set_setting(&db, "sync", link).unwrap();
+        let how = |failed| How {
+            trouble: Some(sync::Trouble::Removed),
+            failed,
+            ..How::default()
+        };
+        let laptop = |t: &str, failed| of_sites(due(&db, false, how(failed), t.parse().unwrap()).unwrap());
+        assert_eq!(laptop("2027-02-02T16:00:00Z", 5), [], "not two days yet");
+        assert_eq!(laptop("2027-02-02T18:00:00Z", 1), [], "it may work in a moment");
+        let old = said("Not synced since Sun Jan 31", "Removed on another device");
+        assert_eq!(laptop("2027-02-02T18:00:00Z", 3), std::slice::from_ref(&old));
+        assert_eq!(laptop("2027-02-02T22:00:00Z", 9), []);
+        assert_eq!(laptop("2027-02-03T18:00:00Z", 9), [old]);
+        // A phone has its dates from sync, so there is one reason for both.
+        let phone = look(&db, true, "2027-02-04T18:00:00Z".parse().unwrap()).unwrap();
+        let old = said("Not synced since Sun Jan 31", "Deadlines not up to date");
+        assert_eq!(of_sites(phone.show), [old]);
     }
 
     #[test]

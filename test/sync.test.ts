@@ -58,6 +58,35 @@ test("edits go both ways, and made apart they meet", async () => {
   assert.equal((await laptop.call("saved")).entries.find((e) => e.title === "A3")!.done, true);
 });
 
+test("an item that was changed on both while apart keeps both changes", async () => {
+  await pair();
+  const entry = async (d: Bench, title: string) => (await d.call("saved")).entries.find((e) => e.title === title)!;
+  const change = async (d: Bench, title: string, action: object | string) => {
+    const { id, mark } = await entry(d, title);
+    await d.call("change", { id, mark, action });
+  };
+  const moved = { date: { when: { day: "2027-02-11", time: "17:00", until: null }, settle: true } };
+  await change(phone, "A3", moved);
+  await change(laptop, "A3", { done: true });
+  // One that was ticked by accident takes nothing with it.
+  await change(phone, "Lab 2", moved);
+  await change(laptop, "Lab 2", { done: true });
+  await change(laptop, "Lab 2", { done: false });
+  await change(phone, "Quiz 4", "delete");
+  await change(laptop, "Quiz 4", { done: true });
+  await both();
+  for (const d of [laptop, phone]) {
+    assert.equal((await entry(d, "Quiz 4")).gone, true);
+    for (const [title, done] of [
+      ["A3", true],
+      ["Lab 2", false],
+    ] as const) {
+      const e = await entry(d, title);
+      assert.deepEqual([title, e.when!.day, e.done], [title, "2027-02-11", done]);
+    }
+  }
+});
+
 test("a check on the laptop reaches the phone", async () => {
   await pair();
   const sites = semester();
@@ -114,6 +143,47 @@ test("set up again, it sends also what another device once wrote", async () => {
   await phone.call("bench_reset");
   await pair();
   assert.deepEqual(await texts(phone), ["Dentist 2 pm", "Volleyball 7 pm"]);
+});
+
+test("saved data that can't be read comes back with the recovery code", async () => {
+  await event(laptop, "Volleyball 7 pm");
+  const code = await start();
+  await laptop.call("sync_now");
+  await laptop.call("bench_damage");
+  const { page } = await laptop.open();
+  const press = (name: string) => page.getByRole("button", { name, exact: true }).click();
+  await page.getByText("Saved data can't be read").waitFor();
+  await press("Try again");
+  await press("Recovery code");
+  await page.getByLabel("Address").fill(cloud.url);
+  await page.getByLabel("Recovery code").fill("AAAA-AAAA-AAAA-AAAA-AAAA-AAAA");
+  await press("Restore");
+  await page.getByText("Wrong code").waitFor();
+  assert.deepEqual(await laptop.call("bench_files"), ["planner.db"], "nothing is touched before it has worked");
+  await page.getByLabel("Recovery code").fill(code);
+  await press("Restore");
+  await page.getByRole("region", { name: "To do" }).waitFor();
+  assert.deepEqual(await texts(laptop), ["Volleyball 7 pm"]);
+  assert.deepEqual(await laptop.call("bench_files"), ["planner 2027-02-04.db", "planner.db"]);
+  // It goes on with the others.
+  await event(laptop, "Dentist 2 pm");
+  await laptop.call("sync_now");
+  await page.context().close();
+});
+
+test("without a recovery code it starts over, and the old file stays", async () => {
+  await laptop.call("bench_damage");
+  const { page } = await laptop.open();
+  const press = (name: string) => page.getByRole("button", { name, exact: true }).click();
+  await press("Start over");
+  await press("Cancel");
+  await press("Start over");
+  await page.getByRole("dialog").getByRole("button", { name: "Start over" }).click();
+  await page.getByText("Sign in").first().waitFor();
+  assert.deepEqual(await laptop.call("bench_files"), ["planner 2027-02-04.db", "planner.db"]);
+  // What can be read is never put aside.
+  assert.deepEqual(await reason(laptop, "start_over"), { reason: "Changed" });
+  await page.context().close();
 });
 
 test("a QR code works once", async () => {
@@ -183,6 +253,25 @@ test("without a network nothing is lost", async () => {
   assert.deepEqual(await texts(laptop), ["Offline"]);
   assert.equal((await laptop.call<any>("sync_state")).trouble, "Offline");
   cloud = await startCloud();
+});
+
+test("sync that has stopped is said on Today", async () => {
+  await pair();
+  await cloud.stop();
+  for (const d of [laptop, phone]) {
+    const { page } = await d.open({ now: "2027-02-06T18:00:00Z", phone: d === phone });
+    const row = page.getByRole("region", { name: "To do" }).locator("div", { hasText: /^Not synced since/ });
+    await page.getByText("Add", { exact: true }).first().waitFor();
+    assert.equal(await row.count(), 0, "not two days yet");
+    await d.call("bench_now", "2027-02-07T19:10:00Z" as any);
+    await reason(d, "sync_now");
+    await page.evaluate(() => (window as any).fake.tell("synced"));
+    await page.getByText("Not synced since Thu 4").waitFor();
+    await page.getByText("No connection", { exact: true }).waitFor();
+    // The phone's dates are old for the same reason.
+    assert.equal(await page.getByText("last checked").count(), d === phone ? 0 : 1);
+    await page.context().close();
+  }
 });
 
 test("one service is for one person, and it can be emptied", async () => {

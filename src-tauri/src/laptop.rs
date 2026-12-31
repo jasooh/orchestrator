@@ -6,7 +6,9 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Builder, Manager, WindowEvent, Wry};
 use tauri_plugin_autostart::MacosLauncher;
 
-use crate::{background, folder, key, sync, DATABASE};
+use planner_core::store::Key;
+
+use crate::{background, database, folder, key, read_saved, sync, Failure, DATABASE};
 
 /// Given when the computer starts the app, which then stays out of the way.
 const HIDDEN_START: &str = "--hidden";
@@ -48,6 +50,15 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Gets the key of the saved file if that hasn't worked yet.
+pub fn find_key(app: &AppHandle) -> Result<(), Failure> {
+    if app.try_state::<Key>().is_none() {
+        let existing = folder(app)?.join(DATABASE).exists();
+        app.manage(key::load_or_create(existing).map_err(|_| Failure::Unreadable)?);
+    }
+    Ok(())
+}
+
 pub fn add(app: Builder<Wry>) -> Builder<Wry> {
     app
         // Has to be the first one.
@@ -66,13 +77,10 @@ pub fn add(app: Builder<Wry>) -> Builder<Wry> {
             }
         })
         .setup(|app| {
-            let existing = folder(app.handle())
-                .map_err(|_| "the app has no folder")?
-                .join(DATABASE)
-                .exists();
-            app.manage(key::load_or_create(existing)?);
+            let read = find_key(app.handle()).and_then(|()| read_saved(&database(app.handle())?));
             tray(app.handle())?;
-            if !std::env::args().any(|a| a == HIDDEN_START) {
+            // What can't be read has to be seen: there are no alerts then.
+            if read.is_err() || !std::env::args().any(|a| a == HIDDEN_START) {
                 open_window(app.handle());
             }
             tauri::async_runtime::spawn(background::run(app.handle().clone()));

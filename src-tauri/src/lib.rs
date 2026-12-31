@@ -19,6 +19,7 @@ mod pdf;
 mod phone;
 #[cfg(debug_assertions)]
 mod probe;
+mod rescue;
 mod session;
 mod sign_in;
 mod sync;
@@ -94,6 +95,8 @@ pub enum Failure {
     /// A bank file that wasn't read.
     File(planner_core::statement::Refused),
     Sync(sync::Trouble),
+    /// The saved file or its key is damaged or gone.
+    Unreadable,
     /// A fault in the app or on this computer.
     Internal(String),
 }
@@ -122,7 +125,11 @@ impl From<anyhow::Error> for Failure {
 
 impl From<rusqlite::Error> for Failure {
     fn from(e: rusqlite::Error) -> Self {
-        Failure::Internal(format!("saved deadlines: {e}"))
+        use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+        match e.sqlite_error_code() {
+            Some(DatabaseCorrupt | NotADatabase) => Failure::Unreadable,
+            _ => Failure::Internal(format!("saved deadlines: {e}")),
+        }
     }
 }
 
@@ -388,11 +395,15 @@ fn folder(app: &AppHandle) -> Result<PathBuf, Failure> {
 }
 
 fn database(app: &AppHandle) -> Result<Connection, Failure> {
-    desk(&folder(app)?, &app.state::<Key>())
+    desk(&folder(app)?, &*app.try_state::<Key>().ok_or(Failure::Unreadable)?)
 }
 
 fn desk(folder: &Path, key: &Key) -> Result<Connection, Failure> {
-    Ok(store::open(&folder.join(DATABASE), key)?)
+    file(&folder.join(DATABASE), key)
+}
+
+fn file(path: &Path, key: &Key) -> Result<Connection, Failure> {
+    Ok(store::open(path, key)?)
 }
 
 const DATABASE: &str = "planner.db";
@@ -959,6 +970,8 @@ fn leave_out(db: &Connection, site: &str, out: bool) -> Result<(), Failure> {
 
 #[tauri::command]
 fn saved(app: AppHandle) -> Result<Saved, Failure> {
+    #[cfg(desktop)]
+    laptop::find_key(&app)?;
     read_saved(&database(&app)?)
 }
 
@@ -1673,6 +1686,36 @@ fn finish_setup(app: AppHandle) -> bool {
     app.autolaunch().enable().is_ok()
 }
 
+/// Brings everything back with the recovery code when the saved file can't be
+/// read.
+#[tauri::command]
+async fn restore(app: AppHandle, url: String, code: String) -> Result<(), Failure> {
+    let key = new_key(&app)?;
+    let with = (url.as_str(), code.as_str());
+    rescue::restore(&folder(&app)?, &key, &sync::SYNCING, Utc::now, sync::NAME, with).await?;
+    app.manage(key);
+    Ok(())
+}
+
+/// The same without a recovery code: with nothing.
+#[tauri::command]
+fn start_over(app: AppHandle) -> Result<(), Failure> {
+    let key = new_key(&app)?;
+    rescue::start_over(&folder(&app)?, &key, Utc::now())?;
+    app.manage(key);
+    Ok(())
+}
+
+fn new_key(app: &AppHandle) -> Result<Key, Failure> {
+    if let Some(key) = app.try_state::<Key>() {
+        return Ok(Key(key.0));
+    }
+    #[cfg(desktop)]
+    return Ok(key::for_new_file()?);
+    #[cfg(mobile)]
+    Err(Failure::Unreadable)
+}
+
 /// Deletes everything that is saved, and the sign-ins.
 #[tauri::command]
 async fn forget_everything(app: AppHandle, running: State<'_, Running>) -> Result<(), Failure> {
@@ -1854,6 +1897,8 @@ pub fn run() {
         sync_devices,
         sync_remove,
         sync_leave,
+        restore,
+        start_over,
         forget_everything
     ])
     .build(tauri::generate_context!())
