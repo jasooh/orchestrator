@@ -1,6 +1,6 @@
 // Pictures of the phone's screens, to look at: node test/phone-shots.ts [folder] [width]
 import { mkdir } from "node:fs/promises";
-import { dayBefore, on, semester, startBench } from "./bench.ts";
+import { dayBefore, on, post, semester, startBench } from "./bench.ts";
 import { fill, PIN } from "./purse.ts";
 
 const folder = process.argv[2] ?? "shots",
@@ -11,6 +11,7 @@ try {
   const now = semester();
   now.problems = [{ part: "Crowdmark", problem: "SignedOut" }];
   now.items.push({ source: "Outline", course: "STAT 231", title: "Quiz 4", when: on("02-17") });
+  now.posts = { "MATH 239": [post("The midterm is moved to February 11 at 4:30 pm.")] };
   await bench.seed(dayBefore(), now);
   const today = "2027-02-04";
   await bench.call("set_event", { id: null, day: today, text: "Volleyball 7 pm weekly" });

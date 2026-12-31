@@ -1,15 +1,17 @@
-// Pictures of every screen, to look at: node test/shots.ts [folder]
+// Pictures of every screen, to look at: node test/shots.ts [folder] [scale]
 import { mkdir } from "node:fs/promises";
 import { chequing, fill, statement, unlock } from "./purse.ts";
-import { dayBefore, on, semester, startBench } from "./bench.ts";
+import { dayBefore, on, post, semester, startBench } from "./bench.ts";
 
-const folder = process.argv[2] ?? "shots";
+const folder = process.argv[2] ?? "shots",
+  scale = +(process.argv[3] ?? 1);
 await mkdir(folder, { recursive: true });
 const bench = await startBench();
 try {
   const now = semester();
   now.problems = [{ part: "Crowdmark", problem: "SignedOut" }];
   now.items.push({ source: "Outline", course: "STAT 231", title: "Quiz 4", when: on("02-17") });
+  now.posts = { "MATH 239": [post("The midterm is moved to February 11 at 4:30 pm.")] };
   await bench.seed(dayBefore(), now);
   for (const [day, text] of [
     ["2027-02-04", "Volleyball 7 pm weekly"],
@@ -41,12 +43,15 @@ try {
     [1360, 850],
     [1120, 700],
   ]) {
-    const { page, wrong } = await bench.open({ width, height, scale: 1 });
+    const { page, wrong } = await bench.open({ width, height, scale });
     for (const name of ["Today", "School", "Calendar", "Relationship", "Settings"]) {
       await page.getByRole("navigation").getByRole("button", { name }).click();
       if (name === "Calendar" && width === 1360) await page.getByRole("button", { name: /^Thursday, February 11/ }).click();
       await page.waitForTimeout(250);
       await page.screenshot({ path: `${folder}/${name.toLowerCase()}-${width}.png` });
+      if (name !== "Settings") continue;
+      await page.locator("main").evaluate((e) => e.scrollTo(0, 9999));
+      await page.screenshot({ path: `${folder}/settings-${width}-end.png` });
     }
     if (width === 1360) {
       await page.getByRole("navigation").getByRole("button", { name: "Money" }).click();
@@ -86,6 +91,12 @@ try {
     if (wrong.length) console.error(width, wrong);
     await page.context().close();
   }
+  // A bad day: nothing was read for days, and a card should have been paid.
+  await bench.call("shut_money", {});
+  await bench.call("bench_now", "2027-02-13T17:00:00Z");
+  const { page } = await bench.open({ width: 1360, height: 850, scale, now: "2027-02-13T17:00:00Z" });
+  await page.getByText("Card payment", { exact: true }).waitFor();
+  await page.screenshot({ path: `${folder}/today-late.png` });
 } finally {
   await bench.stop();
 }
