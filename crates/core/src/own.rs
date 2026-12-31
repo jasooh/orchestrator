@@ -23,7 +23,7 @@ use crate::outline::is_start;
 use crate::suggest::{self, Suggestion};
 use crate::term::Term;
 use crate::told::{self, Part};
-use crate::types::{old_date, split_old_date, Deadline, Source};
+use crate::types::{old_date, split_old_date, Deadline, Source, UNSURE};
 
 /// A date in Waterloo time, for the main window. Times are like "23:59".
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -249,6 +249,9 @@ pub struct Mine {
     pub worth: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark: Option<f64>,
+    /// You said that a calendar entry is something to do.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sure: bool,
     /// Whether it is an exam, if you say otherwise than its site.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test: Option<bool>,
@@ -292,6 +295,7 @@ impl Mine {
             later: None,
             worth: None,
             mark: None,
+            sure: false,
             test: None,
             heard: vec![],
         }
@@ -840,13 +844,20 @@ fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
         })
         .collect();
 
-    let when = d.now.map(|a| a.show());
+    let text = deadline.and_then(|d| d.date_text.as_deref());
+    let unsure = text == Some(UNSURE) && !mine.is_some_and(|r| r.sure);
+    let text = text.filter(|t| *t != UNSURE);
+    let shown = d.now.map(|a| a.show());
+    let when = shown.clone().filter(|_| !unsure);
     let ext = mine
         .and_then(|r| r.ext.as_ref())
         .map(|e| e.from.seen(published.test).show());
     let ask = d.ask.map(|a| a.show());
     let need = when.is_none().then(|| {
-        let text = deadline.and_then(|d| d.date_text.as_deref());
+        if let Some(When { day, time, until }) = shown.clone().filter(|_| unsure) {
+            let says = format!("{UNSURE}: {}", shown.iter().map(When::text).collect::<String>());
+            return need(Some(&says), vec![Suggestion { day, time, until }], &[], false, true);
+        }
         let later = mine
             .and_then(|r| r.later.as_deref())
             .is_some_and(|t| t == text.unwrap_or_default());
@@ -857,7 +868,7 @@ fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
         (Some(d), _) => id_of(d),
         (None, mine) => format!("own/{}", mine.map_or(0, |r| r.id)),
     };
-    let words = deadline.and_then(|d| d.date_text.as_deref()).filter(|_| when.is_some());
+    let words = text.filter(|_| when.is_some());
     let closes = deadline.and_then(|d| d.closes_at);
     let closes = closes.filter(|t| day_of(*t) >= term.first()).map(|t| {
         At {
@@ -1036,6 +1047,17 @@ pub fn view(saved: &[Merged], mine: &[Mine], lines: &Lines, term: Term) -> Vec<E
 /// few that were forgotten. `all` starts with what is `saved`, in its order.
 fn mark_old(all: &mut [Entry], saved: &[Merged], term: Term) {
     const FEW: usize = 3;
+    // More than these are the topics of its classes.
+    const TYPED: usize = 5;
+    let is_unsure = |e: &&mut Entry| e.need.as_ref().is_some_and(|n| n.line) && !e.gone;
+    let mut unsure: BTreeMap<String, usize> = BTreeMap::new();
+    for e in all.iter_mut().take(saved.len()).filter(is_unsure) {
+        *unsure.entry(e.course.clone()).or_default() += 1;
+    }
+    for e in all.iter_mut().take(saved.len()).filter(is_unsure) {
+        let many = unsure[&e.course] > TYPED;
+        e.need.iter_mut().for_each(|n| n.old = many);
+    }
     let is_old = |m: &&Merged| {
         let words = m.deadline.date_text.as_deref();
         m.deadline.due_at.is_none() && words.is_some_and(|w| split_old_date(w).is_some())
@@ -1463,9 +1485,13 @@ pub fn change(
     };
     match action {
         Action::Write { what, value } => write(&mut r, m, *what, value)?,
-        Action::Date { when, settle, .. } => {
+        Action::Date { when, settle, title } => {
             let at = At::read(when, term).ok_or(Refused::BadDate)?.seen(e.test);
             r.later = None;
+            if e.need.as_ref().is_some_and(|n| n.line) {
+                r.sure = true;
+                write(&mut r, m, Fact::Title, title.as_ref().unwrap_or(&e.title))?;
+            }
             match (&r.ext, d.base) {
                 // Back on the day it was due: no longer an extension.
                 (Some(_), Some(base)) if at.show() == base.show() => r.ext = None,

@@ -126,6 +126,39 @@ test("what only closes, and until when late work is taken", async () => {
   assert.deepEqual(wrong, []);
 });
 
+test("calendar entries that may be nothing to do", async () => {
+  const typed = (title: string, when: string) => ({
+    source: "LearnCalendar",
+    course: "CS 241",
+    title,
+    when: on(when),
+    says: "LEARN calendar",
+  });
+  const sites = semester();
+  sites.items.push(typed("Client meeting", "02-09 14:00"));
+  const { page, wrong } = await school(sites);
+  const row = page.getByRole("region", { name: "Needs a date" }).locator("div.border-t", { hasText: "Client meeting" });
+  await row.getByText("LEARN calendar: Tue Feb 9, 2:00 pm").waitFor();
+  await row.getByRole("button", { name: "Not a deadline" }).waitFor();
+  await row.getByRole("button", { name: "Tue 9, 2:00 pm" }).click();
+  await row.waitFor({ state: "detached" });
+  const entries = (await bench.call("saved")).entries;
+  assert.equal(entries.find((e: { title: string }) => e.title === "Client meeting")?.when?.time, "14:00");
+  await page.context().close();
+
+  // The topics of its classes.
+  for (let i = 0; i < 6; i++) sites.items.push(typed(`Graphs ${i}`, `02-${10 + i} 14:30`));
+  const full = await school(sites);
+  await full.page.getByRole("region", { name: "Sources" }).getByText("LEARN calendar: CS 241").waitFor();
+  assert.equal(await full.page.getByRole("region", { name: "Needs a date" }).getByText("Graphs").count(), 0);
+  await full.page
+    .getByRole("region", { name: "Grades" })
+    .getByRole("button", { name: /^CS 241/ })
+    .click();
+  await full.page.getByRole("complementary").getByRole("button", { name: "Graphs 3" }).waitFor();
+  assert.deepEqual([wrong, full.wrong], [[], []]);
+});
+
 test("what a mark counts, and your own", async () => {
   const sites = semester();
   // The outline has one weight for all quizzes, and LEARN gives none.

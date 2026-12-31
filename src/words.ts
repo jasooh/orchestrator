@@ -84,11 +84,15 @@ export const outlineNotes = ({ outlines }: Saved, missing = "No outline", unread
   return [...note(missing, "missing"), ...note("No dates in outline", "empty"), ...note(unread, "unread")];
 };
 
-/** "Old dates: CS 241", for courses whose page still has those of another semester. */
+/** "Old dates: CS 241", for courses whose page still has those of another semester.
+ *  For LEARN also those whose calendar is full of what may be classes. */
 export const oldNotes = ({ entries }: Saved, site?: Site): string[] => {
   const left = entries.filter((e) => e.need?.old && !e.need.later && !e.gone && !e.done && !e.when && (!site || e.from === site));
-  const those = [...new Set(left.map((e) => whole(e.course)))];
-  return those.length ? [`Old dates: ${those.join(", ")}`] : [];
+  const of = (name: string, typed: boolean) => {
+    const those = [...new Set(left.filter((e) => e.need!.line === typed).map((e) => whole(e.course)))];
+    return those.length ? [`${name}: ${those.join(", ")}`] : [];
+  };
+  return [...of("Old dates", false), ...(site ? of("LEARN calendar", true) : [])];
 };
 
 type Now = { day: string; time: string };

@@ -85,12 +85,13 @@ pub fn items(day: NaiveDate, entries: &[Entry], lessons: &[Lesson], events: &[Ev
         });
     }
     for e in entries.iter().filter(|e| !e.gone && !e.done) {
-        let asked = e.need.as_ref().filter(|n| !n.later && n.noted.is_empty());
+        if e.by().is_some_and(|w| w.day == day) {
+            continue;
+        }
+        let asked = e.need.as_ref().filter(|n| !n.later && !n.old && n.noted.is_empty());
         let offered = asked.and_then(|n| n.days.iter().find(|s| s.day == day));
         // An announcement may have moved it here.
-        let elsewhere = e.by().is_none_or(|w| w.day != day);
-        let mut told = e.told.iter().flat_map(|t| &t.days).filter(|_| elsewhere);
-        let moved = told.find(|w| w.day == day);
+        let moved = e.told.iter().flat_map(|t| &t.days).find(|w| w.day == day);
         let Some(start) = offered.map(|s| &s.time).or(moved.map(|w| &w.time)) else {
             continue;
         };
@@ -395,17 +396,32 @@ mod tests {
         assert!(on(&test)[2].ends_with("The test is on Feb 4 or Feb 9 at 4:30 pm"));
         // It has been answered, or it is on the calendar as something else.
         let free = "10:00-11:20 CS 136 lecture, 11:20-14:30 Free, 14:30-15:50 STAT 230 lecture";
-        let answered: [fn(&mut Entry); 4] = [
+        let answered: [fn(&mut Entry); 5] = [
             |e| e.need.as_mut().unwrap().later = true,
             |e| e.need.as_mut().unwrap().noted = vec!["LEARN/1".into()],
             |e| e.gone = true,
             |e| e.done = true,
+            // Many of them, which are the topics of its classes.
+            |e| e.need.as_mut().unwrap().old = true,
         ];
         for answer in answered {
             let mut e = test.clone();
             answer(&mut e);
             assert_eq!(on(&e).join(", "), free);
         }
+        // It closes on one of the days.
+        test.closing = true;
+        test.closes = Some(When {
+            day: d("02-04"),
+            time: Some("23:59".into()),
+            until: None,
+        });
+        let kinds = |day: &str| -> Vec<Kind> {
+            let all = items(d(day), std::slice::from_ref(&test), &[], &[], &[]);
+            all.iter().map(|i| i.kind).collect()
+        };
+        assert_eq!(kinds("02-04"), [Kind::Due]);
+        assert_eq!(kinds("02-09"), [Kind::Maybe]);
     }
 
     #[test]

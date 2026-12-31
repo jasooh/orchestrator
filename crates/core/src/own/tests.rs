@@ -2308,3 +2308,66 @@ fn a_sentence_in_two_places_is_asked_about_once() {
         .push(Line::new("Quiz 2 is on February 5.", "Week 1.pdf"));
     assert_eq!(app.view().len(), 1);
 }
+
+/// An entry of LEARN's calendar that may be nothing to do.
+fn typed(title: &str, date: &str) -> Deadline {
+    Deadline {
+        date_text: Some(UNSURE.into()),
+        ..from(Source::LearnCalendar, title, Some(date))
+    }
+}
+
+#[test]
+fn a_calendar_entry_that_may_be_nothing_is_asked_about() {
+    let mut app = App::new(vec![learn("02-05 23:59")]);
+    let with = |date: &str| vec![learn("02-05 23:59"), typed("Client meeting", date)];
+    assert_eq!(app.check(with("02-08 14:00")), ["Needs Client meeting"]);
+    let e = app.entry("Client meeting");
+    let need = e.need.clone().unwrap();
+    assert_eq!(
+        (need.line, need.says.as_deref()),
+        (true, Some("LEARN calendar: Mon Feb 8, 2:00 pm"))
+    );
+    assert_eq!((days(&e), e.words.len()), (vec!["2027-02-08 14:00".to_owned()], 0));
+
+    // Once you say that it is something to do, it is LEARN's date like any other.
+    app.act("Client meeting", to("02-08 14:00"));
+    let e = app.entry("Client meeting");
+    assert_eq!(
+        (show(e.when.as_ref().unwrap()), e.words.len()),
+        ("02-08 14:00".into(), 0)
+    );
+    assert_eq!(app.check(with("02-10 14:00")), ["Moved Client meeting"]);
+    assert_eq!(app.all(), ["A3 02-05 23:59", "Client meeting 02-10 14:00"]);
+
+    // Or you say that it isn't.
+    let mut app = App::new(with("02-08 14:00"));
+    app.act("Client meeting", Action::Delete);
+    assert!(app.check(with("02-10 14:00")).is_empty());
+    assert_eq!(app.all(), ["A3 02-05 23:59"]);
+
+    // The outline knows it, or LEARN has a better name for it now.
+    let known = from(Source::Outline, "Client meeting", Some("02-08"));
+    app = App::default();
+    app.saved = merge(with("02-08 14:00"), vec![known]);
+    assert_eq!(app.all(), ["A3 02-05 23:59", "Client meeting 02-08 14:00"]);
+    let mut app = App::new(vec![typed("Client meeting", "02-08 14:00")]);
+    let better = Deadline {
+        title: "Client presentation".into(),
+        date_text: None,
+        ..typed("Client meeting", "02-08 14:00")
+    };
+    app.check(vec![better]);
+    assert_eq!(app.all(), ["Client presentation 02-08 14:00"]);
+}
+
+#[test]
+fn a_calendar_full_of_classes_does_not_flood_the_list() {
+    let topics = |n: u32| (1..=n).map(|i| typed(&format!("Graphs {i}"), &format!("02-{:02} 14:30", i + 7)));
+    let asked = |n: u32| {
+        let all = App::new(topics(n).collect()).view();
+        assert!(all.iter().all(|e| e.need.is_some()));
+        all.iter().filter(|e| e.need.as_ref().is_some_and(|n| !n.old)).count()
+    };
+    assert_eq!((asked(5), asked(6)), (5, 0));
+}

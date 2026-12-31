@@ -66,6 +66,8 @@ impl Deadline {
     /// A date from before the semester, or after it if `later_too`, is not when
     /// this is due: the page has been used before. It is kept as words.
     pub fn take_out_old(&mut self, term: Term, later_too: bool) {
+        // It may stay open for longer.
+        let later_too = later_too && self.due_at.is_some();
         let outside = |day: &NaiveDate| *day < term.first() || (later_too && *day > term.last());
         let given = self.due_at.or(self.closes_at);
         let Some(day) = given.map(|t| t.with_timezone(&Toronto).date_naive()).filter(outside) else {
@@ -75,6 +77,10 @@ impl Deadline {
         (self.due_at, self.all_day) = (None, false);
     }
 }
+
+/// The words of an entry that someone typed into LEARN's calendar and that may be
+/// nothing to do. Its date counts once you say that it is.
+pub const UNSURE: &str = "LEARN calendar";
 
 /// "LEARN: Jan 19, 2026"
 pub fn old_date(site: &str, day: NaiveDate) -> String {
@@ -152,6 +158,33 @@ pub fn entry_kind(title: &str) -> (&str, EntryKind) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_after_the_term_is_no_old_date() {
+        let term = Term::from_code("1271").unwrap();
+        let taken = |due: Option<&str>, closes: Option<&str>| {
+            let at = |t: &str| t.parse().unwrap();
+            let mut d = Deadline {
+                source: Source::LearnQuiz,
+                source_id: "1".into(),
+                course: "CS 136".into(),
+                title: "Quiz 1".into(),
+                due_at: due.map(at),
+                all_day: false,
+                closes_at: closes.map(at),
+                weight: None,
+                date_text: None,
+                sitting: None,
+                submitted: false,
+            };
+            d.take_out_old(term, true);
+            d.date_text
+        };
+        let (last_year, in_may) = (Some("2026-02-04T17:00:00Z"), Some("2027-05-05T17:00:00Z"));
+        assert_eq!(taken(None, in_may), None);
+        assert_eq!(taken(None, last_year).as_deref(), Some("LEARN: Feb 4, 2026"));
+        assert_eq!(taken(in_may, None).as_deref(), Some("LEARN: May 5, 2027"));
+    }
 
     #[test]
     fn course_codes_can_have_two_digits() {
