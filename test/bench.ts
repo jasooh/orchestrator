@@ -24,6 +24,8 @@ export type Item = {
   room?: string;
   seat?: string;
   submitted?: boolean;
+  /** Which of several outlines it is in. */
+  outline?: string;
 };
 type Trouble = { part: string; problem: string };
 export type Sites = {
@@ -31,6 +33,9 @@ export type Sites = {
   names?: Record<string, string>;
   items: Item[];
   lines?: Record<string, string[]>;
+  no_outline?: string[];
+  no_dates?: string[];
+  several?: Record<string, { id: string; label: string }[]>;
   problems?: Trouble[];
   failing?: Record<string, Trouble[]>;
   newer?: string;
@@ -249,6 +254,28 @@ export const semester = (): Sites => ({
     "STAT 231": [{ section: "001", kind: "LEC", days: [1, 3, 5], dates: every, from: "11:30", until: "12:20", room: "STC 1012" }],
   },
 });
+
+/** The same one with a missing outline, one without dates, and two of MATH 239. */
+export const outlined = (): Sites => {
+  const s = semester();
+  const outline = (n: number) => `/viewer/view/a${n}`;
+  return {
+    ...s,
+    no_outline: ["CS 241"],
+    no_dates: ["PHYS 121"],
+    several: {
+      "MATH 239": [
+        { id: outline(1), label: "Section 001, Made Up" },
+        { id: outline(2), label: "Section 002, Some One" },
+      ],
+    },
+    items: [
+      ...s.items,
+      { source: "Outline", course: "MATH 239", title: "Assignment 6", when: on("02-08"), outline: outline(1) },
+      { source: "Outline", course: "MATH 239", title: "Assignment 7", when: on("02-09"), outline: outline(2) },
+    ],
+  };
+};
 
 /** The same one a day before: a date, a room and a mark are still to come. */
 export const dayBefore = (): Sites => {

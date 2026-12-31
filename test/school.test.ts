@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { dayBefore, on, post, semester, startBench, type Bench, type Sites } from "./bench.ts";
+import { dayBefore, on, outlined, post, semester, startBench, type Bench, type Sites } from "./bench.ts";
 
 let bench: Bench;
 before(async () => void (bench = await startBench()));
@@ -154,6 +154,48 @@ test("sources", async () => {
   assert.equal(await out.evaluate((e) => getComputedStyle(e).color), RED);
   assert.equal(await row("Crowdmark").getByRole("button", { name: "Sign in" }).count(), 1);
   await row("LEARN").getByText("Not available: Submissions").waitFor();
+});
+
+test("an outline that is missing, or that there are two of", async () => {
+  const { page, wrong } = await school(outlined());
+  const sources = page.getByRole("region", { name: "Sources" });
+  await sources.getByText("Not found: CS 241").waitFor();
+  await sources.getByText("No dates in outline: PHYS 121").waitFor();
+  await sources.getByText("2 outlines: MATH 239").waitFor();
+  await sources.getByRole("button", { name: "Choose MATH 239 outline" }).click();
+  const dialog = page.getByRole("dialog", { name: "MATH 239 outline" });
+  await dialog.getByRole("button", { name: "Section 001, Made Up" }).waitFor();
+  await dialog.getByRole("button", { name: "Section 002, Some One" }).click();
+  await dialog.waitFor({ state: "detached" });
+  // It is read at once, and only this one.
+  await page.getByRole("region", { name: "Updates" }).getByText("Assignment 7 added, Tue 9").waitFor();
+  await sources.getByText("2 outlines").waitFor({ state: "detached" });
+  const { entries } = await bench.call("saved");
+  assert.ok(!entries.some((e) => e.title === "Assignment 6"));
+
+  // The wrong one, seen later. What only that one had goes with it.
+  await page.getByRole("navigation").getByRole("button", { name: "Settings" }).click();
+  const field = page.getByLabel("MATH 239 outline");
+  assert.equal(await field.evaluate((s: HTMLSelectElement) => s.selectedOptions[0].text), "Section 002, Some One");
+  await field.selectOption({ label: "Section 001, Made Up" });
+  await page.getByRole("navigation").getByRole("button", { name: "School" }).click();
+  await page.getByRole("region", { name: "Updates" }).getByText("Assignment 6 added, Mon 8").waitFor();
+  const after = await bench.call("saved");
+  assert.deepEqual(
+    after.entries.filter((e) => /Assignment [67]/.test(e.title)).map((e) => e.title),
+    ["Assignment 6"],
+  );
+  assert.deepEqual(wrong, []);
+});
+
+test("the choice of an outline waits until its site can be read", async () => {
+  const { page } = await school(outlined());
+  const sources = page.getByRole("region", { name: "Sources" });
+  await page.evaluate(() => ((window as any).fake.fail = { check: { reason: "Problem", detail: "Offline" } }));
+  await sources.getByRole("button", { name: "Choose MATH 239 outline" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Section 002, Some One" }).click();
+  await sources.getByText("Not read yet: MATH 239").waitFor();
+  assert.equal(await sources.getByText("2 outlines").count(), 0);
 });
 
 test("unreadable PDFs and updates", async () => {

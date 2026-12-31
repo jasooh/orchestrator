@@ -155,6 +155,7 @@ struct Saved {
     unread: Vec<String>,
     /// How the last check of each course went.
     reports: Vec<CourseReport>,
+    outlines: Vec<Outlined>,
     /// Problems of the last check that are not about one course.
     problems: Vec<Trouble>,
     sources: Vec<SourceState>,
@@ -171,6 +172,54 @@ struct Saved {
     watch: Vec<lines::Line>,
     /// Birthdays and other dates, as they were typed.
     dates: Vec<lines::Line>,
+}
+
+/// A course whose outline gives nothing, or that has several.
+#[derive(Debug, PartialEq, Serialize)]
+struct Outlined {
+    course: String,
+    state: HowRead,
+    /// Those of its sections, if they have different ones.
+    choices: Vec<outline_site::Choice>,
+    chosen: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum HowRead {
+    Missing,
+    /// Which one is yours isn't known.
+    Several,
+    /// The one that you chose, not yet.
+    Unread,
+    /// No dates or marks in it.
+    Empty,
+    Chosen,
+}
+
+fn outlined(reports: &[CourseReport], chosen: &BTreeMap<String, String>) -> Vec<Outlined> {
+    let one = |r: &CourseReport| {
+        let chosen = chosen.get(&r.course);
+        let chosen = chosen.filter(|id| r.outlines.iter().any(|o| o.id == **id)).cloned();
+        let several = !r.outlines.is_empty();
+        let state = match r.outline {
+            // Such as a club, which has none.
+            OutlineState::Missing if types::course_codes(&r.course).is_empty() => return None,
+            OutlineState::Missing => HowRead::Missing,
+            _ if several && chosen.is_none() => HowRead::Several,
+            _ if several && chosen != r.yours => HowRead::Unread,
+            OutlineState::NoDates => HowRead::Empty,
+            _ if several => HowRead::Chosen,
+            _ => return None,
+        };
+        Some(Outlined {
+            course: r.course.clone(),
+            state,
+            choices: r.outlines.clone(),
+            chosen,
+        })
+    };
+    reports.iter().filter_map(one).collect()
 }
 
 /// A typed date, and when it is next.
@@ -260,6 +309,8 @@ const LINES: &str = "unclear_lines";
 const COURSES: &str = "courses";
 const MEETINGS: &str = "meetings";
 const SECTIONS: &str = "sections";
+/// The outline that you chose, by course.
+const OUTLINES: &str = "outlines";
 const REPORTS: &str = "reports";
 const PROBLEMS: &str = "problems";
 const SOURCES: &str = "sources";
@@ -375,6 +426,7 @@ fn read_saved(db: &Connection) -> Result<Saved, Failure> {
         crowdmark: store::setting(db, CROWDMARK)?.map(|v| v == "yes"),
         unread: vec![],
         reports: vec![],
+        outlines: vec![],
         problems: vec![],
         sources: vec![],
         updates: vec![],
@@ -397,6 +449,7 @@ fn read_saved(db: &Connection) -> Result<Saved, Failure> {
     (saved.lessons, saved.sections) = lessons::yours(&meetings, &json_setting(db, &of(term, SECTIONS))?);
     saved.reports = json_setting(db, &of(term, REPORTS))?;
     saved.reports.retain(|r| shown(&r.course));
+    saved.outlines = outlined(&saved.reports, &json_setting(db, &of(term, OUTLINES))?);
     saved.problems = json_setting(db, &of(term, PROBLEMS))?;
     saved.last_checked = store::setting(db, &of(term, LAST_CHECKED))?;
     saved.unread = unread(db, term)?;
@@ -598,6 +651,7 @@ fn known(db: &Connection, term: Term, already: Vec<String>) -> Result<check::Kno
         already,
         submitted: handed_in.collect(),
         files: json_setting(db, &of(term, FILES))?,
+        outlines: json_setting(db, &of(term, OUTLINES))?,
     })
 }
 
@@ -716,6 +770,29 @@ fn set_section(db: &Connection, course: &str, kind: &str, section: Option<String
         None => kinds.remove(kind),
     };
     set_json(db, &key, &all)
+}
+
+/// Says which outline to read, of a course that has several.
+#[tauri::command]
+fn choose_outline(app: AppHandle, course: String, outline: Option<String>) -> Result<Saved, Failure> {
+    let db = database(&app)?;
+    set_outline(&db, &course, outline)?;
+    read_saved(&db)
+}
+
+fn set_outline(db: &Connection, course: &str, outline: Option<String>) -> Result<(), Failure> {
+    let term = semester(db)?.ok_or(Failure::NoSemester)?;
+    let reports: Vec<CourseReport> = json_setting(db, &of(term, REPORTS))?;
+    let mut known = reports.iter().filter(|r| r.course == course).flat_map(|r| &r.outlines);
+    if outline.as_ref().is_some_and(|id| !known.any(|o| o.id == *id)) {
+        return Err(Failure::Changed);
+    }
+    let mut all: BTreeMap<String, String> = json_setting(db, &of(term, OUTLINES))?;
+    match outline {
+        Some(id) => all.insert(course.into(), id),
+        None => all.remove(course),
+    };
+    set_json(db, &of(term, OUTLINES), &all)
 }
 
 /// Opens one of the sites in your browser, and nothing else.
@@ -988,13 +1065,18 @@ fn keep(
         let mut meetings: BTreeMap<String, Vec<Meeting>> = json_setting(db, &of(term, MEETINGS))?;
         meetings.extend(result.meetings);
         set_json(db, &of(term, MEETINGS), &meetings)?;
-        let mut reports: Vec<CourseReport> = if whole {
-            vec![]
-        } else {
-            json_setting(db, &of(term, REPORTS))?
-        };
+        let reports_before: Vec<CourseReport> = json_setting(db, &of(term, REPORTS))?;
+        let mut reports = if whole { vec![] } else { reports_before.clone() };
         reports.retain(|r| !result.courses.iter().any(|c| c.course == r.course));
         reports.extend(result.courses.iter().cloned());
+        // What is known of an outline lasts while its site can't be read.
+        for r in reports.iter_mut().filter(|r| r.outline == OutlineState::Unknown) {
+            if let Some(was) = reports_before.iter().find(|b| b.course == r.course) {
+                r.outline = was.outline;
+                r.outlines = was.outlines.clone();
+                r.yours = was.yours.clone();
+            }
+        }
         reports.sort_by(|a, b| a.course.cmp(&b.course));
         set_json(db, &of(term, REPORTS), &reports)?;
         set_json(db, &of(term, PROBLEMS), &result.problems)?;
@@ -1386,6 +1468,7 @@ pub fn run() {
         add,
         undo,
         choose_section,
+        choose_outline,
         open_site,
         sign_in,
         show_sign_in,
@@ -1537,6 +1620,7 @@ mod tests {
             COURSES,
             MEETINGS,
             SECTIONS,
+            OUTLINES,
             REPORTS,
             PROBLEMS,
             SOURCES,
@@ -1587,6 +1671,7 @@ mod tests {
                         title: "Made up".into(),
                         term: term("1271"),
                         path: None,
+                        label: String::new(),
                     })
                     .collect(),
             ),
@@ -1603,6 +1688,8 @@ mod tests {
             on_learn: courses::OnLearn::Open,
             found: 0,
             outline,
+            outlines: vec![],
+            yours: None,
             mentions,
             problems: vec![],
         }
@@ -1950,6 +2037,79 @@ mod tests {
         assert_eq!(titles(read(&["Lab 1 is due Feb 3."])), ["Lab 1"]);
         assert_eq!(titles(failed()), ["Lab 1"]);
         assert_eq!(titles(read(&[])), Vec::<String>::new());
+    }
+
+    #[test]
+    fn an_outline_that_gives_nothing_is_told_and_one_of_several_chosen() {
+        let db = winter();
+        let page = |n: u32| outline_site::Choice {
+            id: format!("/viewer/view/a{n}"),
+            label: format!("Section 00{n}, Made Up"),
+        };
+        let with = |outline, outlines, yours: Option<u32>| CourseReport {
+            outlines,
+            yours: yours.map(|n| page(n).id),
+            ..report("CS 136", outline, &[])
+        };
+        let checked = |reports: Vec<CourseReport>| {
+            let check = Check {
+                courses: reports,
+                ..result(vec![])
+            };
+            let saved = keep(&db, term("1271"), &user("1"), check, Utc::now(), true)
+                .unwrap()
+                .saved;
+            let short = |o: Outlined| (o.course, o.state, o.choices.len(), o.chosen);
+            saved.outlines.into_iter().map(short).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            checked(vec![
+                report("CS 136", OutlineState::Missing, &[]),
+                report("Made-up Club", OutlineState::Missing, &[]),
+                report("MATH 239", read_outline(), &[]),
+                report("PHYS 121", OutlineState::NoDates, &[]),
+                report("STAT 230", OutlineState::Unknown, &[]),
+            ]),
+            [
+                ("CS 136".to_owned(), HowRead::Missing, 0, None),
+                ("PHYS 121".to_owned(), HowRead::Empty, 0, None),
+            ]
+        );
+        let two = || vec![page(1), page(2)];
+        let is = |state, chosen: Option<&str>| vec![("CS 136".to_owned(), state, 2, chosen.map(str::to_owned))];
+        assert_eq!(
+            checked(vec![with(OutlineState::Several(2), two(), None)]),
+            is(HowRead::Several, None)
+        );
+        assert!(set_outline(&db, "CS 136", Some("/viewer/view/a9".into())).is_err());
+        let state = |n: Option<u32>| {
+            set_outline(&db, "CS 136", n.map(|n| page(n).id)).unwrap();
+            read_saved(&db).unwrap().outlines[0].state
+        };
+        assert_eq!(state(Some(2)), HowRead::Unread);
+        let yours = known(&db, term("1271"), vec![]).unwrap().outlines;
+        assert_eq!(yours["CS 136"], page(2).id);
+        let second = Some("/viewer/view/a2");
+        assert_eq!(
+            checked(vec![with(read_outline(), two(), Some(2))]),
+            is(HowRead::Chosen, second)
+        );
+        // Changed, and taken back.
+        assert_eq!(state(Some(1)), HowRead::Unread);
+        assert_eq!(state(None), HowRead::Several);
+        assert_eq!(state(Some(2)), HowRead::Chosen);
+        // The question lasts while the site can't be read.
+        state(None);
+        let down = || vec![report("CS 136", OutlineState::Unknown, &[])];
+        assert_eq!(checked(down()), is(HowRead::Several, None));
+        assert_eq!(state(Some(2)), HowRead::Chosen);
+        // Another one took its place.
+        assert_eq!(
+            checked(vec![with(OutlineState::Several(2), vec![page(1), page(3)], None)]),
+            is(HowRead::Several, None)
+        );
+        state(None);
+        assert!(known(&db, term("1271"), vec![]).unwrap().outlines.is_empty());
     }
 
     #[test]

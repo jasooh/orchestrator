@@ -4,6 +4,7 @@ import { siteNames } from "../api.ts";
 import { between, full, long, monthDay, weekday, near, over, plus, short, since } from "../dates.ts";
 import { Add } from "../parts/Add.tsx";
 import { DayList } from "../parts/DayList.tsx";
+import { ChooseOutline } from "../parts/Outline.tsx";
 import { QuickBar } from "../parts/QuickBar.tsx";
 import { Figure, Heading, Screen, ToCalendar, ToSettings } from "../parts/Shell.tsx";
 import { Spend } from "../parts/Spend.tsx";
@@ -11,7 +12,7 @@ import { Name, Tick } from "../parts/Tick.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { phone } from "../phone.ts";
 import { useDays, useEntries, usePlanner } from "../state.tsx";
-import { doubt, examName, needsDate, place, told, updateText, worth } from "../words.ts";
+import { doubt, examName, needsDate, outlineNotes, place, told, updateText, worth } from "../words.ts";
 
 const FEW = 5;
 
@@ -19,6 +20,7 @@ export const Today = () => {
   const { saved, now, signIn, signingIn, nextTerm, setup } = usePlanner();
   const { dated } = useEntries();
   const [all, setAll] = useState(false);
+  const [choosing, choose] = useState<string | null>(null);
   // What was ticked just now stays where it is, to be seen and taken back.
   const [ticked, setTicked] = useState<string[]>([]);
   const keep = (id: string) => () => setTicked((t) => [...t, id]);
@@ -42,6 +44,8 @@ export const Today = () => {
   const mustDo = dated.filter((e) => !e.test && (e.when!.day === now.day || (e.when!.day < now.day && (!e.done || ticked.includes(e.id)))));
   const left = mustDo.filter((e) => !e.done).length;
   const out = saved.sources.filter((s) => s.problem === "SignedOut");
+  const unsure = saved.outlines.filter((o) => o.state === "several");
+  const notes = outlineNotes(saved);
 
   const exam = dated.find((e) => e.test && !over(e.when!, now));
   const today = useDays(now.day, now.day)?.[0].items ?? [];
@@ -92,7 +96,7 @@ export const Today = () => {
         </div>
       </section>
 
-      {(soon.length > 0 || out.length > 0 || nextTerm) && (
+      {(soon.length > 0 || out.length > 0 || unsure.length > 0 || nextTerm) && (
         <section aria-label="To do" className="mt-[26px] phone:mt-5">
           <h2 className="head mb-2">To do</h2>
           {soon.map((e) => {
@@ -126,6 +130,17 @@ export const Today = () => {
               )}
             </div>
           )}
+          {unsure.map((o) => (
+            <div key={o.course} className="mb-1 flex min-h-[52px] items-center rounded bg-row py-1 pr-2 pl-[47px] phone:pl-[51px]">
+              <div className="min-w-0 flex-1">
+                <span className="block font-semibold">{o.course} outline</span>
+                <span className="block text-[14px] text-mid">{o.choices.length} outlines</span>
+              </div>
+              <Button size="small" onClick={() => choose(o.course)}>
+                Choose
+              </Button>
+            </div>
+          ))}
           {out.map((s) => (
             <div key={s.site} className="mb-1 flex min-h-[52px] items-center rounded bg-row py-1 pr-2 pl-[47px] phone:pl-[51px]">
               <div className="min-w-0 flex-1">
@@ -146,6 +161,8 @@ export const Today = () => {
         </section>
       )}
 
+      <ChooseOutline course={choosing} close={() => choose(null)} />
+
       {phone && exam && (
         <section aria-label="Next exam" className="mt-5 flex min-h-[50px] shrink-0 items-center justify-between gap-4 border-y border-line">
           <div className="min-w-0">
@@ -165,6 +182,11 @@ export const Today = () => {
         </Heading>
         <Rows entries={next} keep={keep} />
       </section>
+      {phone && notes.length > 0 && (
+        <ul className="mt-5 border-b border-line">
+          <Notes texts={notes} />
+        </ul>
+      )}
       {later.length > 0 && (
         <section aria-label="Later" className="mt-[22px]">
           <h2 className="head mb-1.5">Later</h2>
@@ -244,6 +266,14 @@ const Rows = ({ entries, keep }: { entries: Entry[]; keep: (id: string) => () =>
   );
 };
 
+/** What is wrong with the outlines. */
+const Notes = ({ texts }: { texts: string[] }) =>
+  texts.map((text) => (
+    <li key={text} className="flex min-h-11 items-center border-t border-rule py-2 font-semibold phone:border-line">
+      {text}
+    </li>
+  ));
+
 const Panel = () => {
   const { saved, now, go, edit } = usePlanner();
   const { dated, undated } = useEntries();
@@ -252,6 +282,7 @@ const Panel = () => {
   const names = missing.map((e) => e.title || e.course).slice(0, 3);
   // Questions have a line of their own.
   const updates = saved.updates.filter((u) => u.kind !== "needs").slice(0, missing.length ? 4 : 5);
+  const notes = outlineNotes(saved);
   return (
     <>
       {exam && (
@@ -286,7 +317,8 @@ const Panel = () => {
             </button>
           </li>
         )}
-        {!updates.length && !missing.length && <li className="border-t border-rule pt-3 text-mid">None</li>}
+        <Notes texts={notes} />
+        {!updates.length && !missing.length && !notes.length && <li className="border-t border-rule pt-3 text-mid">None</li>}
       </ul>
       <Spend />
     </>

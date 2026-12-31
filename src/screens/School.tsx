@@ -5,11 +5,25 @@ import { Button } from "../components/ui/button.tsx";
 import { Slider } from "../components/ui/slider.tsx";
 import { full, monthDay, near, over, short, since } from "../dates.ts";
 import { Add } from "../parts/Add.tsx";
+import { ChooseOutline } from "../parts/Outline.tsx";
 import { phone } from "../phone.ts";
 import { Figure, Heading, Screen, ToCalendar, ToSettings } from "../parts/Shell.tsx";
 import { Name } from "../parts/Tick.tsx";
 import { useEntries, usePlanner } from "../state.tsx";
-import { changes, choices, needsDate, percent, siteName, told, twoDates, updateText, weight, worth } from "../words.ts";
+import {
+  changes,
+  choices,
+  needsDate,
+  outlineNotes,
+  percent,
+  siteName,
+  told,
+  twoDates,
+  updateText,
+  weight,
+  whole,
+  worth,
+} from "../words.ts";
 
 const partNames: Partial<Record<Part, string>> = {
   Submissions: "Submissions",
@@ -309,17 +323,49 @@ const SourceRow = ({ source: s }: { source: Source }) => {
   const at = s.checked && since(s.checked, now.day);
   const missing = s.missing.map((p) => partNames[p] ?? p);
   return (
-    <div className="flex min-h-10 items-center border-t border-line">
-      <span className="w-40 shrink-0 font-semibold phone:w-[124px]">{siteNames[s.site]}</span>
-      <span className={`min-w-0 flex-1 ${s.problem ? "text-alert" : "text-mid"}`}>
-        {s.problem ? `${problems[s.problem]}${at ? `, last checked ${at}` : ""}` : (at ?? "Not checked")}
-        {missing.length > 0 && <span className="text-mid">. Not available: {missing.join(", ")}</span>}
-      </span>
-      {s.problem === "SignedOut" && !phone && (
-        <Button variant="solid" size="small" className="my-1" disabled={!!signingIn} onClick={() => void signIn(s.site)}>
-          Sign in
-        </Button>
-      )}
+    <div className="border-t border-line">
+      <div className="flex min-h-10 items-center">
+        <span className="w-40 shrink-0 font-semibold phone:w-[124px]">{siteNames[s.site]}</span>
+        <span className={`min-w-0 flex-1 ${s.problem ? "text-alert" : "text-mid"}`}>
+          {s.problem ? `${problems[s.problem]}${at ? `, last checked ${at}` : ""}` : (at ?? "Not checked")}
+          {missing.length > 0 && <span className="text-mid">. Not available: {missing.join(", ")}</span>}
+        </span>
+        {s.problem === "SignedOut" && !phone && (
+          <Button variant="solid" size="small" className="my-1" disabled={!!signingIn} onClick={() => void signIn(s.site)}>
+            Sign in
+          </Button>
+        )}
+      </div>
+      {s.site === "Outline" && <Outlines />}
+    </div>
+  );
+};
+
+/** The courses whose outline isn't there, says nothing or isn't known. */
+const Outlines = () => {
+  const { saved } = usePlanner();
+  const [choosing, choose] = useState<string | null>(null);
+  const row = "flex min-h-8 items-center gap-4 phone:min-h-11";
+  return (
+    <div className="pb-1.5 pl-40 empty:hidden phone:pl-[124px]">
+      {outlineNotes(saved, "Not found", "Not read yet").map((text) => (
+        <p key={text} className={row}>
+          {text}
+        </p>
+      ))}
+      {saved.outlines
+        .filter((o) => o.state === "several")
+        .map((o) => (
+          <div key={o.course} className={row}>
+            <span className="min-w-0 flex-1">
+              {o.choices.length} outlines: {whole(o.course)}
+            </span>
+            <button type="button" className="link reach" aria-label={`Choose ${o.course} outline`} onClick={() => choose(o.course)}>
+              Choose
+            </button>
+          </div>
+        ))}
+      <ChooseOutline course={choosing} close={() => choose(null)} />
     </div>
   );
 };

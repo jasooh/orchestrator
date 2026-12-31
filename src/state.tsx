@@ -25,7 +25,8 @@ type Planner = {
   change: (e: Entry, action: Action, text: string) => Promise<boolean>;
   add: (item: New) => Promise<boolean>;
   checking: Checking | null;
-  check: () => Promise<void>;
+  /** Reads the sites, for every course or only one. */
+  check: (only?: string) => Promise<void>;
   signIn: (site: Site) => Promise<void>;
   signingIn: Site | null;
   /** The next term, once LEARN has it or this one is over. */
@@ -117,11 +118,11 @@ export function Provider({
     };
   }, [toast]);
 
-  const check = async () => {
+  const check = async (only?: string) => {
     if (checking) return;
     setChecking({ all: [], read: [] });
     try {
-      const { saved, newer } = await api.check(false);
+      const { saved, newer } = await api.check(false, only);
       setSaved(saved);
       setNewer(newer);
     } catch (e) {

@@ -69,8 +69,8 @@ pub enum OutlineState {
     NoDates,
     /// Not on the outline site.
     Missing,
-    /// Sections of the course have different outlines, this many, and nothing
-    /// says which is the student's. None was read.
+    /// Sections of the course have different outlines, this many, and you have
+    /// not said yet which is yours. None was read.
     Several(usize),
     /// It could not be checked. The reason is among the problems.
     Unknown,
@@ -84,6 +84,12 @@ pub struct CourseReport {
     /// there are problems too.
     pub found: usize,
     pub outline: OutlineState,
+    /// All of them, if its sections have different ones.
+    #[serde(default)]
+    pub outlines: Vec<outline_site::Choice>,
+    /// The one of these that you had chosen.
+    #[serde(default)]
+    pub yours: Option<String>,
     /// Lines of the outline with a date that this app could not place.
     pub mentions: Vec<String>,
     pub problems: Vec<Trouble>,
@@ -134,6 +140,8 @@ pub struct Known {
     /// Course and folder of what is handed in.
     pub submitted: BTreeSet<(String, String)>,
     pub files: BTreeMap<String, Vec<PdfRead>>,
+    /// The outline that you chose, by course.
+    pub outlines: BTreeMap<String, String>,
 }
 
 /// The sites to read. All but LEARN are extra.
@@ -651,11 +659,18 @@ async fn check_course(
         OutlineState::Missing
     };
     let (access, base) = sites.outline;
-    let mut listed = vec![];
+    let (mut listed, mut choices, mut yours) = (vec![], vec![], None);
     if !no_outline_site {
         match outlines_of(sites, course).await {
-            Ok(found) if found.len() > 1 && course.outlines.is_empty() => {
-                outline = OutlineState::Several(found.len());
+            Ok(mut found) if found.len() > 1 && course.outlines.is_empty() => {
+                choices = outline_site::choices(&found);
+                let chosen = known.outlines.get(&course.code);
+                found.retain(|l| l.path.is_some() && l.path.as_ref() == chosen);
+                match found.first() {
+                    Some(one) => yours = one.path.clone(),
+                    None => outline = OutlineState::Several(choices.len()),
+                }
+                listed = found;
             }
             Ok(found) => listed = found,
             Err(problem) => {
@@ -709,6 +724,8 @@ async fn check_course(
         on_learn: course.on_learn(),
         found: found.len(),
         outline,
+        outlines: choices,
+        yours,
         mentions,
         problems,
     };
@@ -1088,6 +1105,53 @@ mod tests {
         );
         assert_eq!(c.courses[0].found, 1, "LEARN is still read for these courses");
         assert!(c.hidden.is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_outline_that_you_chose_is_read() {
+        let outlines = TestServer::start(|path| {
+            let row = |url: &str, section: &str, who: &str| {
+                format!(
+                    r#"{{"term":"1271","courses":"CS 136","title":"T","url":"/viewer/view/{url}","sections":"{section}","instructors":["{who}"]}}"#
+                )
+            };
+            let body = match path {
+                "/viewer/api/search/?q=CS%20136" => {
+                    format!("[{},{}]", row("a1", "001", "Made Up"), row("a2", "002", "Some One"))
+                }
+                p if p.starts_with("/viewer/api/search/") => "[]".to_owned(),
+                "/viewer/view/a2" => include_str!("../../fixtures/outline.html").replace("Fall 2026", "Winter 2027"),
+                other => panic!("{other} should not be opened"),
+            };
+            response("200 OK", "", &body)
+        });
+        let server = server(|_| None);
+        let (outline, outline_base) = client(&outlines);
+        let sites = Sites {
+            learn: &learn_at(&server),
+            outline: (&outline, &outline_base),
+            crowdmark: None,
+            odyssey: None,
+        };
+        let read = async |chosen: Option<&str>| {
+            let known = Known {
+                outlines: chosen.map(|id| ("CS 136".into(), id.into())).into_iter().collect(),
+                ..Known::default()
+            };
+            let c = check(&sites, winter(), &Choices::new(), &known, now(), |_| ())
+                .await
+                .unwrap();
+            let report = c.courses.into_iter().next().unwrap();
+            let labels: Vec<_> = report.outlines.into_iter().map(|o| o.label).collect();
+            assert_eq!(labels, ["Section 001, Made Up", "Section 002, Some One"]);
+            (report.outline, c.outlines.len(), report.yours)
+        };
+        assert_eq!(read(None).await, (OutlineState::Several(2), 0, None));
+        let items = OutlineState::Read { found: 5, undated: 5 };
+        let second = Some("/viewer/view/a2");
+        assert_eq!(read(second).await, (items, 5, second.map(str::to_owned)));
+        // The one that was chosen is gone, so it is asked again.
+        assert_eq!(read(Some("/viewer/view/a9")).await, (OutlineState::Several(2), 0, None));
     }
 
     #[tokio::test]

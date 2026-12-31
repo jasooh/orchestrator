@@ -1,4 +1,4 @@
-import { siteNames, type Action, type Entry, type Site, type Told, type Update } from "./api.ts";
+import { siteNames, type Action, type Entry, type Outline, type Saved, type Site, type Told, type Update } from "./api.ts";
 import { full, over, short, type When } from "./dates.ts";
 
 const lower = (s: string) => (/^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
@@ -38,6 +38,18 @@ export function updateText(u: Update, today: string): string {
       return `${u.title || "Something"}: no date`;
   }
 }
+
+/** A course that isn't broken between its letters and its number. */
+export const whole = (course: string) => course.replaceAll(" ", "\u00a0");
+
+/** "No outline: CS 241", for each thing that is wrong with some. */
+export const outlineNotes = ({ outlines }: Saved, missing = "No outline", unread = "Outline not read yet"): string[] => {
+  const note = (text: string, state: Outline["state"]) => {
+    const those = outlines.filter((o) => o.state === state).map((o) => whole(o.course));
+    return those.length ? [`${text}: ${those.join(", ")}`] : [];
+  };
+  return [...note(missing, "missing"), ...note("No dates in outline", "empty"), ...note(unread, "unread")];
+};
 
 type Now = { day: string; time: string };
 /** Without a date, and still worth asking about. */

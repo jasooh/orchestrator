@@ -7,6 +7,7 @@ import { Switch } from "../components/ui/switch.tsx";
 import { clock, inWaterloo, since } from "../dates.ts";
 import { money } from "../money.ts";
 import { Select } from "../parts/fields.tsx";
+import { useOutline } from "../parts/Outline.tsx";
 import { phone } from "../phone.ts";
 import { Figure, Screen } from "../parts/Shell.tsx";
 import { usePlanner } from "../state.tsx";
@@ -276,7 +277,9 @@ const Toggle = ({ name, on, turn }: { name: string; on: boolean; turn: (on: bool
 /** Which lecture or tutorial it is, where there are several. */
 export const Sections = ({ heading = "Sections" }: { heading?: string }) => {
   const { saved, attempt } = usePlanner();
-  if (!saved.sections.length) return null;
+  const chooseOutline = useOutline();
+  const several = saved.outlines.filter((o) => o.choices.length > 0);
+  if (!saved.sections.length && !several.length) return null;
   const days = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   return (
     <section aria-label="Sections" className="mt-10 shrink-0 pb-4">
@@ -298,6 +301,25 @@ export const Sections = ({ heading = "Sections" }: { heading?: string }) => {
             {s.sections.map(([name, meetings]) => (
               <option key={name} value={name}>
                 {name}: {meetings.map((m) => `${m.days.map((d) => days[d]).join(" ")} ${clock(m.from)}`).join(", ")}
+              </option>
+            ))}
+          </Select>
+        </label>
+      ))}
+      {several.map((o) => (
+        <label key={o.course} className="flex min-h-14 items-center gap-6 border-t border-line phone:flex-wrap phone:gap-1.5 phone:py-2.5">
+          <span className="flex-1 phone:basis-full">
+            <span className="font-semibold">{o.course}</span> <span className="text-mid">outline</span>
+          </span>
+          <Select
+            className="w-[340px] max-[1300px]:w-[270px] phone:w-full"
+            value={o.chosen ?? ""}
+            onChange={(e) => void chooseOutline(o, e.target.value || null)}
+          >
+            <option value="">Choose</option>
+            {o.choices.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.label}
               </option>
             ))}
           </Select>

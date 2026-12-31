@@ -65,6 +65,13 @@ export type Grade = { id: string; course: string; title: string; shown: string; 
 export type Aim = { now: { average: number; graded: number }; target: number; needed: number | null };
 export type Meeting = { section: string; kind: string; days: number[]; from: string; until: string; room: string | null };
 export type Sections = { course: string; kind: string; sections: [string, Meeting[]][]; chosen: string | null };
+/** A course whose outline gives nothing, or that has several. */
+export type Outline = {
+  course: string;
+  state: "missing" | "several" | "unread" | "empty" | "chosen";
+  choices: { id: string; label: string }[];
+  chosen: string | null;
+};
 export type Term = { code: string; name: string };
 export type Saved = {
   semester: Term | null;
@@ -75,6 +82,7 @@ export type Saved = {
   last_checked: string | null;
   crowdmark: boolean | null;
   unread: string[];
+  outlines: Outline[];
   sources: Source[];
   updates: Update[];
   grades: Grade[];
@@ -149,6 +157,7 @@ export const api = {
   add: (item: New) => invoke<Done>("add", { new: item }),
   undo: (what: Done["undo"]) => invoke<Saved>("undo", { what }),
   section: (course: string, kind: string, section: string | null) => invoke<Saved>("choose_section", { course, kind, section }),
+  outline: (course: string, outline: string | null) => invoke<Saved>("choose_outline", { course, outline }),
   signIn: (site: Site) => invoke<boolean>("sign_in", { site: site.toLowerCase() }),
   showSignIn: () => invoke("show_sign_in"),
   cancelSignIn: () => invoke("cancel_sign_in"),
@@ -156,7 +165,7 @@ export const api = {
   knownSemesters: () => invoke<Semesters | null>("known_semesters"),
   semesters: (replace: boolean) => invoke<Semesters>("semesters", { replace }),
   choose: (term: string, courses: Record<string, boolean>) => invoke<Saved>("choose_semester", { term, courses }),
-  check: (missing: boolean) => invoke<Checked>("check", { missing, only: null }),
+  check: (missing: boolean, only: string | null = null) => invoke<Checked>("check", { missing, only }),
   days: (from: string, to: string) => invoke<Day[]>("days", { from, to }),
   event: (id: number | null, day: string, text: string) => invoke<Saved>("set_event", { id, day, text }),
   skip: (id: number, day: string, skip: boolean) => invoke<Saved>("skip_event", { id, day, skip }),

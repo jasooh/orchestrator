@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { dayBefore, on, post, semester, startBench, type Bench } from "./bench.ts";
+import { dayBefore, on, post, outlined, semester, startBench, type Bench } from "./bench.ts";
 
 let bench: Bench;
 before(async () => void (bench = await startBench()));
@@ -108,6 +108,34 @@ test("a date in doubt is marked where it stands", async () => {
     await exam.getByText("Cancelled?").waitFor({ state: "detached" });
     await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
     await exam.getByText("Cancelled?").waitFor();
+    assert.deepEqual(wrong, []);
+    await page.context().close();
+  }
+});
+
+test("a missing outline is told, and one of two asked for", async () => {
+  for (const phone of [false, true]) {
+    await bench.seed(outlined());
+    const { page, wrong } = await bench.open({ phone });
+    const where = phone ? page.getByRole("main") : page.getByRole("complementary");
+    await where.getByText("No outline: CS 241").waitFor();
+    await where.getByText("No dates in outline: PHYS 121").waitFor();
+    const row = page.getByRole("region", { name: "To do" }).locator("div.bg-row", { hasText: "MATH 239 outline" });
+    await row.getByRole("button", { name: "Choose" }).click();
+    await page.getByRole("dialog", { name: "MATH 239 outline" }).getByRole("button", { name: "Section 002, Some One" }).click();
+    await row.waitFor({ state: "detached" });
+    const checks = () =>
+      page.evaluate(() => (window as any).fake.calls.filter(([name]: [string]) => name === "check").map(([, a]: any) => a));
+    if (phone) {
+      // Only the laptop can read it.
+      await where.getByText("Outline not read yet: MATH 239").waitFor();
+      assert.deepEqual(await checks(), []);
+    } else {
+      await page.getByRole("region", { name: "Next 7 days" }).getByRole("button", { name: "Assignment 7" }).waitFor();
+      assert.deepEqual(await checks(), [{ missing: false, only: "MATH 239" }]);
+      await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+      await row.waitFor();
+    }
     assert.deepEqual(wrong, []);
     await page.context().close();
   }
