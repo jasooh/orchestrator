@@ -12,8 +12,10 @@ type Planner = {
   setSaved: (s: Saved) => void;
   now: { day: string; time: string };
   screen: Screen;
-  /** Opens a screen, unless what is on this one has to be saved first. */
-  go: (to: Screen) => void;
+  /** Opens a screen, unless what is on this one has to be saved first. The
+   * Calendar opens on the day that is asked for, School at the part. */
+  go: (to: Screen, at?: string | null) => void;
+  at: string | null;
   /** Asked before leaving a screen. `false` stays. */
   guard: (ask: ((then: () => void) => boolean) | null) => void;
   /** The entry that is open for editing. */
@@ -51,7 +53,7 @@ export function Provider({
 }) {
   const [saved, setSaved] = useState(first);
   const [now, setNow] = useState(clockNow);
-  const [screen, setScreen] = useState<Screen>("today");
+  const [{ screen, at }, setScreen] = useState<{ screen: Screen; at: string | null }>({ screen: "today", at: null });
   const [editing, setEditing] = useState<Planner["editing"]>(null);
   const edit: Planner["edit"] = (id, when) => setEditing(id === null ? null : { id, when });
   const [toast, say] = useState<Toast | null>(null);
@@ -154,11 +156,12 @@ export function Provider({
     setSaved,
     now,
     screen,
-    go: (to) => {
+    at,
+    go: (to, at = null) => {
       const leave = () => {
         ask.current = null;
         edit(null);
-        setScreen(to);
+        setScreen({ screen: to, at });
       };
       if (to === screen || !ask.current || ask.current(leave)) leave();
     },
@@ -189,7 +192,7 @@ export function Provider({
   const shown = (
     <div
       role="status"
-      className="fixed bottom-6 left-32 z-40 phone:inset-x-4 phone:bottom-[80px] phone:in-[body:has([data-bar=low])]:bottom-[152px] phone:in-[body:has([data-bar=tall])]:bottom-[214px]"
+      className="fixed bottom-6 left-32 z-40 phone:inset-x-4 phone:bottom-[80px] phone:in-[body:has([data-bar=low])]:bottom-[152px] phone:in-[body:has([data-bar=tall])]:bottom-[214px] phone:low:in-[body:has([data-bar=tall])]:bottom-[152px]"
     >
       {signingIn && !toast ? (
         <Bubble text={`${siteNames[signingIn]} sign-in open`} button="Cancel" press={() => void api.cancelSignIn()} />

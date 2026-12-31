@@ -38,9 +38,9 @@ const Dot = ({ kind, exam }: { kind: Kind; exam?: boolean }) => (
 );
 
 export const Calendar = () => {
-  const { saved, now } = usePlanner();
-  const [day, setDay] = useState(now.day);
-  const [month, setMonth] = useState(firstOf(now.day));
+  const { saved, now, at: asked } = usePlanner();
+  const [day, setDay] = useState(asked ?? now.day);
+  const [month, setMonth] = useState(firstOf(day));
   const [off, setOff] = useState<Kind[]>([]);
   // The week after this one is always there, also at the end of a month.
   const nextWeek = plus(mondayOf(now.day), 7),

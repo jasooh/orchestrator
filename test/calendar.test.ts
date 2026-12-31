@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, beforeEach, test } from "node:test";
-import type { Page } from "playwright";
+import type { Locator, Page } from "playwright";
 import { on, semester, startBench, type Bench } from "./bench.ts";
 
 let bench: Bench;
@@ -273,6 +273,36 @@ test("the month says which course, and shows an exam first", async () => {
     small.page.locator(`[data-day="2027-${day}"] i`).evaluateAll((all) => all.map((e) => Math.round(e.getBoundingClientRect().width)));
   await small.page.locator('[data-day="2027-02-10"] i').first().waitFor();
   assert.deepEqual([await wide("02-10"), await wide("02-18"), await wide("02-13")], [[18, 8, 8], [8], []]);
+});
+
+test("the calendar opens where the link to it stands", async () => {
+  await bench.seed(semester());
+  await bench.call("write_line", { kind: "date", id: null, text: "Anniversary Jun 12", today: "2027-02-04" });
+  const { page } = await bench.open();
+  const nav = (name: string) => page.getByRole("navigation").getByRole("button", { name }).click();
+  const link = (region: string) => page.getByRole("region", { name: region }).getByRole("button", { name: "Calendar" });
+  const opened = async (link: Locator, month: string, day: string) => {
+    await link.click();
+    await page.getByRole("heading", { name: month }).waitFor();
+    await page.getByRole("complementary").getByText(day, { exact: true }).waitFor();
+  };
+  await opened(link("Next 7 days"), "February", "Feb 9");
+  await nav("School");
+  await page.getByRole("button", { name: /^STAT 231/ }).click();
+  await opened(link("Remaining"), "February", "Feb 4");
+  await nav("School");
+  await page.getByRole("button", { name: /^MATH 239/ }).click();
+  await opened(link("Remaining"), "February", "Feb 10");
+  await nav("Relationship");
+  await opened(link("Dates"), "June", "Jun 12");
+  // From the icon it is today, as before.
+  await nav("Today");
+  await nav("Calendar");
+  await page.getByRole("complementary").getByText("Feb 4", { exact: true }).waitFor();
+  const small = await bench.open({ phone: true });
+  await small.page.getByRole("navigation").getByRole("button", { name: "Relationship" }).click();
+  await small.page.locator("[data-bar]").getByRole("button", { name: "Calendar" }).click();
+  await small.page.getByRole("heading", { name: "June" }).waitFor();
 });
 
 test("the week after this one is always there", async () => {

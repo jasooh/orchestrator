@@ -22,7 +22,9 @@ const partNames: Partial<Record<Part, string>> = {
 const FEW = 6;
 
 export const School = () => {
-  const { saved, now, checking, check, signingIn } = usePlanner();
+  const { saved, now, checking, check, signingIn, at } = usePlanner();
+  const next = useEntries().dated.find((e) => !e.done && !over(e.when!, now) && e.when!.day >= now.day);
+  useEffect(() => document.querySelector(`main [aria-label="${at}"]`)?.scrollIntoView(), []);
   const [picked, pick] = useState<string | null>(null);
   const course = saved.courses.find((c) => c === picked) ?? saved.courses.find((c) => saved.standings[c]) ?? saved.courses[0];
   const reading = checking?.all.find((c) => !checking.read.includes(c));
@@ -61,7 +63,7 @@ export const School = () => {
       <section aria-label="Grades" className="shrink-0 rounded-box border border-line px-1.5 pt-3.5 pb-3">
         <div className="mx-2.5 mb-2 flex min-h-6 items-center justify-between">
           <h2 className="head">Grades</h2>
-          {phone ? <ToCalendar /> : <span className="w-[130px] text-[14px] text-mid">Due next</span>}
+          {phone ? <ToCalendar day={next?.when!.day} /> : <span className="w-[130px] text-[14px] text-mid">Due next</span>}
         </div>
         {saved.courses.map((c) => (
           <GradeRow key={c} course={c} on={c === course} press={() => pick(c)} />
@@ -210,7 +212,7 @@ const Questions = () => {
                 <span className="font-semibold">{e.title || e.course}</span>{" "}
                 <span className="text-mid">{[e.title && e.course, siteName(e.from ?? "Outline")].filter(Boolean).join(", ")}</span>
                 {e.need!.says && <p className="words text-[14px] text-mid">{e.need!.says}</p>}
-                <div className="mt-2 flex flex-wrap items-center gap-2">
+                <div className="mt-2 flex flex-wrap items-center gap-2 phone:min-h-11">
                   {e.need!.days.slice(0, 5).map((d) => (
                     <button
                       key={d.day}
@@ -384,7 +386,7 @@ const Course = ({ course }: { course: string }) => {
         </section>
       )}
       <section aria-label="Remaining">
-        <Heading side={<ToCalendar />}>Remaining</Heading>
+        <Heading side={<ToCalendar day={left.find((e) => e.when && e.when.day >= now.day)?.when!.day} />}>Remaining</Heading>
         <ul className="mt-2">
           {left.map((e) => (
             <li key={e.id} className="min-h-12 border-t border-rule pt-2 pb-1.5">

@@ -166,7 +166,10 @@ export const Settings = () => {
           </Clock>
           <Toggle name="Date changes" on={now.changes} turn={(changes) => put({ changes })} />
           <Toggle name="Sign-in expired" on={now.signed_out} turn={(signed_out) => put({ signed_out })} />
-          <div className="sticky -bottom-6 -mb-6 flex h-[69px] shrink-0 items-center gap-3 border-t border-ink bg-white">
+          <div
+            data-bar="low"
+            className="sticky -bottom-6 -mb-6 phone:-bottom-16 flex h-[69px] shrink-0 items-center gap-3 border-t border-ink bg-white"
+          >
             <span className="flex-1 text-mid">{changed ? `${changed} unsaved ${changed === 1 ? "change" : "changes"}` : "No changes"}</span>
             {changed > 0 && <Button onClick={() => setNow(base)}>Discard</Button>}
             <Button variant="solid" disabled={!changed} onClick={() => void save()}>
@@ -219,7 +222,7 @@ const Times = ({ name, value, evening, set }: TimesProps) => {
             </Button>
           )}
         </div>
-        <div className="mt-[7px] flex min-h-7 flex-wrap items-center gap-1.5">
+        <div className="mt-[7px] flex min-h-7 flex-wrap items-center gap-1.5 phone:pb-2.5">
           {at.map((i) => (
             <span key={i} className="flex h-7 items-center rounded bg-panel pl-[9px] text-[14px] font-semibold whitespace-nowrap">
               {stops[i][0]}

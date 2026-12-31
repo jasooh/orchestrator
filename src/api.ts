@@ -247,7 +247,7 @@ export function why(error: unknown): string {
     case "NoSemester":
       return "No semester chosen";
     default:
-      return "Couldn't be saved";
+      return "Didn't work";
   }
 }
 export const problems: Record<Problem, string> = {

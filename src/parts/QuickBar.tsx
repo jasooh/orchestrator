@@ -44,8 +44,8 @@ export const QuickBar = () => {
       say({ text: "No spending today", undo: back(() => quick.none(now.day, false)) });
     });
   return (
-    <section aria-label="Spending" data-bar="tall" className="shrink-0 bg-panel short:hidden">
-      <div className="grid auto-cols-fr grid-flow-col gap-2 px-5 pt-3 pb-2.5 empty:hidden">
+    <section aria-label="Spending" data-bar="tall" className="shrink-0 bg-panel low:flex low:h-16 low:justify-end short:hidden">
+      <div className="grid auto-cols-fr grid-flow-col gap-2 px-5 pt-3 pb-2.5 empty:hidden low:min-w-0 low:flex-1 low:gap-1.5 low:py-2 low:pr-2 low:pl-3">
         {known.buttons.map((b, i) => (
           <button
             key={i}
@@ -58,17 +58,19 @@ export const QuickBar = () => {
           </button>
         ))}
       </div>
-      <div className="flex h-[60px] items-center gap-6 pl-5">
+      <div className="flex h-[60px] items-center gap-6 pl-5 low:h-full low:pl-0">
         {!known.week.at(-1)![1] && (
-          <button type="button" className="link reach text-[14px]" onClick={() => void none()}>
+          <button type="button" className="link reach text-[14px] low:hidden" onClick={() => void none()}>
             None today
           </button>
         )}
-        <button type="button" className="link reach text-[14px]" onClick={() => setEditing(true)}>
+        <button type="button" className="link reach text-[14px] low:hidden" onClick={() => setEditing(true)}>
           Edit
         </button>
-        <span className="flex-1" />
-        <SlantButton press={() => setPad("")}>Other amount</SlantButton>
+        <span className="flex-1 low:hidden" />
+        <SlantButton press={() => setPad("")}>
+          Other<span className="low:hidden"> amount</span>
+        </SlantButton>
       </div>
       <Dialog title={pad || "Spending"} open={pad !== null} onClose={() => setPad(null)}>
         <Pad
@@ -79,6 +81,19 @@ export const QuickBar = () => {
             void add(name, cents, category);
           }}
         />
+        {/* A small phone has no room for them beside the buttons. */}
+        {pad === "" && (
+          <div className="mt-5 hidden justify-between low:flex">
+            <button type="button" className="link reach text-[14px]" onClick={() => (setPad(null), setEditing(true))}>
+              Edit buttons
+            </button>
+            {!known.week.at(-1)![1] && (
+              <button type="button" className="link reach text-[14px]" onClick={() => (setPad(null), void none())}>
+                None today
+              </button>
+            )}
+          </div>
+        )}
       </Dialog>
       <Dialog title="Quick buttons" open={editing} onClose={() => setEditing(false)}>
         <Edit

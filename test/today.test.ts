@@ -476,6 +476,89 @@ test("adding something", async () => {
   await page.getByRole("region", { name: "Next 7 days" }).getByRole("button", { name: "Essay" }).waitFor();
 });
 
+test("before the term begins, Add starts with its first day", async () => {
+  await bench.seed(semester());
+  const { page } = await bench.open({ now: "2026-12-30T10:00:00-05:00" });
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  assert.equal(await page.getByLabel("Date", { exact: true }).inputValue(), "2027-01-01");
+  await page.getByLabel("Name").fill("Buy a lab coat");
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("status").getByText("Buy a lab coat added").waitFor();
+});
+
+test("a fault that isn't known says no more than that it didn't work", async () => {
+  await bench.seed(semester());
+  const { page } = await bench.open();
+  await page.evaluate(() => ((window as any).fake.fail = { check: { reason: "Internal" } }));
+  await page.getByRole("navigation").getByRole("button", { name: "School" }).click();
+  await page.getByRole("button", { name: "Refresh" }).click();
+  await page.getByRole("status").getByText("Didn't work", { exact: true }).waitFor();
+});
+
+test("what was ticked by accident can be found again", async () => {
+  const sites = semester();
+  sites.items.push(
+    { source: "LearnDropbox", course: "CS 241", title: "Old lab", when: on("01-20 17:00") },
+    { source: "LearnDropbox", course: "PHYS 121", title: "Reading", when: on("02-04 20:00") },
+  );
+  await bench.seed(sites);
+  const saved = await bench.call("saved");
+  for (const title of ["Old lab", "Reading", "Lab 2", "Assignment 5"]) {
+    const e = saved.entries.find((e) => e.title === title)!;
+    await bench.call("change", { id: e.id, mark: e.mark, action: { done: true } });
+  }
+  for (const phone of [false, true]) {
+    const { page, wrong } = await bench.open({ phone });
+    const todo = page.getByRole("region", { name: "To do" });
+    // What was due today stands there already.
+    await todo.getByRole("button", { name: "Done: 3" }).click();
+    const rows = todo.getByRole("listitem");
+    assert.deepEqual(
+      await parts(rows),
+      phone
+        ? [
+            "Assignment 5 | MATH 239, 3% | Thu 18 | 5:00 pm",
+            "Lab 2 | PHYS 121, 2% | Tue 9 | 5:00 pm",
+            "Old lab | CS 241 | Wed Jan 20 | 5:00 pm",
+          ]
+        : [
+            "Assignment 5 | MATH 239 | 3% | Thu 18, 5:00 pm",
+            "Lab 2 | PHYS 121 | 2% | Tue 9, 5:00 pm",
+            "Old lab | CS 241 | Wed Jan 20, 5:00 pm",
+          ],
+    );
+    await rows.filter({ hasText: "Lab 2" }).getByRole("checkbox").click();
+    await page.getByRole("region", { name: "Next 7 days" }).getByRole("button", { name: "Lab 2", exact: true }).waitFor();
+    await todo.getByRole("button", { name: "Done: 2" }).waitFor();
+    await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+    await todo.getByRole("button", { name: "Done: 3" }).waitFor();
+    assert.deepEqual(wrong, []);
+  }
+  // Also when there is nothing else to do.
+  const after = await bench.open({ now: "2027-05-10T10:00:00-04:00" });
+  await after.page
+    .getByRole("region", { name: "To do" })
+    .getByRole("button", { name: /^Done: / })
+    .waitFor();
+});
+
+test("the phone has a line for updates", async () => {
+  await bench.seed(dayBefore(), semester());
+  const { page } = await bench.open({ phone: true });
+  const line = page.getByRole("main").getByRole("listitem").filter({ hasText: "Updates: 3" });
+  await line.waitFor();
+  assert.deepEqual(await parts(line), ["Updates: 3 | A3 moved to Fri 5, CS 241 | School"]);
+  await line.getByRole("button", { name: "School" }).click();
+  await page.getByRole("region", { name: "Updates" }).getByText("A3 moved to Fri 5").waitFor();
+  const top = (await page.getByRole("heading", { name: "Updates" }).boundingBox())!.y;
+  assert.ok(top < 500, `it is ${top} px down`);
+  // Without news there is no line.
+  await bench.seed(semester());
+  const quiet = await bench.open({ phone: true });
+  await quiet.page.getByRole("main").getByText("No date: 2").waitFor();
+  assert.equal(await quiet.page.getByText(/^Updates/).count(), 0);
+});
+
 test("later by weeks, with every exam", async () => {
   const sites = semester();
   for (let i = 0; i < 9; i++)

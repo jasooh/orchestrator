@@ -45,7 +45,7 @@ export const DayList = ({ items, day, wide }: { items: DayItem[]; day: string; w
             {opens ? (
               <button
                 type="button"
-                className={`${row} relative phone:after:absolute phone:after:inset-x-0 phone:after:-inset-y-[5px] hover:[&>span:nth-child(3)]:underline`}
+                className={`${row} phone:min-h-11 hover:[&>span:nth-child(3)]:underline`}
                 onClick={() =>
                   i.kind === "date"
                     ? go("relationship")
