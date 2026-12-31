@@ -6,10 +6,6 @@ use std::collections::BTreeSet;
 use super::ahead::{Ahead, Cards, Open, Purse, Slot, Tuition, Way, ALL};
 use super::*;
 
-/// A card payment this many days before a due day is for that one.
-const EARLY: i64 = 21;
-/// Pay and bills are a few days early or late in a bank file.
-const NEAR: i64 = 5;
 /// For so many days it is looked up what was paid already.
 const LOOKED_UP: u64 = 45;
 
@@ -414,7 +410,7 @@ struct Moved {
     into: Cents,
     /// Out of chequing for cards.
     cards: Cents,
-    /// Tuition that was paid from chequing and didn't come from savings yet.
+    /// Tuition that was paid from chequing and is still to come from savings.
     fees: Cents,
 }
 
@@ -446,8 +442,11 @@ pub(super) struct Now {
     /// What is needed from savings. Of what goes there, how much is for each
     /// goal, and for emergencies.
     pub from_savings: Cents,
+    pub next_term: Cents,
     pub goals: Vec<(i64, Cents)>,
     pub emergency: Cents,
+    /// Moved there for it already. `None` once all of it is done.
+    pub moved: Option<Cents>,
 }
 
 /// What was put into something on a payday, or on one after it.
@@ -462,15 +461,24 @@ impl Books {
         let saves = self.saves();
         // What came from savings, by either account.
         let mut back = (0, 0);
+        // When something was saved, and when tuition was paid.
+        let (mut saved, mut paid) = (vec![], None);
         for a in &self.accounts {
             let here = |e: &&Entry| e.day >= from && e.day < until && counts(e, a, &self.accounts);
             for e in self.entries.iter().filter(here) {
+                let at = (e.day, e.logged);
                 match (a.kind, e.category.as_deref()) {
                     (Kind::Chequing, Some(TRANSFER)) if e.cents > 0 => back.0 += e.cents,
                     (Kind::Chequing, Some(TRANSFER)) => m.out -= e.cents,
                     (Kind::Savings, Some(TRANSFER)) if e.cents < 0 => back.1 -= e.cents,
-                    (Kind::Savings, Some(TRANSFER)) => m.into += e.cents,
-                    (Kind::Chequing, Some(TUITION)) if saves => m.fees -= e.cents,
+                    (Kind::Savings, Some(TRANSFER)) => {
+                        m.into += e.cents;
+                        saved.push((at, e.cents));
+                    }
+                    (Kind::Chequing, Some(TUITION)) if saves => {
+                        m.fees -= e.cents;
+                        paid = paid.max(Some(at));
+                    }
                     (Kind::Chequing, Some(PAYMENT)) => m.cards -= e.cents,
                     // Something that was given back isn't spent.
                     (Kind::Chequing, Some(c)) if !FIXED.contains(&c) => m.spent -= e.cents,
@@ -481,22 +489,30 @@ impl Books {
         }
         // What came from savings was for tuition first.
         let fees = m.fees.max(0);
-        m.fees = (fees - back.0).max(0);
         m.out -= (back.0 - fees).max(0);
         m.into -= (back.1 - fees).max(0);
+        // What there was too little for in savings by then was paid with this
+        // pay, which is as if it had been saved before.
+        let after = saved.iter().filter(|s| paid.is_some_and(|p| s.0 > p)).map(|s| s.1);
+        let there = (self.savings().0 - after.sum::<Cents>()).max(0);
+        let open = (fees - back.0).max(0);
+        m.fees = open.min(there);
+        m.out += open - m.fees;
+        m.into += open - m.fees;
         m
     }
 
-    /// Bought with cards from one day on, before another.
-    fn bought(&self, from: NaiveDate, until: NaiveDate) -> Cents {
-        let card = |e: &&Entry| {
-            let is = |a: &&Account| Some(a.id) == e.account;
-            self.accounts.iter().find(is).is_some_and(|a| a.kind == Kind::Card)
-        };
+    /// Bought with each card from one day on, before another.
+    fn bought(&self, from: NaiveDate, until: NaiveDate) -> Vec<(i64, Cents)> {
         let not = |c: &str| [PAYMENT, TRANSFER, INTEREST, INCOME].contains(&c);
-        let rows = self.entries.iter().filter(|e| e.day >= from && e.day < until);
-        let rows = rows.filter(card).filter(|e| !e.category.as_deref().is_some_and(not));
-        -rows.map(|e| e.cents).sum::<Cents>().min(0)
+        let on = |a: &Account| {
+            let rows = self.entries.iter().filter(|e| e.account == Some(a.id));
+            let rows = rows.filter(|e| e.day >= from && e.day < until);
+            let rows = rows.filter(|e| !e.category.as_deref().is_some_and(not));
+            (a.id, -rows.map(|e| e.cents).sum::<Cents>().min(0))
+        };
+        let cards = self.accounts.iter().filter(|a| a.kind == Kind::Card);
+        cards.map(on).collect()
     }
 
     /// For each goal, a part of what there is to spend on a payday.
@@ -535,14 +551,12 @@ impl Books {
         let tomorrow = today + Days::new(1);
         let bought = self.bought(if by_itself { since } else { payday }, tomorrow);
         let before = match slots.before.last() {
-            Some((from, ..)) if !by_itself => self.bought(*from, payday),
+            Some((from, ..)) if !by_itself => self.bought(*from, payday).iter().map(|b| b.1).sum(),
             _ => 0,
         };
 
         let end = NaiveDate::MAX;
-        let mut moved = self.moved(since, end, counts);
-        // No more comes back than there is.
-        moved.fees = moved.fees.min(saved);
+        let moved = self.moved(since, end, counts);
         let sent: Vec<(&Account, PaidOn)> = self
             .accounts
             .iter()
@@ -569,9 +583,10 @@ impl Books {
         // How it was before anything of the plan was done. Goals come out of
         // what there is to spend, so without that they are still missing.
         let at = |open: Open| {
+            // What is bought since then is for the next payday.
             let mut cards = self.cards();
-            for (a, paid) in &sent {
-                cards.owe(a.id, paid.extra_since(since));
+            for ((a, paid), (_, cents)) in sent.iter().zip(&bought) {
+                cards.owe(a.id, paid.extra_since(since) - cents);
             }
             Purse {
                 chequing: total - missing
@@ -621,7 +636,7 @@ impl Books {
         let all_moved = self.moved(payday, end, belongs).saved();
         let all_extra: Cents = sent.iter().map(|s| s.1.extra_since(payday)).sum();
         let over = (all_extra - step.extra).max(0);
-        let mut parts = from.cards.split(step.extra);
+        let mut parts = slot.split(&from.cards, step.extra);
         let all = parts.len();
         parts.retain(|p| !ticked(&format!("{EXTRA} {}", p.0)));
         let done = Open {
@@ -647,7 +662,7 @@ impl Books {
         }
         if open.extra {
             let mut rest = step.extra - extra_out;
-            for (id, cents) in from.cards.split(step.extra) {
+            for (id, cents) in slot.split(&from.cards, step.extra) {
                 let on = sent.iter().find(|s| s.0.id == id).expect("a card");
                 let cents = (cents - on.1.extra_since(since)).clamp(0, rest.max(0));
                 rest -= cents;
@@ -658,12 +673,15 @@ impl Books {
             }
         }
         let mut cards = self.cards();
+        let due = slot.settle(&mut cards.clone());
         if open.extra {
             cards = from.cards.clone();
-            cards.extra(step.extra);
+            cards.pay_all(&slot.split(&cards, step.extra));
+            for (id, cents) in &bought {
+                cards.owe(*id, *cents);
+            }
         }
-        let due = slot.costs(&cards);
-        let on_cards = (bought - over).max(0);
+        let on_cards = (bought.iter().map(|b| b.1).sum::<Cents>() - over).max(0);
         for (name, cents) in [("On cards", on_cards), ("For later", step.later), ("Goals", missing)] {
             if cents != 0 {
                 todo.push((None, name.into(), cents));
@@ -686,13 +704,9 @@ impl Books {
 
         // How it goes on from here.
         let planned = cards.clone();
-        let late = slot.dues.iter().filter(|d| d.day <= today);
-        let mut chequing = left + due + on_cards + step.later - late.map(|d| d.costs(&cards)).sum::<Cents>();
-        for d in slot.dues.iter().filter(|d| d.day <= today) {
-            if let Pays::Card(id) = d.pays {
-                cards.pay(id, d.cents);
-            }
-        }
+        let mut late = slot.clone();
+        late.dues.retain(|d| d.day <= today);
+        let mut chequing = left + due + on_cards + step.later - late.settle(&mut cards);
         if slot.works && !(by_itself && self.budget() > 0 && cards.owed() > 0) {
             // What is free beyond the budget is spent.
             chequing -= (left - self.budget_for(tomorrow.min(slot.until), slot.until)).max(0);
@@ -714,8 +728,10 @@ impl Books {
                 missed: (0, 0),
             },
             from_savings: step.from_savings,
+            next_term: step.next_term,
             goals,
             emergency: step.emergency,
+            moved: open.save.then_some(moved.out + moved.fees),
         }
     }
 
@@ -731,25 +747,34 @@ impl Books {
         let plans = self.plans(today, TERMS);
         let (slots, tuition) = (self.slots(today, &plans), self.tuition(&plans, today, false));
         let now = self.now(today, &slots, &tuition, self.way(false));
-        // The next term first.
-        let mine = now.emergency + now.goals.iter().map(|g| g.1).sum::<Cents>();
-        let mut rest = mine.min((cents + now.from_savings).max(0));
-        let emergency = now.emergency.min(rest);
-        rest -= emergency;
-        if emergency > 0 {
+        // The next term first. What was moved before for the same payday counts
+        // with it, however it was shared out then.
+        let Some(moved) = now.moved else {
+            return Ok(());
+        };
+        let mut rest = (moved + cents + now.from_savings - now.next_term).max(0);
+        let mut part = |cents: Cents| {
+            let part = cents.min(rest);
+            rest -= part;
+            part
+        };
+        let emergency = part(now.emergency);
+        let before = put_since(now.payday, self.basics.put);
+        if emergency != before {
             basics(&Basics {
-                emergency: self.basics.emergency + emergency,
+                emergency: self.basics.emergency - before + emergency,
                 put: Some((now.payday, emergency)),
                 ..self.basics.clone()
             })?;
         }
-        for (id, part) in now.goals {
-            let part = part.min(rest);
-            rest -= part;
-            if let Some(g) = self.goals.iter().find(|g| g.id == id && part > 0) {
+        for g in &self.goals {
+            let mine = now.goals.iter().find(|n| n.0 == g.id);
+            let cents = part(mine.map_or(0, |n| n.1));
+            let before = put_since(now.payday, g.put);
+            if cents != before {
                 goal(&Goal {
-                    saved: g.saved + part,
-                    put: Some((now.payday, part)),
+                    saved: g.saved - before + cents,
+                    put: Some((now.payday, cents)),
                     ..g.clone()
                 })?;
             }

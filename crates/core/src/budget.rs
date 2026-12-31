@@ -686,16 +686,13 @@ impl Books {
 
     fn line(&self, l: &Line, today: NaiveDate) -> LineView {
         let here = |e: &&Entry| {
-            spent(e)
-                && e.category.as_deref() == Some(&l.name)
-                && in_month(e.day, 1) == in_month(today, 1)
-                && e.day <= today
+            e.category.as_deref() == Some(&l.name) && in_month(e.day, 1) == in_month(today, 1) && e.day <= today
         };
         LineView {
             id: l.id,
             name: l.name.clone(),
             monthly: l.monthly,
-            spent: -self.entries.iter().filter(here).map(|e| e.cents).sum::<Cents>(),
+            spent: self.entries.iter().filter(here).map(spending).sum::<Cents>().max(0),
         }
     }
 
@@ -704,7 +701,7 @@ impl Books {
         let mut now: BTreeMap<Option<String>, Cents> = BTreeMap::new();
         let mut before: BTreeMap<Option<String>, Cents> = BTreeMap::new();
         let mut oldest = 0;
-        for e in self.entries.iter().filter(|e| spent(e)) {
+        for e in self.entries.iter().filter(|e| spending(e) != 0) {
             let ago = (today - e.day).num_days();
             let into = match ago {
                 0..30 => &mut now,
@@ -714,7 +711,7 @@ impl Books {
                 }
                 _ => continue,
             };
-            *into.entry(e.category.clone()).or_default() -= e.cents;
+            *into.entry(e.category.clone()).or_default() += spending(e);
         }
         let mut all: Vec<Spending> = now
             .into_iter()
@@ -727,6 +724,7 @@ impl Books {
                 }
             })
             .collect();
+        all.retain(|s| s.cents > 0);
         all.sort_by_key(|s| std::cmp::Reverse(s.cents));
         all
     }

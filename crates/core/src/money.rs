@@ -9,13 +9,26 @@ use regex::Regex;
 use rusqlite::{params, types::Type, Connection, Error, OptionalExtension, Result};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::statement::{self, Bank, Row};
 use crate::term::Term;
 use crate::{changes, lines, store};
 
+#[path = "money/files.rs"]
+mod files;
+
+pub(crate) use files::called;
+pub use files::{after, import, key, preview, repeating, settle, Decided, Given, Preview, Repeats, Seen};
+use files::{learn, pair, rule, unpair};
+
 /// Money is always whole cents. What was spent or is owed is negative.
 pub type Cents = i64;
+
+/// How many days before it is due something can be paid.
+pub(crate) const EARLY: i64 = 21;
+/// How many days a bank can be off.
+pub(crate) const NEAR: i64 = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -43,9 +56,11 @@ pub struct Account {
     pub minimum: Cents,
     #[serde(default)]
     pub due: u32,
-    /// The most that was ever owed.
+    /// The most that was ever owed, and that was before the day of the balance.
     #[serde(default)]
     pub most: Cents,
+    #[serde(default)]
+    pub most_before: Cents,
     /// What its bank files look like, to know it again.
     #[serde(default)]
     pub file: Option<(Bank, Option<String>)>,
@@ -69,6 +84,10 @@ pub struct Entry {
     /// money that moved have the same.
     #[serde(default)]
     pub pays: Option<(String, NaiveDate)>,
+    /// When it was read from a file, if nothing written by hand was the same.
+    /// Another device can know of something.
+    #[serde(default)]
+    pub alone: Option<DateTime<Utc>>,
 }
 
 /// Typed, such as "Phone plan $45 on the 14th".
@@ -465,11 +484,20 @@ pub const FIXED: [&str; 6] = [BILLS, INTEREST, TUITION, PAYMENT, TRANSFER, INCOM
 
 /// Whether it counts as spending. Money that only moves doesn't.
 pub fn spent(e: &Entry) -> bool {
-    e.cents < 0
-        && !e
-            .category
-            .as_deref()
-            .is_some_and(|c| [PAYMENT, TRANSFER, INCOME].contains(&c))
+    e.cents < 0 && !e.category.as_deref().is_some_and(moves)
+}
+
+/// What it adds to spending. Something that was given back takes it off again.
+pub fn spending(e: &Entry) -> Cents {
+    match e.category.as_deref() {
+        Some(c) if moves(c) => 0,
+        None if e.cents > 0 => 0,
+        _ => -e.cents,
+    }
+}
+
+fn moves(category: &str) -> bool {
+    [PAYMENT, TRANSFER, INCOME].contains(&category)
 }
 
 // ---- What is typed ----
@@ -630,8 +658,8 @@ pub enum Act {
         id: Option<i64>,
         name: String,
         kind: Kind,
-        /// What is in it, or owed on it.
-        balance: Cents,
+        /// What is in it or owed on it now, if that was typed.
+        balance: Option<Cents>,
         rate: i64,
         minimum: Cents,
         due: u32,
@@ -666,6 +694,8 @@ pub enum Act {
         work: Option<Cents>,
         study: Option<Cents>,
     },
+    /// The code of the term by which the cards should be paid off.
+    Graduation(Option<i64>),
     Spend {
         name: String,
         cents: Cents,
@@ -712,33 +742,38 @@ pub fn act(db: &Connection, act: Act, today: NaiveDate, now: DateTime<Utc>) -> R
                 due,
             } => {
                 let before = old.map(|o| one::<Account>(db, o)).transpose()?.flatten();
-                let owed = matches!(kind, Kind::Card | Kind::Loan);
-                let balance = if owed { -balance } else { balance };
-                let now_in_it = match &before {
-                    Some(b) => Some(balance_of(b, &all(db)?, &all(db)?)),
-                    None => None,
-                };
-                let mut account = Account {
+                let is_new = before.is_none();
+                let owed = |k| matches!(k, Kind::Card | Kind::Loan);
+                let mut account = before.unwrap_or(Account {
                     id: id(old)?,
-                    name: named(&name),
+                    name: String::new(),
                     kind,
-                    balance,
+                    balance: 0,
                     on: today,
                     set: now,
-                    rate: rate.max(0),
-                    minimum: minimum.max(0),
-                    due: due.clamp(1, 31),
+                    rate: 0,
+                    minimum: 0,
+                    due: 1,
                     most: 0,
-                    file: before.as_ref().and_then(|b| b.file.clone()),
-                };
-                if let Some(b) = before {
-                    // A new name or rate doesn't say anything about the balance.
-                    if now_in_it == Some(balance) {
-                        (account.balance, account.on, account.set) = (b.balance, b.on, b.set);
-                    }
-                    account.most = b.most;
+                    most_before: 0,
+                    file: None,
+                });
+                // What was there is owed now, or the other way round.
+                if owed(kind) != owed(account.kind) {
+                    account.balance = -account.balance;
                 }
-                account.most = account.most.max(-balance).max(0);
+                account.name = named(&name);
+                (account.kind, account.rate) = (kind, rate.max(0));
+                (account.minimum, account.due) = (minimum.max(0), due.clamp(1, 31));
+                if let Some(balance) = balance.or(is_new.then_some(0)) {
+                    typed(
+                        db,
+                        &mut account,
+                        if owed(kind) { -balance } else { balance },
+                        today,
+                        now,
+                    )?;
+                }
                 e.put(&account)
             }
             Act::RemoveAccount(id) => {
@@ -835,6 +870,10 @@ pub fn act(db: &Connection, act: Act, today: NaiveDate, now: DateTime<Utc>) -> R
                     put: before.and_then(|b| b.put),
                 })
             }
+            Act::Graduation(graduation) => match all::<Basics>(db)?.into_iter().next() {
+                Some(b) => e.put(&Basics { graduation, ..b }),
+                None => Ok(()),
+            },
             Act::Payments { work, study } => match all::<Basics>(db)?.into_iter().next() {
                 Some(b) => e.put(&Basics {
                     work: work.map(|w| w.max(0)),
@@ -861,6 +900,7 @@ pub fn act(db: &Connection, act: Act, today: NaiveDate, now: DateTime<Utc>) -> R
                     bank: false,
                     logged: Some(now),
                     pays: None,
+                    alone: None,
                 })
             }
             Act::Receive {
@@ -880,6 +920,7 @@ pub fn act(db: &Connection, act: Act, today: NaiveDate, now: DateTime<Utc>) -> R
                     bank: false,
                     logged: Some(now),
                     pays: None,
+                    alone: None,
                 })
             }
             Act::Move { from, to, cents, day } => match (one(db, from)?, one(db, to)?) {
@@ -892,25 +933,20 @@ pub fn act(db: &Connection, act: Act, today: NaiveDate, now: DateTime<Utc>) -> R
             Act::Category(id, category) => match one::<Entry>(db, id)? {
                 Some(entry) => {
                     learn(db, e, &entry.name, &category)?;
+                    let entry = unpair(db, e, &entry)?;
+                    let bank = entry.bank;
                     e.put(&Entry {
                         category: Some(category),
                         ..entry
-                    })
+                    })?;
+                    if bank {
+                        pair(db, e, id)?;
+                    }
+                    Ok(())
                 }
                 None => Ok(()),
             },
-            Act::RemoveEntry(id) => {
-                let Some(old) = one::<Entry>(db, id)? else {
-                    return Ok(());
-                };
-                e.remove::<Entry>(id)?;
-                // Its other half too, unless a bank has that.
-                let half = |e: &Entry| !e.bank && old.pays.is_some() && e.pays == old.pays && e.cents == -old.cents;
-                match all::<Entry>(db)?.into_iter().find(half) {
-                    Some(other) => e.remove::<Entry>(other.id),
-                    None => Ok(()),
-                }
-            }
+            Act::RemoveEntry(id) => remove(db, e, id),
             Act::Pay { what, due, cents } => pay(db, e, &what, due, cents, today),
             Act::Wait(cents) => e.put(&Wait {
                 id: id(None)?,
@@ -920,6 +956,44 @@ pub fn act(db: &Connection, act: Act, today: NaiveDate, now: DateTime<Utc>) -> R
             Act::Decided(id) => e.remove::<Wait>(id),
         }
     })
+}
+
+/// How much there is in an account now, or less than nothing if that is owed.
+fn typed(db: &Connection, a: &mut Account, balance: Cents, today: NaiveDate, now: DateTime<Utc>) -> Result<()> {
+    if a.on != today {
+        a.most_before = a.most.max(-balance_of(a, &all(db)?, &all(db)?));
+    }
+    // What was typed before on the same day was a slip.
+    a.most = a.most_before.max(-balance).max(0);
+    (a.balance, a.on, a.set) = (balance, today, now);
+    Ok(())
+}
+
+fn remove(db: &Connection, e: &Edit, id: i64) -> Result<()> {
+    let Some(old) = one::<Entry>(db, id)? else {
+        return Ok(());
+    };
+    e.remove::<Entry>(id)?;
+    // Its other half too, unless a bank has that.
+    let half = |e: &Entry| !e.bank && old.pays.is_some() && e.pays == old.pays && e.cents == -old.cents;
+    match all::<Entry>(db)?.into_iter().find(half) {
+        Some(other) => e.remove::<Entry>(other.id),
+        None => Ok(()),
+    }
+}
+
+/// A number that every device gives the same thing. If that is taken, there are
+/// two of it.
+fn number(db: &Connection, of: &str) -> Result<i64> {
+    let taken: BTreeSet<i64> = all::<Entry>(db)?.iter().map(|e| e.id).collect();
+    let nth = |n: usize| {
+        let hash = Sha256::digest(format!("{of} {n}"));
+        let first = hash[..8].try_into().expect("eight of them");
+        // No more than a screen can count to.
+        (u64::from_be_bytes(first) >> 11) as i64
+    };
+    let free = (0..).map(nth).find(|id| *id > 0 && !taken.contains(id));
+    Ok(free.expect("one that is free"))
 }
 
 fn named(name: &str) -> String {
@@ -965,7 +1039,7 @@ fn send(
     let category = if owed { PAYMENT } else { TRANSFER };
     for (account, other, cents) in [(from, to, -cents.abs()), (to, from, cents.abs())] {
         e.put(&Entry {
-            id: store::next_id(db)?,
+            id: number(db, &format!("{} {} {}", pays.0, pays.1, account.id))?,
             account: Some(account.id),
             day,
             name: other.name.clone(),
@@ -974,6 +1048,7 @@ fn send(
             bank: false,
             logged: Some(e.now),
             pays: Some(pays.clone()),
+            alone: None,
         })?;
     }
     Ok(())
@@ -984,10 +1059,11 @@ fn pay(db: &Connection, e: &Edit, what: &str, due: NaiveDate, cents: Cents, toda
     let accounts = all::<Account>(db)?;
     let of = |kind| accounts.iter().find(|a| a.kind == kind);
     let mark = (what.to_owned(), due);
+    let numbered = |account: i64| number(db, &format!("{} {} {account}", mark.0, mark.1));
     // Without a chequing account it is as if there were one.
     let single = |name: String, cents, category: &str| {
         e.put(&Entry {
-            id: store::next_id(db)?,
+            id: numbered(0)?,
             account: None,
             day: today,
             name,
@@ -996,6 +1072,7 @@ fn pay(db: &Connection, e: &Edit, what: &str, due: NaiveDate, cents: Cents, toda
             bank: false,
             logged: Some(e.now),
             pays: Some(mark.clone()),
+            alone: None,
         })
     };
     let (what, id) = what.split_once(' ').unwrap_or((what, ""));
@@ -1015,19 +1092,37 @@ fn pay(db: &Connection, e: &Edit, what: &str, due: NaiveDate, cents: Cents, toda
             let Some(card) = accounts.iter().find(|a| a.id == id) else {
                 return Ok(());
             };
-            match chequing {
-                Some(chequing) => send(db, e, chequing, card, cents, today, mark),
-                None => e.put(&Entry {
-                    id: store::next_id(db)?,
-                    account: Some(card.id),
-                    day: today,
-                    name: card.name.clone(),
-                    cents: cents.abs(),
-                    category: Some(PAYMENT.into()),
-                    bank: false,
-                    logged: Some(e.now),
-                    pays: Some(mark.clone()),
-                }),
+            // The bank can have said that it left chequing, but not for which card.
+            let left = |x: &&Entry| {
+                let moved = matches!(x.category.as_deref(), None | Some(PAYMENT | TRANSFER));
+                let here = chequing.is_some_and(|c| x.account == Some(c.id));
+                let same = x.cents == -cents.abs() && (due - x.day).num_days() <= EARLY;
+                x.bank && here && moved && x.pays.is_none() && same
+            };
+            let entries = all::<Entry>(db)?;
+            match (chequing, entries.iter().find(left)) {
+                (Some(chequing), None) => send(db, e, chequing, card, cents, today, mark),
+                (_, left) => {
+                    if let Some(x) = left {
+                        e.put(&Entry {
+                            category: Some(PAYMENT.into()),
+                            pays: Some(mark.clone()),
+                            ..x.clone()
+                        })?;
+                    }
+                    e.put(&Entry {
+                        id: numbered(card.id)?,
+                        account: Some(card.id),
+                        day: left.map_or(today, |x| x.day),
+                        name: card.name.clone(),
+                        cents: cents.abs(),
+                        category: Some(PAYMENT.into()),
+                        bank: false,
+                        logged: Some(e.now),
+                        pays: Some(mark.clone()),
+                        alone: None,
+                    })
+                }
             }
         }
         (RENT, ..) => single("Rent".into(), -cents.abs(), BILLS),
@@ -1035,9 +1130,16 @@ fn pay(db: &Connection, e: &Edit, what: &str, due: NaiveDate, cents: Cents, toda
             let Some(plan) = one::<TermPlan>(db, id)? else {
                 return Ok(());
             };
-            // It goes through chequing, as far as there are savings.
+            // It goes through chequing, as far as there are savings for it. Those
+            // for something else are only taken if chequing has too little.
             if let (Some(chequing), Some(savings)) = (chequing, savings) {
-                let there = balance_of(savings, &accounts, &all(db)?).clamp(0, cents.abs());
+                let entries = all::<Entry>(db)?;
+                let there = |a| balance_of(a, &accounts, &entries).max(0);
+                let goals: Cents = all::<Goal>(db)?.iter().map(|g| g.saved).sum();
+                let emergency = all::<Basics>(db)?.first().map_or(0, |b| b.emergency);
+                let mine = there(savings) - goals - emergency;
+                let needed = mine.max(cents.abs() - there(chequing));
+                let there = needed.min(there(savings)).clamp(0, cents.abs());
                 if there > 0 {
                     send(db, e, savings, chequing, there, today, mark.clone())?;
                 }
@@ -1048,10 +1150,27 @@ fn pay(db: &Connection, e: &Edit, what: &str, due: NaiveDate, cents: Cents, toda
                 ..plan
             })
         }
-        ("bill", ..) => match one::<Bill>(db, id)? {
-            Some(bill) => single(bill.read().title, -cents.abs(), BILLS),
-            None => Ok(()),
-        },
+        ("bill", ..) => {
+            let Some(bill) = one::<Bill>(db, id)? else {
+                return Ok(());
+            };
+            // The bank can have it under a name that says nothing.
+            let paid = |x: &&Entry| {
+                let near = (due - x.day).num_days().abs() <= NEAR;
+                x.bank && near && x.category.is_none() && x.pays.is_none() && x.cents == -cents.abs()
+            };
+            match all::<Entry>(db)?.iter().find(paid) {
+                Some(x) => {
+                    learn(db, e, &x.name, BILLS)?;
+                    e.put(&Entry {
+                        category: Some(BILLS.into()),
+                        pays: Some(mark.clone()),
+                        ..x.clone()
+                    })
+                }
+                None => single(bill.read().title, -cents.abs(), BILLS),
+            }
+        }
         _ => Ok(()),
     }
 }
@@ -1084,247 +1203,6 @@ pub fn known_to(a: &Account, entries: &[Entry]) -> NaiveDate {
         .filter(|e| e.bank && e.account == Some(a.id))
         .map(|e| e.day);
     last.max().map_or(a.on, |d| d.max(a.on))
-}
-
-// ---- Bank files ----
-
-/// What stays the same in a bank's name for a place: "SOBEYS #12 WATERLOO" is
-/// "SOBEYS WATERLOO".
-pub fn key(name: &str) -> String {
-    let words = name.to_uppercase();
-    let words = words.split(|c: char| !(c.is_alphabetic() || c == '\'' || c == '&'));
-    words.filter(|w| w.len() > 1).take(3).collect::<Vec<_>>().join(" ")
-}
-
-fn rule(db: &Connection, key: &str) -> Result<Rule> {
-    Ok(match all::<Rule>(db)?.into_iter().find(|r| r.key == key) {
-        Some(r) => r,
-        None => Rule {
-            id: store::next_id(db)?,
-            key: key.into(),
-            category: None,
-            not_a_bill: false,
-        },
-    })
-}
-
-fn learn(db: &Connection, e: &Edit, name: &str, category: &str) -> Result<()> {
-    let key = key(name);
-    if key.is_empty() {
-        return Ok(());
-    }
-    let mut rule = rule(db, &key)?;
-    rule.category = Some(category.into());
-    e.put(&rule)
-}
-
-fn guess(row: &Row, account: Kind, rules: &[Rule], bills: &[Bill], lines: &[Line]) -> Option<String> {
-    static WORDS: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
-        let of = |words: &str| Regex::new(&format!(r"(?i)\b(?:{words})")).unwrap();
-        vec![
-            ("Food", of("sobeys|zehrs|freshco|food|loblaws|no ?frills|metro\\b|farm boy|t&t|walmart|costco|grocer|restaurant|cafe|coffee|tim hortons|starbucks|mcdonald|subway|pizza|sushi|uber ?eats|skip ?the ?dishes|doordash|bakery|shawarma|chipotle|popeyes")),
-            ("Transport", of("grt\\b|ttc\\b|presto|go transit|metrolinx|uber\\b|lyft|via rail|flixbus|esso|petro|shell\\b")),
-            ("Tuition", of("university of waterloo|uwaterloo|tuition")),
-        ]
-    });
-    static PAY_CARD: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)\b(?:visa|mastercard|credit card|card payment)\b").unwrap());
-    static PAY_IN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:payroll|pay\b|salary)").unwrap());
-    static CHARGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\binterest\b").unwrap());
-    static PAID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bpayment\b|\bpaiement\b").unwrap());
-
-    let name = key(&row.name);
-    if let Some(c) = rules.iter().find(|r| r.key == name).and_then(|r| r.category.clone()) {
-        return Some(c);
-    }
-    let fixed = match account {
-        Kind::Card if row.cents > 0 && PAID.is_match(&row.name) => Some(PAYMENT),
-        _ if row.cents < 0 && CHARGE.is_match(&row.name) => Some(INTEREST),
-        Kind::Chequing if row.cents < 0 && PAY_CARD.is_match(&row.name) => Some(PAYMENT),
-        Kind::Chequing if row.cents > 0 && PAY_IN.is_match(&row.name) => Some(INCOME),
-        _ => None,
-    };
-    if fixed.is_some() {
-        return fixed.map(Into::into);
-    }
-    if row.cents < 0 && bills.iter().any(|b| called(&name, &b.read().title)) {
-        return Some(BILLS.into());
-    }
-    let (category, _) = WORDS.iter().find(|(_, words)| words.is_match(&row.name))?;
-    let there = FIXED.contains(category) || lines.iter().any(|l| l.name == *category);
-    there.then(|| (*category).to_owned())
-}
-
-/// Whether a bank's name is that of a bill.
-pub(crate) fn called(key: &str, title: &str) -> bool {
-    let title = self::key(title);
-    let (title, key) = (title.replace(' ', ""), key.replace(' ', ""));
-    title.len() >= 3 && key.contains(&title)
-}
-
-/// A line of a bank file that isn't saved yet.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Seen {
-    /// Its place in the file.
-    pub n: usize,
-    pub day: NaiveDate,
-    pub name: String,
-    pub cents: Cents,
-    pub category: Option<String>,
-    /// What was written by hand and is probably the same.
-    pub logged: Option<i64>,
-    /// Several could be.
-    pub unsure: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Preview {
-    pub rows: Vec<Seen>,
-    /// How many are saved already.
-    pub again: usize,
-}
-
-pub fn preview(db: &Connection, account: Kind, id: Option<i64>, rows: &[Row]) -> Result<Preview> {
-    let (entries, rules, bills, lines) = (all::<Entry>(db)?, all(db)?, all(db)?, all(db)?);
-    // Two equal purchases on one day are two, so they are counted.
-    let mut there: BTreeMap<(NaiveDate, &str, Cents), usize> = BTreeMap::new();
-    for e in entries.iter().filter(|e| e.bank && id.is_some() && e.account == id) {
-        *there.entry((e.day, &e.name, e.cents)).or_default() += 1;
-    }
-    let mut used = BTreeSet::new();
-    let mut seen = Preview { rows: vec![], again: 0 };
-    for (n, row) in rows.iter().enumerate() {
-        if let Some(left) = there
-            .get_mut(&(row.day, row.name.as_str(), row.cents))
-            .filter(|l| **l > 0)
-        {
-            *left -= 1;
-            seen.again += 1;
-            continue;
-        }
-        let far = |e: &Entry| (e.day - row.day).num_days().abs();
-        let mine = |e: &&Entry| {
-            let here = e.account == id || (e.account.is_none() && account != Kind::Savings);
-            !e.bank && here && e.cents == row.cents && far(e) <= 3 && !used.contains(&e.id)
-        };
-        let mut same: Vec<&Entry> = entries.iter().filter(mine).collect();
-        same.sort_by_key(|e| far(e));
-        let logged = same.first().map(|e| e.id);
-        used.extend(logged);
-        let guessed = || guess(row, account, &rules, &bills, &lines);
-        seen.rows.push(Seen {
-            n,
-            day: row.day,
-            name: row.name.clone(),
-            cents: row.cents,
-            category: same.first().and_then(|e| e.category.clone()).or_else(guessed),
-            logged,
-            unsure: same.len() > 1 && same.iter().any(|e| e.category != same[0].category),
-        });
-    }
-    Ok(seen)
-}
-
-/// What was decided about a line of the file, by its place in it.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct Given {
-    pub category: Option<String>,
-    /// It is not the one that was written by hand.
-    pub separate: bool,
-}
-
-/// Saves what is new.
-pub fn import(
-    db: &Connection,
-    account: i64,
-    file: (Bank, Option<String>),
-    rows: &[Row],
-    given: &BTreeMap<usize, Given>,
-    now: DateTime<Utc>,
-) -> Result<i64> {
-    edit(db, now, |e| {
-        let Some(of) = one::<Account>(db, account)? else {
-            return Ok(());
-        };
-        let entries = all::<Entry>(db)?;
-        for row in preview(db, of.kind, Some(account), rows)?.rows {
-            let given = given.get(&row.n);
-            let logged = row.logged.filter(|_| !given.is_some_and(|g| g.separate));
-            let old = entries.iter().find(|e| Some(e.id) == logged);
-            let picked = given.and_then(|g| g.category.clone());
-            if let Some(c) = picked.as_ref().filter(|c| Some(*c) != row.category.as_ref()) {
-                learn(db, e, &row.name, c)?;
-            }
-            if let Some(old) = old {
-                e.remove::<Entry>(old.id)?;
-            }
-            e.put(&Entry {
-                id: store::next_id(db)?,
-                account: Some(account),
-                day: row.day,
-                name: row.name,
-                cents: row.cents,
-                category: picked.or(row.category),
-                bank: true,
-                // It is in the balance or not, as it was before.
-                logged: old
-                    .filter(|o| belongs(o, &of, std::slice::from_ref(&of)))
-                    .and_then(|o| o.logged),
-                pays: old.and_then(|o| o.pays.clone()),
-            })?;
-        }
-        e.put(&Account { file: Some(file), ..of })
-    })
-}
-
-/// Something that the bank files show every month and isn't a bill yet.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Repeats {
-    pub key: String,
-    pub cents: Cents,
-    /// What to type for it.
-    pub text: String,
-}
-
-pub fn repeating(entries: &[Entry], bills: &[Bill], rules: &[Rule], today: NaiveDate) -> Vec<Repeats> {
-    let mut by_name: BTreeMap<(String, Cents), Vec<NaiveDate>> = BTreeMap::new();
-    let lately =
-        |e: &&Entry| e.bank && spent(e) && e.category.as_deref() != Some(INTEREST) && (today - e.day).num_days() <= 100;
-    for e in entries.iter().filter(lately) {
-        by_name.entry((key(&e.name), e.cents)).or_default().push(e.day);
-    }
-    let known = |k: &str| {
-        k.is_empty()
-            || bills.iter().any(|b| called(k, &b.read().title))
-            || rules.iter().any(|r| r.key == k && r.not_a_bill)
-    };
-    by_name
-        .into_iter()
-        .filter(|((k, _), _)| !known(k))
-        .filter_map(|((key, cents), mut days)| {
-            days.sort();
-            let last = *days.last()?;
-            let monthly = days.windows(2).all(|w| (26..=35).contains(&(w[1] - w[0]).num_days()));
-            if days.len() < 2 || !monthly || (today - last).num_days() > 40 {
-                return None;
-            }
-            let mut name = key.to_lowercase();
-            name[..1].make_ascii_uppercase();
-            let th = match last.day() {
-                1 | 21 | 31 => "st",
-                2 | 22 => "nd",
-                3 | 23 => "rd",
-                _ => "th",
-            };
-            let text = format!("{name} ${}.{:02} on the {}{th}", -cents / 100, -cents % 100, last.day());
-            Some(Repeats {
-                key,
-                cents: -cents,
-                text,
-            })
-        })
-        .collect()
 }
 
 /// A term that nothing was said about yet.

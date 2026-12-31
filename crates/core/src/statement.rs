@@ -1,6 +1,9 @@
 //! Reads the CSV files that RBC and CIBC give out. Account numbers stop here.
 
+use std::sync::LazyLock;
+
 use chrono::NaiveDate;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,7 +69,7 @@ pub fn read(file: &[u8]) -> Result<Vec<Statement>, Refused> {
     let Some((_, first)) = lines.first() else {
         return Err(Refused::Empty);
     };
-    if first.iter().eq(RBC.iter()) {
+    if cut(first, RBC.len()).iter().eq(RBC.iter()) {
         rbc(&lines[1..])
     } else if day(&first[0], "%Y-%m-%d").is_some() {
         cibc(&lines)
@@ -82,7 +85,7 @@ fn rbc(lines: &Lines) -> Result<Vec<Statement>, Refused> {
     let mut all: Vec<(&str, Statement)> = vec![];
     for (line, cells) in lines {
         let line = *line;
-        let [kind, number, date, _, name, more, cad, usd] = cells.as_slice() else {
+        let [kind, number, date, _, name, more, cad, usd] = cut(cells, RBC.len()) else {
             return Err(Refused::Unfamiliar);
         };
         let day = day(date, "%m/%d/%Y").ok_or(Refused::Date { line })?;
@@ -91,7 +94,7 @@ fn rbc(lines: &Lines) -> Result<Vec<Statement>, Refused> {
         }
         let row = Row {
             day,
-            name: words(&format!("{name} {more}")),
+            name: place(&format!("{name} {more}")),
             cents: cents(cad).ok_or(Refused::Amount { line })?,
         };
         match all.iter_mut().find(|(n, _)| n == number) {
@@ -116,7 +119,7 @@ fn cibc(lines: &Lines) -> Result<Vec<Statement>, Refused> {
     let mut rows = vec![];
     for (line, cells) in lines {
         let line = *line;
-        let ([date, name, out, back] | [date, name, out, back, _]) = cells.as_slice() else {
+        let ([date, name, out, back] | [date, name, out, back, _]) = cut(cells, 4) else {
             return Err(Refused::Unfamiliar);
         };
         let day = day(date, "%Y-%m-%d").ok_or(Refused::Date { line })?;
@@ -128,7 +131,7 @@ fn cibc(lines: &Lines) -> Result<Vec<Statement>, Refused> {
         };
         rows.push(Row {
             day,
-            name: words(name),
+            name: place(name),
             cents,
         });
     }
@@ -143,8 +146,30 @@ fn day(text: &str, form: &str) -> Option<NaiveDate> {
     NaiveDate::parse_from_str(text, form).ok()
 }
 
-fn words(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+/// Without the empty cells at its end, but at least so many.
+fn cut(cells: &[String], least: usize) -> &[String] {
+    let last = cells.iter().rposition(|c| !c.is_empty());
+    let there = last.map_or(0, |n| n + 1).max(least);
+    &cells[..there.min(cells.len())]
+}
+
+/// Without what the bank says before it, such as "Interac purchase - 1234", if
+/// there is anything else.
+fn place(text: &str) -> String {
+    static BEFORE: LazyLock<Regex> = LazyLock::new(|| {
+        let own = r"(?:(?:contactless|interac|visa debit|point of sale|retail|online|internet|mobile|banking|bill|misc|electronic funds transfer|-)\s+)";
+        let what = format!(r"(?:{own}*(?:purchase|pre-?authorized debit)|{own}+(?:payment|bill pay))\b");
+        let number = r"(?:\s+-\s+\d+\b|\s+\d{4,}\b)?";
+        Regex::new(&format!(r"(?i)^{what}{number}\s+")).unwrap()
+    });
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let rest = BEFORE.replace(&text, "");
+    let named = rest.split(|c: char| !c.is_alphabetic()).any(|w| w.chars().count() > 1);
+    if named {
+        rest.into_owned()
+    } else {
+        text
+    }
 }
 
 /// "1,180.00", "-43.18" or "20", without ever being a fraction.
@@ -246,6 +271,64 @@ mod tests {
         // The one for a chequing account has no last column.
         let chequing = read(b"2027-01-26,E-TRANSFER,20,\n").unwrap();
         assert_eq!(chequing[0].rows, [row("2027-01-26", "E-TRANSFER", -2000)]);
+    }
+
+    #[test]
+    fn empty_cells_at_the_end_of_a_line_are_nothing() {
+        let line = "Visa,1,1/30/2027,,SOBEYS,,-43.18,,";
+        for heading in [HEADING.to_owned(), HEADING.replace('\n', ",\n")] {
+            let read = read(format!("{heading}{line}\n{line},\n").as_bytes()).unwrap();
+            assert_eq!(read[0].rows, vec![row("2027-01-30", "SOBEYS", -4318); 2]);
+        }
+        // Something in a ninth one is new.
+        let more = read(format!("{HEADING}{line}x\n").as_bytes());
+        assert_eq!(more, Err(Refused::Unfamiliar));
+        let cibc = read(b"2027-01-26,SOBEYS,3.50,,4000********2222,,\n").unwrap();
+        assert_eq!(cibc[0].rows, [row("2027-01-26", "SOBEYS", -350)]);
+    }
+
+    #[test]
+    fn a_place_is_called_what_it_is_called() {
+        for (one, two, name) in [
+            ("Contactless Interac purchase - 1234", "SOBEYS #12", "SOBEYS #12"),
+            ("Interac purchase - 1234", "7-ELEVEN 90", "7-ELEVEN 90"),
+            ("Visa Debit purchase - 4321", "AMAZON CA", "AMAZON CA"),
+            ("Online Banking payment - 5678", "ROGERS", "ROGERS"),
+            ("Online Banking payment - 5678", "VISA CIBC", "VISA CIBC"),
+            ("Misc Payment", "PAYPAL", "PAYPAL"),
+            // Nothing else says what it is.
+            ("Online Banking payment - 5678", "", "Online Banking payment - 5678"),
+            ("Online Banking transfer - 1234", "", "Online Banking transfer - 1234"),
+            ("PAYROLL", "MADE UP, INC", "PAYROLL MADE UP, INC"),
+            (
+                "PAYMENT - THANK YOU / PAIEMENT - MERCI",
+                "",
+                "PAYMENT - THANK YOU / PAIEMENT - MERCI",
+            ),
+        ] {
+            let file = format!("{HEADING}Chequing,1,1/5/2027,,\"{one}\",\"{two}\",-3.00,\n");
+            assert_eq!(read(file.as_bytes()).unwrap()[0].rows[0].name, name);
+        }
+        for (text, name) in [
+            (
+                "Point of Sale - Interac RETAIL PURCHASE 123456789012 SOBEYS #12",
+                "SOBEYS #12",
+            ),
+            ("Internet Banking INTERNET BILL PAY 000000123456 ROGERS", "ROGERS"),
+            ("Electronic Funds Transfer PREAUTHORIZED DEBIT 7788 FIDO", "FIDO"),
+            (
+                "Electronic Funds Transfer PAY MADE UP INC",
+                "Electronic Funds Transfer PAY MADE UP INC",
+            ),
+            (
+                "Internet Banking INTERNET TRANSFER 000000123456",
+                "Internet Banking INTERNET TRANSFER 000000123456",
+            ),
+            ("PAYMENT THANK YOU/PAIEMENT MERCI", "PAYMENT THANK YOU/PAIEMENT MERCI"),
+        ] {
+            let file = format!("2027-01-26,\"{text}\",3.50,\n");
+            assert_eq!(read(file.as_bytes()).unwrap()[0].rows[0].name, name);
+        }
     }
 
     #[test]

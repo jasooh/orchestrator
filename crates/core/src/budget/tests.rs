@@ -20,7 +20,7 @@ fn student() -> Connection {
         id: None,
         name: name.into(),
         kind,
-        balance,
+        balance: Some(balance),
         rate,
         minimum,
         due,
@@ -101,7 +101,7 @@ fn typed(db: &Connection, day: &str, name: &str, cents: Cents) {
         id: Some(a.id),
         name: a.name,
         kind: a.kind,
-        balance: cents,
+        balance: Some(cents),
         rate: a.rate,
         minimum: a.minimum,
         due: a.due,
@@ -207,7 +207,8 @@ fn a_bill_counts_until_it_is_paid() {
         id(&db, "Chequing"),
         (Bank::Rbc, None),
         &rows,
-        &BTreeMap::new(),
+        &Decided::default(),
+        d("02-15"),
         now(),
     )
     .unwrap();
@@ -637,7 +638,7 @@ fn worker() -> Connection {
         id: None,
         name: name.into(),
         kind,
-        balance,
+        balance: Some(balance),
         rate,
         minimum,
         due,
@@ -741,6 +742,177 @@ fn what_a_payday_is_for_is_not_left_to_spend() {
     assert_eq!((done.chequing, done.aside), (left + 4500 + 5447, 5447));
 }
 
+/// The same with one card that is nearly paid off, whose minimum is due on the
+/// 20th, and everything that is left goes to it.
+fn nearly_free(owed: Cents) -> Connection {
+    let db = worker();
+    go(&db, Act::RemoveAccount(id(&db, "CIBC")));
+    let card = Act::Account {
+        id: Some(id(&db, "RBC")),
+        name: "RBC".into(),
+        kind: Kind::Card,
+        balance: Some(owed),
+        rate: 2099,
+        minimum: 5000,
+        due: 20,
+    };
+    go(&db, card);
+    let basics = Act::Basics {
+        payday: Some(d("02-12")),
+        emergency: 0,
+        emergency_goal: 30_000,
+    };
+    go(&db, basics);
+    let (work, study) = (None, None);
+    go(&db, Act::Payments { work, study });
+    tick(&db, "02-12", "Pay");
+    db
+}
+
+#[test]
+fn a_minimum_that_is_the_last_of_a_card_pays_it_off_too() {
+    let db = nearly_free(20_000);
+    let v = on(&db, "02-12");
+    // $50 of the $200 is paid on the 20th anyway, so the debt will be gone. The
+    // emergency fund gets its $300 on this payday already, and the next term
+    // needs no minimums: $965 a payday is $765 without them.
+    assert_eq!(
+        listed(&v)[..4],
+        [
+            ("To savings", d("02-12"), -76_500 - 30_000),
+            ("Extra on RBC", d("02-12"), -15_000),
+            ("Phone", d("02-20"), -4500),
+            ("RBC", d("02-20"), -5000),
+        ]
+    );
+    let left = v.left;
+    // In any order.
+    for names in [
+        ["RBC", "Extra on RBC", "To savings"],
+        ["To savings", "Extra on RBC", "RBC"],
+    ] {
+        let db = nearly_free(20_000);
+        for name in names {
+            assert_eq!(tick(&db, "02-12", name).left, left, "{name}");
+        }
+        let v = on(&db, "02-12");
+        assert_eq!((v.debt.now, v.basics.emergency), (0, 30_000));
+    }
+}
+
+#[test]
+fn what_is_bought_with_a_card_since_is_for_the_next_payday() {
+    let db = nearly_free(20_000);
+    let before = on(&db, "02-13");
+    let left = before.left;
+    let card = Some(id(&db, "RBC"));
+    spend(&db, 8000, "Food", "02-13", card);
+    let v = on(&db, "02-13");
+    let rows = |v: &View| -> Vec<(String, Cents)> {
+        let mine = v.coming.iter().filter(|c| c.day == d("02-12"));
+        mine.map(|c| (c.name.clone(), c.cents)).collect()
+    };
+    // It is kept for that, and what was planned stays as it was.
+    assert_eq!((v.left, v.debt.now), (left - 8000, 28_000));
+    assert_eq!(rows(&v), rows(&before));
+    assert!(v.set.contains(&("On cards".into(), 8000)));
+    for name in ["Extra on RBC", "RBC", "To savings"] {
+        assert_eq!(tick(&db, "02-13", name).left, left - 8000, "{name}");
+    }
+    assert_eq!(on(&db, "02-13").debt.now, 8000);
+}
+
+#[test]
+fn tuition_that_savings_are_too_little_for_is_paid_with_the_pay() {
+    // $1,500 is due on the payday, and there is $1,000 for it. With the $3,985.95
+    // for the rest of that term, $4,485.95 is missing: $748 on each of 6 paydays.
+    let begun = || {
+        let db = worker();
+        plan(&db, "1275", |p| {
+            (p.doing, p.tuition, p.osap, p.osap_sure) = (Doing::Study, 350_000, 200_000, true);
+            p.tuition_due = Some(d("02-12"));
+        });
+        let v = tick(&db, "02-12", "Pay");
+        assert_eq!((v.savings, row(&v, "To savings")), (100_000, Some(-74_800)));
+        (v.left, db)
+    };
+    fn row(v: &View, name: &str) -> Option<Cents> {
+        v.coming.iter().find(|c| c.name == name).map(|c| c.cents)
+    }
+    // One after the other, as it really is.
+    let done = |db: &Connection, name: &str, second: i64| {
+        let c = on(db, "02-12").coming.into_iter().find(|c| c.name == name).unwrap();
+        let (what, due, cents) = (c.what.unwrap(), c.day, c.cents.abs());
+        let at = noon(d("02-12")) + chrono::TimeDelta::seconds(second);
+        act(db, Act::Pay { what, due, cents }, d("02-12"), at).unwrap();
+        on(db, "02-12")
+    };
+    let (left, db) = begun();
+    for (n, name) in ["To savings", TUITION].into_iter().enumerate() {
+        assert_eq!(done(&db, name, n as i64).left, left, "{name}");
+    }
+    let v = on(&db, "02-12");
+    assert_eq!((v.savings, v.chequing), (24_800, 200_000 - 74_800));
+    // The other way round, $500 of it is from this pay, and only the rest is
+    // still to be saved. It isn't owed back once there is something in savings.
+    let (left, db) = begun();
+    let v = done(&db, TUITION, 0);
+    assert_eq!((v.left, v.savings, row(&v, "To savings")), (left, 0, Some(-24_800)));
+    let v = done(&db, "To savings", 1);
+    assert_eq!((v.left, v.savings, v.chequing), (left, 24_800, 200_000 - 74_800));
+    assert_eq!((row(&v, "To savings"), row(&v, "From savings")), (None, None));
+    // What is there for something else stays, as long as chequing has enough.
+    let (_, db) = begun();
+    go(
+        &db,
+        Act::Basics {
+            payday: Some(d("02-12")),
+            emergency: 40_000,
+            emergency_goal: 40_000,
+        },
+    );
+    done(&db, TUITION, 0);
+    let there = |name: &str| {
+        let (accounts, entries) = (all::<Account>(&db).unwrap(), all::<Entry>(&db).unwrap());
+        let a = accounts.iter().find(|a| a.name == name).unwrap();
+        crate::money::balance_of(a, &accounts, &entries)
+    };
+    assert_eq!((there("Savings"), there("Chequing")), (40_000, 200_000 - 90_000));
+}
+
+#[test]
+fn savings_can_be_moved_in_parts() {
+    // Some of it by hand, some because it is on the list.
+    let moved = |by_hand: Cents| {
+        let db = nearly_free(20_000);
+        let text = "Trip $90 by Mar 26".into();
+        go(&db, Act::Goal { id: None, text });
+        let mut left = vec![on(&db, "02-12").left];
+        if by_hand > 0 {
+            let part = Act::Move {
+                from: id(&db, "Chequing"),
+                to: id(&db, "Savings"),
+                cents: by_hand,
+                day: d("02-12"),
+            };
+            go(&db, part);
+            left.push(on(&db, "02-12").left);
+        }
+        let v = tick(&db, "02-12", "To savings");
+        left.push(v.left);
+        (left, v.basics.emergency, v.goals[0].saved, v.savings)
+    };
+    let (left, emergency, goal, savings) = moved(0);
+    // Four paydays until then.
+    assert_eq!((left[0], emergency, goal), (left[1], 30_000, 2250));
+    // The next term comes first, so the rest is for all of the others.
+    for by_hand in [20_000, 90_000] {
+        let parts = moved(by_hand);
+        assert_eq!((parts.1, parts.2, parts.3), (emergency, goal, savings), "{by_hand}");
+        assert_eq!(parts.0, [left[0]; 3], "{by_hand}");
+    }
+}
+
 #[test]
 fn a_payday_waits_until_it_is_dealt_with() {
     let db = worker();
@@ -774,7 +946,16 @@ fn a_bank_file_or_a_typed_balance_tells_what_was_done() {
             cents,
         }];
         let file = (Bank::Rbc, None);
-        import(&db, id(&db, name), file, &rows, &BTreeMap::new(), noon(d(day))).unwrap();
+        import(
+            &db,
+            id(&db, name),
+            file,
+            &rows,
+            &Decided::default(),
+            d(day),
+            noon(d(day)),
+        )
+        .unwrap();
     };
     let names = |day: &str| -> Vec<String> { on(&db, day).coming.into_iter().map(|c| c.name).collect() };
     // Not exactly what was planned.
@@ -963,6 +1144,32 @@ fn pay_that_is_ticked_late_is_not_the_next_pay_too() {
     assert_eq!((v.until, v.coming.last().unwrap().day), (d("02-26"), d("02-26")));
 }
 
+#[test]
+fn something_that_was_given_back_was_not_spent() {
+    let db = student();
+    let card = Some(id(&db, "RBC"));
+    spend(&db, 9000, "Food", "02-05", card);
+    let get = |cents, category: &str| {
+        let back = Act::Receive {
+            name: "Returned".into(),
+            cents,
+            day: d("02-06"),
+            account: card,
+        };
+        act(&db, back, d("02-06"), noon(d("02-06"))).unwrap();
+        let last = all::<Entry>(&db).unwrap().last().unwrap().id;
+        act(&db, Act::Category(last, category.into()), d("02-06"), noon(d("02-06"))).unwrap();
+        let v = on(&db, "02-07");
+        let line = v.lines.iter().find(|l| l.name == "Food").unwrap().spent;
+        let food = v.spending.iter().find(|s| s.category.as_deref() == Some("Food"));
+        (line, food.map(|s| s.cents))
+    };
+    let before = on(&db, "02-07").lines.iter().find(|l| l.name == "Food").unwrap().spent;
+    assert_eq!(get(2000, "Food"), (before - 2000, Some(before - 2000)));
+    // More than was spent doesn't make more to spend this month.
+    assert_eq!(get(900_000, "Food"), (0, None));
+}
+
 /// Any planner, on any day: doing what the list says changes where money is,
 /// never what is left to spend, and it isn't listed again.
 #[test]
@@ -1036,14 +1243,16 @@ fn a_round(round: u64) -> Vec<String> {
             let c = rows[any(rows.len() as i64) as usize].clone();
             let (what, due, cents) = (c.what.clone().unwrap(), c.day, c.cents.abs());
             let pay = what.clone();
-            act(&db, Act::Pay { what: pay, due, cents }, day, noon(day)).unwrap();
+            let at = noon(day) + chrono::TimeDelta::seconds(done.len() as i64);
+            act(&db, Act::Pay { what: pay, due, cents }, day, at).unwrap();
             let after = on(&db, &text);
             done.push(format!("{} {cents}", c.name));
             // Something that is only due after the next payday is paid early
             // with what there is to spend.
             let fees = what.starts_with(FEES);
             let early = due >= before.until && !fees;
-            let too_much = fees && before.savings < cents;
+            let to_save = before.coming.iter().find(|c| c.name == "To savings");
+            let too_much = fees && before.savings - to_save.map_or(0, |c| c.cents) < cents;
             if what != PAY && !early && !too_much && (after.left - before.left).abs() > 300 {
                 wrong.push(format!(
                     "{round} {day} {done:?}: left {} -> {}\n   {:?}\n   {:?}\n   {:?}",

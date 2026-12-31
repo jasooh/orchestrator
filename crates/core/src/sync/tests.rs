@@ -6,7 +6,7 @@ use super::*;
 use crate::merge::{merge, testing::*};
 use crate::own::{About, Facts, Mine};
 use crate::store::{self, Key};
-use crate::{events, lines, money, updates};
+use crate::{events, lines, money, statement, updates};
 
 const T: &str = "1271";
 
@@ -271,7 +271,7 @@ fn both_versions_of_a_note_can_be_had() {
 }
 
 #[test]
-fn a_joining_device_keeps_what_she_wrote_and_drops_what_it_collected() {
+fn a_joining_device_keeps_what_was_written_and_drops_what_it_collected() {
     let (a, b) = (full(), db());
     event(&b, "Dentist", at(1));
     store::save(&b, T, &merge(vec![learn("9", "Another", FEB5_LATE)], vec![])).unwrap();
@@ -330,4 +330,160 @@ fn the_pin_is_the_same_on_every_device() {
     joining(&c, at(3)).unwrap();
     both(&db(), &c, at(4));
     assert_eq!(store::setting(&c, PIN).unwrap().as_deref(), Some("other"));
+}
+
+// ---- Money that two devices know of ----
+
+/// Two devices with $1,000 in the same account since yesterday.
+fn with_an_account() -> (Connection, Connection) {
+    let (laptop, phone) = (db(), db());
+    let account = money::Act::Account {
+        id: None,
+        name: "Chequing".into(),
+        kind: money::Kind::Chequing,
+        balance: Some(100_000),
+        rate: 0,
+        minimum: 0,
+        due: 1,
+    };
+    money::act(&laptop, account, day().pred_opt().unwrap(), at(1)).unwrap();
+    both(&laptop, &phone, at(2));
+    (laptop, phone)
+}
+
+/// Reads a bank file with one line.
+fn read_file(db: &Connection, name: &str, cents: i64, now: DateTime<Utc>) {
+    let account = money::all::<money::Account>(db).unwrap()[0].id;
+    let row = statement::Row {
+        day: day(),
+        name: name.into(),
+        cents,
+    };
+    let (file, decided) = ((statement::Bank::Rbc, None), money::Decided::default());
+    money::import(db, account, file, &[row], &decided, day(), now).unwrap();
+}
+
+/// What was spent, and what is left in the account.
+fn spent(db: &Connection) -> (Vec<(String, i64, Option<String>)>, i64) {
+    let (accounts, entries) = (
+        money::all::<money::Account>(db).unwrap(),
+        money::all::<money::Entry>(db).unwrap(),
+    );
+    let left = money::balance_of(&accounts[0], &accounts, &entries);
+    let entries = entries.into_iter().map(|e| (e.name, e.cents, e.category));
+    (entries.collect(), left)
+}
+
+#[test]
+fn a_purchase_that_one_device_wrote_down_and_the_other_read_from_the_bank_is_one() {
+    let (laptop, phone) = with_an_account();
+    spend(&phone, 1250, at(3));
+    read_file(&laptop, "BTG 2231 KW", -1250, at(5));
+    both(&laptop, &phone, at(6));
+    let one = vec![("BTG 2231 KW".to_owned(), -1250, Some("Food".to_owned()))];
+    assert_eq!(spent(&phone), (one.clone(), 98_750));
+    assert_eq!(spent(&laptop), (one, 98_750));
+    // They agree, and there is nothing left to do.
+    both(&laptop, &phone, at(7));
+    assert_eq!(all(&laptop), all(&phone));
+    let log = |db| changes::since(db, 0).unwrap().len();
+    let before = (log(&laptop), log(&phone));
+    both(&laptop, &phone, at(8));
+    assert_eq!((log(&laptop), log(&phone)), before);
+}
+
+#[test]
+fn one_that_was_written_down_after_the_file_was_read_is_another_one() {
+    let (laptop, phone) = with_an_account();
+    read_file(&laptop, "BTG 2231 KW", -1250, at(3));
+    spend(&phone, 1250, at(5));
+    both(&laptop, &phone, at(6));
+    both(&laptop, &phone, at(7));
+    assert_eq!((spent(&laptop).0.len(), spent(&laptop).1), (2, 97_500));
+    assert_eq!(all(&laptop), all(&phone));
+}
+
+#[test]
+fn what_was_ticked_off_on_both_is_one_even_if_the_bank_has_it_on_one() {
+    let (laptop, phone) = with_an_account();
+    let text = "Phone plan $50 on 4".to_owned();
+    let bill = money::act(&laptop, money::Act::Bill { id: None, text }, day(), at(2));
+    bill.unwrap();
+    both(&laptop, &phone, at(2));
+    let bill = money::all::<money::Bill>(&phone).unwrap()[0].id;
+    let tick = || money::Act::Pay {
+        what: format!("bill {bill}"),
+        due: day(),
+        cents: 5000,
+    };
+    money::act(&laptop, tick(), day(), at(3)).unwrap();
+    read_file(&laptop, "FIDO MOBILE", -5000, at(4));
+    // Later than on the laptop, and before it knows of that.
+    money::act(&phone, tick(), day(), at(5)).unwrap();
+    both(&laptop, &phone, at(6));
+    both(&laptop, &phone, at(7));
+    for db in [&laptop, &phone] {
+        assert_eq!((spent(db).0.len(), spent(db).1), (1, 95_000), "{:?}", spent(db).0);
+    }
+    assert_eq!(all(&laptop), all(&phone));
+}
+
+#[test]
+fn whenever_two_devices_sync_every_purchase_counts_once() {
+    // The same numbers each time.
+    let mut last = 7_u64;
+    let mut below = |n: u64| {
+        last = last
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (last >> 33) % n
+    };
+    for round in 0..150 {
+        let (laptop, phone) = with_an_account();
+        let account = money::all::<money::Account>(&laptop).unwrap()[0].id;
+        let devices = [&laptop, &phone];
+        // Of each: the amount, whether it was written down, and who read it.
+        let mut made: Vec<(i64, bool, [bool; 2])> = vec![];
+        for step in 0..24 {
+            let now = at(3 + step * 2);
+            let which = below(2) as usize;
+            match below(6) {
+                0..=2 => {
+                    let cents = 1000 + 37 * made.len() as i64;
+                    let written = below(4) > 0;
+                    if written {
+                        spend(devices[which], cents, now);
+                    }
+                    made.push((cents, written, [false; 2]));
+                }
+                3 => {
+                    let rows: Vec<statement::Row> = made
+                        .iter_mut()
+                        .filter(|m| !m.2[which])
+                        .map(|m| {
+                            m.2[which] = true;
+                            statement::Row {
+                                day: day(),
+                                name: format!("PLACE {}", m.0),
+                                cents: -m.0,
+                            }
+                        })
+                        .collect();
+                    let (file, decided) = ((statement::Bank::Rbc, None), money::Decided::default());
+                    money::import(devices[which], account, file, &rows, &decided, day(), now).unwrap();
+                }
+                4 => send(devices[which], devices[1 - which], now),
+                _ => both(devices[which], devices[1 - which], now),
+            }
+        }
+        both(&laptop, &phone, at(55));
+        both(&laptop, &phone, at(56));
+        assert_eq!(all(&laptop), all(&phone), "round {round}");
+        let known = made.iter().filter(|m| m.1 || m.2 != [false; 2]);
+        let mut known: Vec<i64> = known.map(|m| -m.0).collect();
+        known.sort_unstable();
+        let mut counted: Vec<i64> = spent(&laptop).0.iter().map(|e| e.1).collect();
+        counted.sort_unstable();
+        assert_eq!(counted, known, "round {round}");
+    }
 }

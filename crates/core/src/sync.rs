@@ -12,7 +12,7 @@ use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Result};
 use serde_json::{Map, Value};
 
 use crate::changes::{self, Change};
-use crate::store;
+use crate::{money, store};
 
 #[cfg(test)]
 mod tests;
@@ -216,13 +216,17 @@ pub fn take(db: &Connection, theirs: &[Change], now: DateTime<Utc>) -> Result<bo
             }
         }
         let is = if touched.is_empty() { Tables::new() } else { tables(db)? };
-        let mut different = false;
+        let (mut different, mut money) = (false, false);
         for key in touched {
             let fields = fold(&changes::of(db, &key.0, &key.1)?);
             if is.get(&key) != fields.as_ref() {
                 put(db, &key.0, &key.1, fields)?;
                 different = true;
+                money |= key.0.starts_with("money ");
             }
+        }
+        if money {
+            money::settle(db, now)?;
         }
         Ok(different)
     })

@@ -71,7 +71,7 @@ impl Cards {
 
     pub fn owe(&mut self, id: i64, cents: Cents) {
         if let Some(c) = self.0.iter_mut().find(|c| c.id == id) {
-            c.owed += cents;
+            c.owed = (c.owed + cents).max(0);
         }
     }
 
@@ -88,8 +88,11 @@ impl Cards {
 
     /// Gives how much was needed of it.
     pub fn extra(&mut self, cents: Cents) -> Cents {
-        let parts = self.split(cents);
-        parts.into_iter().map(|(id, cents)| self.pay(id, cents)).sum()
+        self.pay_all(&self.split(cents))
+    }
+
+    pub fn pay_all(&mut self, parts: &[(i64, Cents)]) -> Cents {
+        parts.iter().map(|(id, cents)| self.pay(*id, *cents)).sum()
     }
 
     /// A day goes by. Its interest is charged at the end of the month.
@@ -212,6 +215,23 @@ impl Slot {
     pub fn costs(&self, cards: &Cards) -> Cents {
         self.dues.iter().map(|d| d.costs(cards)).sum()
     }
+
+    /// The same, and pays the minimums.
+    pub fn settle(&self, cards: &mut Cards) -> Cents {
+        let pay = |d: &Due| match d.pays {
+            Pays::Card(id) => cards.pay(id, d.cents),
+            _ => d.cents,
+        };
+        self.dues.iter().map(pay).sum()
+    }
+
+    /// How much of an extra payment goes where. What the minimums pay isn't
+    /// paid twice.
+    pub fn split(&self, cards: &Cards, extra: Cents) -> Vec<(i64, Cents)> {
+        let mut cards = cards.clone();
+        self.settle(&mut cards);
+        cards.split(extra)
+    }
 }
 
 /// To pay on the cards each month, with the minimums. `None` is everything that
@@ -234,7 +254,8 @@ pub(super) struct Way {
 #[derive(Debug, Clone, Default)]
 pub(super) struct Purse {
     pub chequing: Cents,
-    /// For terms without pay, in savings accounts.
+    /// For terms without pay, in savings accounts. Less than nothing if some of
+    /// what is to be saved on this payday was needed for tuition already.
     pub saved: Cents,
     pub emergency: Cents,
     pub cards: Cards,
@@ -244,12 +265,6 @@ pub(super) struct Purse {
     pub bought: Cents,
     /// Earlier paydays that nothing was saved on, and nothing paid on the cards.
     pub missed: (i64, i64),
-}
-
-impl Purse {
-    pub fn all(&self) -> Cents {
-        self.chequing + self.saved
-    }
 }
 
 /// What is still to be paid for each term, and when. Less than nothing if OSAP
@@ -377,33 +392,35 @@ impl Books {
         Some(run)
     }
 
-    /// `at` has the pay in it already.
+    /// `at` has the pay in it already. The minimums that are due until the next
+    /// payday are paid on their days, whatever else goes to the cards.
     pub(super) fn step(&self, at: &Purse, to: Ahead, open: Open) -> Step {
         if to.slots[0].pay(to.way) == 0 {
             return self.live_on(at, to, open);
         }
-        // A card that is paid off by it needs no minimums any more, so then it is
-        // planned again without them.
         let mut cards = at.cards.clone();
-        let mut step = self.share_out(at, &cards, to, open);
-        for _ in 0..4 {
-            let mut after = at.cards.clone();
-            after.extra(step.extra + at.paid);
-            if after.minimums() == cards.minimums() {
-                break;
+        let costs = to.slots[0].settle(&mut cards);
+        // A card that is paid off by it needs no minimums later, which leaves more
+        // for the others. So it is planned as if all were, and then again with
+        // those that aren't, until it is as it was planned.
+        let mut after = Cards::default();
+        loop {
+            let step = self.share_out(at, costs, cards.owed(), &after, to, open);
+            let mut now = cards.clone();
+            now.extra(step.extra + at.paid);
+            if now.minimums() <= after.minimums() {
+                return step;
             }
-            cards = after;
-            step = self.share_out(at, &cards, to, open);
+            after = now;
         }
-        step
     }
 
-    /// `cards` are as they will be after it.
-    fn share_out(&self, at: &Purse, cards: &Cards, to: Ahead, open: Open) -> Step {
+    /// `owed` can still be paid on the cards, which will be as in `cards`.
+    fn share_out(&self, at: &Purse, costs: Cents, owed: Cents, cards: &Cards, to: Ahead, open: Open) -> Step {
         let slot = &to.slots[0];
         let budget = self.budget_for(to.from, slot.until);
         // What would be there on the next payday if nothing else were done.
-        let mut level = at.chequing - slot.costs(cards) - budget;
+        let mut level = at.chequing - costs - budget;
         let run = self.run(to, cards);
         let each_of = |saved, more| run.as_ref().map_or(0, |r| r.each(to.slots, saved, to.way, more));
         let chosen = |w: Cents| a_payday(w - cards.minimums()).max(0);
@@ -442,7 +459,7 @@ impl Books {
             } else {
                 run.as_ref().map_or(0, |r| r.total() - at.saved)
             };
-            s.next_term = now.min(level + low).max(0);
+            s.next_term = now.min(level + low).max(-at.saved).max(0);
             level -= s.next_term;
         }
         // And how far they can't pay for everything that is planned.
@@ -461,11 +478,11 @@ impl Books {
                 None if self.budget() == 0 => 0,
                 None => room,
             };
-            s.extra = dollars(most.min(room)).min(at.cards.owed());
+            s.extra = dollars(most.min(room)).min(owed);
             level -= s.extra;
             room -= s.extra;
         }
-        if open.save && at.cards.owed() <= s.extra + at.paid {
+        if open.save && owed <= s.extra + at.paid {
             s.emergency = dollars((self.basics.emergency_goal - at.emergency).min(room)).max(0);
             level -= s.emergency;
         }
@@ -495,7 +512,8 @@ impl Books {
         let last = rest.last().map_or(slot, |s| s);
         let budget = self.budget_for(to.from, slot.until);
         let budget_later = self.budget_for(slot.until, last.until);
-        let costs = slot.costs(&at.cards);
+        let mut cards = at.cards.clone();
+        let costs = slot.settle(&mut cards);
         let costs_later: Cents = rest.iter().map(|s| s.costs(&at.cards)).sum();
         let tuition = &to.tuition[slot.term..=last.term];
         let to_pay: Cents = tuition.iter().map(|t| t.1).sum();
@@ -505,9 +523,11 @@ impl Books {
 
         // The first thing to go without is what cards get beyond the minimums,
         // and then a part of the budget, the same each day.
-        let over = at.all() - costs - costs_later - to_pay - budget - budget_later;
+        let paid = (-at.saved).max(0);
+        let (chequing, saved) = (at.chequing - paid, at.saved + paid);
+        let over = chequing + saved - costs - costs_later - to_pay - budget - budget_later;
         let extra = if open.extra {
-            dollars((wanted + at.bought).min(over.max(0) / times)).min(at.cards.owed())
+            dollars((wanted + at.bought).min(over.max(0) / times)).min(cards.owed())
         } else {
             0
         };
@@ -518,23 +538,24 @@ impl Books {
         let want = costs + spend + extra;
         // Tuition that is due by then comes out of savings first.
         let fees = tuition.iter().filter(|t| t.0 < slot.until && t.1 > 0).map(|t| t.1);
-        let there = at.saved - fees.sum::<Cents>();
+        let there = saved - fees.sum::<Cents>();
         let from_savings = if open.save {
-            dollars_up((want - at.chequing).max(0)).min(there.max(0))
+            dollars_up((want - chequing).max(0)).min(there.max(0))
         } else {
             0
         };
         // What is over stays for later. Without a budget nobody knows what is
         // needed, so only what has to be paid is kept.
-        let level = at.chequing + from_savings - want;
+        let level = chequing + from_savings - want;
         let after = costs_later + to_pay + wanted.min(extra) * (times - 1);
         let later = match self.budget() {
-            0 => (after - (at.saved - from_savings)).clamp(0, level.max(0)),
+            0 => (after - (saved - from_savings)).clamp(0, level.max(0)),
             _ => level.max(0),
         };
         spend += level - later;
         Step {
             from_savings,
+            next_term: paid,
             extra,
             later,
             spend,
@@ -692,15 +713,16 @@ impl Books {
             // time costs, and for the cards what was chosen.
             at.chequing += slot.costs(&at.cards) + self.budget_for(to.from, slot.until);
             let chosen = to.way.pace.work.map_or(0, |w| a_payday(w - at.cards.minimums()));
-            let extra = at.cards.extra(chosen);
+            let parts = slot.split(&at.cards, chosen);
             return Step {
-                extra,
+                extra: at.cards.pay_all(&parts),
                 ..Step::default()
             };
         }
         at.chequing += pay;
         let mut s = self.step(at, to, ALL);
-        s.extra = at.cards.extra(s.extra);
+        let parts = slot.split(&at.cards, s.extra);
+        s.extra = at.cards.pay_all(&parts);
         at.saved += s.next_term - s.from_savings;
         at.emergency += s.emergency;
         at.chequing += s.from_savings - s.next_term - s.emergency - s.extra;
