@@ -69,7 +69,7 @@ const Form = ({ close }: { close: () => void }) => {
       </div>
       <label className="mt-3 -ml-[11px] flex w-fit items-center">
         <Checkbox checked={test} onCheckedChange={(on) => setTest(on === true)} />
-        Exam
+        <span>Exam</span>
       </label>
       <div className="mt-6 flex justify-end">
         <Button type="submit" variant="solid" disabled={!title.trim() || !day || (test && !time)}>

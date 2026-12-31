@@ -1,10 +1,7 @@
 //! Courses, assignments, quizzes and calendar entries from LEARN. Read only:
 //! every request here is a GET.
 
-use std::{
-    collections::HashSet,
-    sync::{LazyLock, OnceLock},
-};
+use std::{collections::HashSet, sync::LazyLock};
 
 use chrono::{DateTime, Days, NaiveDate, NaiveTime, SecondsFormat, Utc};
 use chrono_tz::America::Toronto;
@@ -596,16 +593,16 @@ impl Event {
 /// Whether an entry that someone typed is work, or may be some. `None` for a
 /// class and the like, and for what is given out.
 fn is_work(title: &str, repeats: bool) -> Option<bool> {
-    let new = |pattern: &str| Regex::new(&format!(r"(?i)\b(?:{pattern})\b")).unwrap();
-    static ALL: OnceLock<[Regex; 6]> = OnceLock::new();
-    let named = format!(r"{WORK}|assessments?|(?:a|q|hw|ps)\s?\d+");
-    let [due, given, in_class, work, class, session] = ALL.get_or_init(|| {
+    static ALL: LazyLock<[Regex; 6]> = LazyLock::new(|| {
+        let new = |pattern: &str| Regex::new(&format!(r"(?i)\b(?:{pattern})\b")).unwrap();
         [
             new(r"due|deadlines?|closes?|submit|submissions?|hand(?:ed)?[ -]?in"),
             new(r"released?|posted|opens?|available"),
             // "Tutorial quiz 3" is a quiz.
-            new(&format!(r"(?:tutorial|class|seminar|lecture|week(?:ly)?|module|chapter|unit)(?: \d+)? ({WORK})")),
-            new(&named),
+            new(&format!(
+                r"(?:tutorial|class|seminar|lecture|week(?:ly)?|module|chapter|unit)(?: \d+)? ({WORK})"
+            )),
+            new(&format!(r"{WORK}|assessments?|(?:a|q|hw|ps)\s?\d+")),
             new(
                 r"lectures?|lec|tutorials?|tut|class(?:es)?|seminars?|office hours?|holidays?|break|week|day|good friday|easter|thanksgiving|sessions?|reviews?|help|practice|q ?& ?a|workshops?|drop-?in|period|begins?|starts?|ends?|cancell?ed|module|chapter|unit|topic",
             ),
@@ -613,6 +610,7 @@ fn is_work(title: &str, repeats: bool) -> Option<bool> {
             new(r"labs?|presentations?|demos?"),
         ]
     });
+    let [due, given, in_class, work, class, session] = &*ALL;
     if due.is_match(title) {
         return Some(true);
     }
