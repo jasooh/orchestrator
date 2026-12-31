@@ -5,7 +5,7 @@ import { Checkbox } from "../components/ui/checkbox.tsx";
 import { Dialog } from "../components/ui/dialog.tsx";
 import { full, over, type When } from "../dates.ts";
 import { usePlanner } from "../state.tsx";
-import { choices, NOT_LISTED, siteName, told } from "../words.ts";
+import { choices, NOT_LISTED, places, siteName, told } from "../words.ts";
 import { Field, Input } from "./fields.tsx";
 
 /** Everything about one thing, to read or change. */
@@ -53,6 +53,7 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
   const offers = choices(e, now);
   if (!offers.length && open.length && e.when)
     offers.push({ from: siteName(e.from ?? "Yours"), text: full(e.when, now.day), action: "keep" });
+  offers.push(...places(e));
   const details = [
     e.worth && ["Worth", e.worth],
     e.closes && [over(e.closes, now) ? "Closed" : "Closes", full(e.closes, now.day)],
@@ -85,7 +86,7 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
               <span className="w-28 shrink-0 font-semibold">{c.from}</span>
               <span className="flex-1">{c.text}</span>
               <Button size="small" onClick={() => void one(c.action, `${e.title}: ${c.text}`)}>
-                {c.action === "keep" ? "Keep" : "Use"}
+                {c.action === "keep" || (typeof c.action === "object" && "keep_written" in c.action) ? "Keep" : "Use"}
               </Button>
             </div>
           ))}
@@ -124,7 +125,7 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
           </>
         )}
       </div>
-      {!e.test && !e.need && (
+      {!e.test && (!e.need || e.closing) && (
         <label className="mt-3 -ml-[11px] flex w-fit items-center">
           <Checkbox checked={e.done} onCheckedChange={() => void one({ done: !e.done }, `${e.title} ${e.done ? "not done" : "done"}`)} />
           Done

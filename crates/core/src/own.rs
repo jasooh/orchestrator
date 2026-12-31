@@ -1859,7 +1859,17 @@ pub fn news(before: &[Entry], after: &[Entry]) -> Vec<News> {
             return announced;
         }
         if !e.differs.is_empty() && e.differs != was.differs {
-            return news(Kind::Differs);
+            let theirs = e.was.iter().flat_map(|w| {
+                let seat = w.seat.as_ref().map(|s| format!("seat {s}"));
+                w.room.clone().into_iter().chain(seat)
+            });
+            let theirs = theirs.collect::<Vec<_>>().join(", ");
+            return Some(News {
+                id: e.id.clone(),
+                kind: Kind::Differs,
+                was: None,
+                detail: Some(format!("{} {theirs}", e.differs[0].from)),
+            });
         }
         let closes = e.closes.as_ref().filter(|_| e.when.is_none() || e.closes_early());
         if let Some(closes) = closes.filter(|c| !e.done && Some(*c) != was.closes.as_ref()) {

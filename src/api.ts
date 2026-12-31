@@ -25,7 +25,7 @@ export type Entry = {
   was: { title: string; when: When | null; room: string | null; seat: string | null } | null;
   ext: When | null;
   clash: Said[];
-  differs: { what: "title" | "room" | "seat"; from: string; value: string }[];
+  differs: { what: "room" | "seat"; from: string; value: string }[];
   added: boolean;
   gone: boolean;
   done: boolean;

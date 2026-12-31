@@ -207,6 +207,41 @@ test("updates since the last check", async () => {
   await page.getByRole("heading", { name: "Needs a date" }).waitFor();
 });
 
+test("another room than the one you wrote", async () => {
+  await bench.seed(dayBefore());
+  const { page: first } = await bench.open();
+  await first.getByRole("region", { name: "Next 7 days" }).getByRole("button", { name: "Midterm", exact: true }).click();
+  await first.getByLabel("Room").fill("RCH 101");
+  await first.getByRole("button", { name: "Save" }).click();
+  await first.getByText("Midterm saved").waitFor();
+  await first.context().close();
+  await bench.call("bench_sites", semester());
+  await bench.call("check", { missing: false, only: null });
+
+  for (const phone of [false, true]) {
+    const { page, wrong } = await bench.open({ phone });
+    if (!phone) await page.getByRole("complementary").getByText("Midterm: Odyssey MC 4021, seat 112").waitFor();
+    const exam = page
+      .locator(phone ? "main" : "aside")
+      .getByText("Two rooms")
+      .first();
+    await exam.waitFor();
+    assert.equal(await exam.evaluate((e) => getComputedStyle(e).color), "rgb(176, 13, 38)");
+    await page.getByRole("region", { name: "Next 7 days" }).getByRole("button", { name: "Midterm", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    const rows = dialog.locator("div", { has: page.getByRole("button", { name: /^(Keep|Use)$/ }) }).filter({ hasNot: page.locator("div") });
+    assert.deepEqual(await rows.allInnerTexts(), ["Yours\nRCH 101\nKeep", "Odyssey\nMC 4021\nUse"]);
+    await rows.getByRole("button", { name: phone ? "Use" : "Keep" }).click();
+    await dialog.waitFor({ state: "detached" });
+    await page.getByText("Two rooms").first().waitFor({ state: "detached" });
+    await page.getByText(phone ? "Wed 10, 7:00 pm, MC 4021, seat 112" : "Wed 10, 7:00 pm, RCH 101, seat 112").waitFor();
+    if (!phone) await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+    if (!phone) await page.getByText("Two rooms").first().waitFor();
+    assert.deepEqual(wrong, []);
+    await page.context().close();
+  }
+});
+
 test("nothing due, and midnight", async () => {
   const sites = semester();
   sites.items = sites.items.filter((i) => i.title !== "Quiz 3");

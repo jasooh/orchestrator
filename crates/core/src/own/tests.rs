@@ -687,6 +687,23 @@ fn a_new_room_or_seat_is_never_hidden_by_hers() {
 }
 
 #[test]
+fn another_room_is_told_in_the_words_of_its_site() {
+    let on = "02-05 14:30-15:20";
+    let mut app = App::new(vec![exam(on, None, None)]);
+    let (what, value) = (Fact::Room, "QX 118".to_owned());
+    app.act("Midterm", Action::Write { what, value });
+    for (room, seat, said) in [
+        ("QX 204", Some("C-12"), "Odyssey QX 204, seat C-12"),
+        ("QX 300", None, "Odyssey QX 300"),
+    ] {
+        let before = app.view();
+        app.check(vec![exam(on, Some(room), seat)]);
+        let told = news(&before, &app.view());
+        assert_eq!((told[0].kind, told[0].detail.as_deref()), (Kind::Differs, Some(said)));
+    }
+}
+
+#[test]
 fn a_seat_that_is_given_out_is_news() {
     let mut app = App::new(vec![exam("02-05 14:30-15:20", None, None)]);
     assert_eq!(

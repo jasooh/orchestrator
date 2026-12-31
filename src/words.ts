@@ -27,8 +27,9 @@ export function updateText(u: Update, today: string): string {
       return `${u.title} added${day ? `, ${day}` : ""}`;
     case "graded":
       return `${u.title} graded: ${u.detail}`;
-    case "place":
     case "differs":
+      return `${u.title}: ${u.detail}`;
+    case "place":
       return `${u.title}: ${lower(u.detail ?? "new room")}`.replace("Seat", "seat");
     case "two":
       return `${u.title}: two dates`;
@@ -38,6 +39,16 @@ export function updateText(u: Update, today: string): string {
       return `${u.title || "Something"}: no date`;
   }
 }
+
+/** Your room or seat and the one that its site has given since. */
+export const places = (e: Entry): Choice[] =>
+  e.differs.flatMap(({ what, from, value }) => {
+    const text = (v: string | null) => (v && what === "seat" ? `Seat ${v}` : (v ?? "None"));
+    return [
+      { from: "Yours", text: text(e[what]), action: { keep_written: what } },
+      { from: siteName(from), text: text(value), action: { use_written: what } },
+    ];
+  });
 
 /** A course that isn't broken between its letters and its number. */
 export const whole = (course: string) => course.replaceAll(" ", "\u00a0");
@@ -79,8 +90,13 @@ export const twoDates = (e: Entry, now: Now) =>
 /** It is said to change or to be cancelled, without another day. */
 export const changes = (e: Entry, now: Now) => !!e.when && !twoDates(e, now) && told(e, now).length > 0;
 /** What is in doubt about it, in two words. */
-export const doubt = (e: Entry, now: Now) =>
-  !e.when ? "" : told(e, now).some((t) => t.cancelled) ? "Cancelled?" : twoDates(e, now) ? "Two dates" : changes(e, now) ? "Changed?" : "";
+export const doubt = (e: Entry, now: Now) => {
+  if (!e.when) return "";
+  if (told(e, now).some((t) => t.cancelled)) return "Cancelled?";
+  if (twoDates(e, now)) return "Two dates";
+  if (changes(e, now)) return "Changed?";
+  return e.differs.length ? (e.differs[0].what === "room" ? "Two rooms" : "Two seats") : "";
+};
 
 /** The days to choose from: when it closes, if its site says no more, and those in its words. */
 export const offered = (e: Entry, last?: string): When[] => {
