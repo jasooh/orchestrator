@@ -489,8 +489,10 @@ impl Books {
         let free = if level + lowest >= 0 {
             level + lowest
         } else {
-            // If not even the budget can be paid, each day gets less of it.
-            (level + low).min(0) * budget / until_low.max(1)
+            // Savings are there on the next paydays too. If not even the budget
+            // can be paid with them, each day gets less of it.
+            let there = (at.saved + s.next_term - s.from_savings).max(0);
+            (level + low + there).min(0) * budget / until_low.max(1)
         };
         // Looking ahead alone never leaves less than nothing.
         s.spend = (budget + free).max((budget + level).min(0));

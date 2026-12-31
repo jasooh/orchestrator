@@ -74,6 +74,28 @@ pub struct View {
     pub waits: Vec<Wait>,
     /// A term that starts soon, or has started, and wasn't planned.
     pub new_term: Option<String>,
+    /// The week that is still to be looked back at.
+    pub check_in: Option<CheckIn>,
+    pub tax: Option<Tax>,
+}
+
+/// A week, from Monday on.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct CheckIn {
+    /// Its Sunday.
+    pub day: NaiveDate,
+    /// On anything but bills, and how much of the budget is for a week.
+    pub spent: Cents,
+    pub budget: Cents,
+    /// How much of all that was bought is on a card now.
+    pub on_cards: Cents,
+}
+
+/// A tax return that wasn't filed yet.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Tax {
+    pub year: i32,
+    pub by: NaiveDate,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -87,6 +109,8 @@ pub struct Held {
     pub due: u32,
     /// The last day in its bank files.
     pub imported: Option<NaiveDate>,
+    /// The last day that its balance is certain for.
+    pub known: NaiveDate,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -155,6 +179,8 @@ pub struct TermView {
     pub planned: bool,
     pub savings: Cents,
     pub debt: Cents,
+    /// Owed for OSAP and the like when it ends, with what is borrowed until then.
+    pub loans: Cents,
     /// Money that is missing in this term.
     pub short: Cents,
     /// The first term from here on that money is missing in.
@@ -341,13 +367,18 @@ fn months_from(today: NaiveDate) -> impl Iterator<Item = NaiveDate> {
     (0..).map(move |n| first + Months::new(n))
 }
 
-const BILL: &str = "Bill due";
-
+/// What there are alerts about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Say {
     Bill,
+    /// The least that has to be paid on a card. Also of a day that is over.
+    Card,
+    Tuition,
+    /// A free trial ends, and costs from then on.
     Trial,
     Purchase,
+    CheckIn,
+    Tax,
 }
 
 impl Books {
@@ -361,16 +392,7 @@ impl Books {
             terms: all(db)?,
             rules: all(db)?,
             waits: all(db)?,
-            basics: all(db)?.into_iter().next().unwrap_or(Basics {
-                id: 1,
-                payday: None,
-                emergency: 0,
-                emergency_goal: 0,
-                work: None,
-                study: None,
-                graduation: None,
-                put: None,
-            }),
+            basics: all(db)?.into_iter().next().unwrap_or(Basics::NONE),
         })
     }
 
@@ -416,7 +438,7 @@ impl Books {
                 let earlier = |p: &&TermPlan| p.doing == doing && p.id < id;
                 if let Some(like) = self.terms.iter().filter(earlier).max_by_key(|p| p.id) {
                     (new.tuition, new.rent, new.rent_mine) = (like.tuition, like.rent, like.rent_mine);
-                    (new.osap, new.pay) = (like.osap, like.pay);
+                    (new.osap, new.grant, new.pay) = (like.osap, like.grant, like.pay);
                 }
                 new
             });
@@ -476,7 +498,7 @@ impl Books {
             if t.doing != Doing::Study || t.tuition_paid {
                 return (day, 0);
             }
-            let left = t.tuition - if t.osap_sure || hoped { t.osap } else { 0 };
+            let left = t.tuition - if t.osap_sure || hoped { t.osap + t.grant } else { 0 };
             if left <= 0 {
                 // What is over comes when the term begins. After that it is there.
                 let first = p.term.first();
@@ -634,7 +656,64 @@ impl Books {
             debt: self.debt(today, &p),
             waits: self.waits.clone(),
             new_term: self.new_term(today, &p.plans),
+            check_in: self.check_in(today),
+            tax: self.tax(today).filter(|_| today.month() >= 3),
         }
+    }
+
+    /// There is one from Sunday until it is done.
+    fn check_in(&self, today: NaiveDate) -> Option<CheckIn> {
+        let day = today - Days::new(u64::from(today.weekday().num_days_from_sunday()));
+        let done = self.basics.checked.is_some_and(|c| c >= day);
+        // Nothing was written down before the first one.
+        let begun = self.accounts.iter().any(|a| a.on <= day) || self.entries.iter().any(|e| e.day <= day);
+        if done || !begun || self.accounts.is_empty() {
+            return None;
+        }
+        let monday = day - Days::new(6);
+        let card = |id: Option<i64>| {
+            let is = |a: &&Account| a.kind == Kind::Card && Some(a.id) == id;
+            self.accounts.iter().any(|a| is(&a))
+        };
+        let (mut spent, mut on_cards) = (0, 0);
+        for e in self.entries.iter().filter(|e| (monday..=day).contains(&e.day)) {
+            if ![Some(BILLS), Some(INTEREST), Some(TUITION)].contains(&e.category.as_deref()) {
+                spent += spending(e);
+            }
+            if card(e.account) {
+                on_cards += spending(e);
+            }
+        }
+        Some(CheckIn {
+            day,
+            spent: spent.max(0),
+            budget: part_of(self.budget(), monday, day + Days::new(1)),
+            on_cards: on_cards.max(0),
+        })
+    }
+
+    /// The next return that is due, or the one that should have been filed this
+    /// year.
+    fn tax(&self, today: NaiveDate) -> Option<Tax> {
+        let year = today.year() - 1;
+        let by = NaiveDate::from_ymd_opt(year + 1, 4, 30)?;
+        let open = !self.accounts.is_empty() && self.basics.filed.is_none_or(|f| f < year);
+        open.then_some(Tax { year, by })
+    }
+
+    /// What is owed on loans at the end of each term. What was borrowed before
+    /// that was typed is in it.
+    fn loans(&self, plans: &[Planned]) -> Vec<Cents> {
+        let loans = self.accounts.iter().filter(|a| a.kind == Kind::Loan);
+        let since = loans.clone().map(|a| a.on).max();
+        let mut owed: Cents = loans.map(|a| (-self.balance(a)).max(0)).sum();
+        let mut then = |p: &Planned| {
+            if p.plan.doing == Doing::Study && since.is_none_or(|on| p.term.first() > on) {
+                owed += p.plan.osap;
+            }
+            owed
+        };
+        plans.iter().map(&mut then).collect()
     }
 
     /// The first term that has to be planned now, if there is one.
@@ -681,6 +760,7 @@ impl Books {
             minimum: a.minimum,
             due: a.due,
             imported: bank.map(|e| e.day).max(),
+            known: known_to(a, &self.entries),
         }
     }
 
@@ -770,6 +850,7 @@ impl Books {
 
     fn terms_ahead(&self, p: &Picture) -> Vec<TermView> {
         let mut all = vec![];
+        let loans = self.loans(&p.plans);
         for (n, t) in p.plans.iter().enumerate().take(TERMS) {
             let (sure, hoped) = (p.sure.ends[n], p.hoped.ends[n]);
             // A guess counts no job, so it would always be short.
@@ -781,6 +862,7 @@ impl Books {
                 planned: t.typed,
                 savings: hoped.saved,
                 debt: hoped.debt,
+                loans: loans[n],
                 short,
                 ahead: (short > 0).then(|| Short {
                     term: t.term.name(),
@@ -947,10 +1029,48 @@ impl Books {
         Some((p.hoped.debt.exact - then.debt.exact).round().max(0.0) as i64)
     }
 
+    /// Tuition whose day is known, and whether it is paid.
+    fn fees(&self) -> impl Iterator<Item = (NaiveDate, bool)> + '_ {
+        let studies = self.terms.iter().filter(|p| p.doing == Doing::Study && p.tuition > 0);
+        studies.filter_map(|plan| {
+            let day = plan.tuition_due?;
+            let term = Term::from_code(&plan.id.to_string())?;
+            let of = Planned {
+                term,
+                plan: plan.clone(),
+                typed: true,
+            };
+            Some((day, self.tuition(&[of], day, false)[0].1 <= 0))
+        })
+    }
+
+    /// Payments that should have been made by now. Bills are left out: most are
+    /// paid by themselves.
+    fn overdue(&self, today: NaiveDate) -> Vec<(NaiveDate, Say)> {
+        let since = today - Days::new(LATE);
+        let dues = self.dues(since, today).into_iter();
+        let cards = dues.filter(|d| matches!(d.pays, Pays::Card(_)) && !d.paid);
+        let fees = self.fees().filter(|f| f.0 >= since && !f.1);
+        let all = cards
+            .map(|d| (d.day, Say::Card))
+            .chain(fees.map(|f| (f.0, Say::Tuition)));
+        all.filter(|x| x.0 < today).collect()
+    }
+
     /// What the calendar shows, and whether it is done: neither names nor
     /// amounts, since it isn't locked.
-    pub fn on_calendar(&self, from: NaiveDate, to: NaiveDate) -> Vec<(NaiveDate, &'static str, bool)> {
-        let mut all: Vec<_> = self.dues(from, to).into_iter().map(|d| (d.day, BILL, d.paid)).collect();
+    pub fn on_calendar(
+        &self,
+        from: NaiveDate,
+        to: NaiveDate,
+        today: NaiveDate,
+    ) -> Vec<(NaiveDate, &'static str, bool)> {
+        let name = |pays| match pays {
+            Pays::Card(_) => "Card payment due",
+            Pays::Bill | Pays::Rent => "Bill due",
+        };
+        let dues = self.dues(from, to).into_iter();
+        let mut all: Vec<_> = dues.map(|d| (d.day, name(d.pays), d.paid)).collect();
         if self.basics.payday.is_some() {
             all.extend(self.paydays(from - Days::new(1), to).into_iter().filter_map(|day| {
                 let term = Term::at(noon(day)).code();
@@ -963,16 +1083,56 @@ impl Books {
                 Some((day, name, false))
             }));
         }
+        let here = |day: &NaiveDate| (from..=to).contains(day);
+        all.extend(
+            self.fees()
+                .filter(|f| here(&f.0))
+                .map(|(day, paid)| (day, "Tuition due", paid)),
+        );
+        if !self.accounts.is_empty() {
+            for year in from.year()..=to.year() {
+                let day = NaiveDate::from_ymd_opt(year, 4, 30).filter(here);
+                let done = self.basics.filed.is_some_and(|f| f >= year - 1);
+                all.extend(day.map(|day| (day, "Tax return due", done)));
+            }
+        }
+        if here(&today) {
+            all.extend(self.overdue(today).into_iter().map(|(_, say)| match say {
+                Say::Tuition => (today, "Tuition late", false),
+                _ => (today, "Card payment late", false),
+            }));
+        }
+        all.sort_by_key(|x| x.0);
         all
     }
 
-    /// What there are alerts about, from today on.
+    /// What there are alerts about from today on, and payments that are late.
     pub fn to_say(&self, today: NaiveDate) -> Vec<(NaiveDate, Say)> {
-        let dues = self.dues(today, today + Days::new(31)).into_iter().filter(|d| !d.paid);
-        let mut all: Vec<_> = dues.map(|d| (d.day, Say::Bill)).collect();
-        let ends = self.trials(today).into_iter().filter(|t| t.cancel);
-        all.extend(ends.map(|t| (t.ends, Say::Trial)));
-        all.extend(self.waits.iter().map(|w| (w.until, Say::Purchase)));
+        let mut all = self.overdue(today);
+        let trials = self.trials(today);
+        // It isn't a bill yet on the day that a trial ends.
+        let trial = |d: &paydays::Due| {
+            let is = |t: &TrialView| t.ends == d.day && d.what == format!("bill {}", t.id);
+            trials.iter().any(is)
+        };
+        let dues = self.dues(today, today + Days::new(31)).into_iter();
+        all.extend(dues.filter(|d| !d.paid && !trial(d)).map(|d| match d.pays {
+            Pays::Card(_) => (d.day, Say::Card),
+            Pays::Bill | Pays::Rent => (d.day, Say::Bill),
+        }));
+        all.extend(trials.iter().map(|t| (t.ends, Say::Trial)));
+        let waits = self.waits.iter().filter(|w| w.until >= today);
+        all.extend(waits.map(|w| (w.until, Say::Purchase)));
+        let fees = self.fees().filter(|f| f.0 >= today && !f.1);
+        all.extend(fees.map(|f| (f.0, Say::Tuition)));
+        if !self.accounts.is_empty() {
+            let sundays = today.iter_days().filter(|d| d.weekday() == Weekday::Sun);
+            let open = |d: &NaiveDate| self.basics.checked.is_none_or(|c| c < *d);
+            all.extend(sundays.take(2).find(open).map(|d| (d, Say::CheckIn)));
+        }
+        let next = in_month(today, 1) + Months::new(12);
+        let tax = [today, next].into_iter().filter_map(|day| self.tax(day));
+        all.extend(tax.map(|t| (t.by, Say::Tax)).find(|t| t.0 >= today));
         all.sort();
         all.dedup();
         all

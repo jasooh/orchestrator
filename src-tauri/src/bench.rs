@@ -296,7 +296,10 @@ impl Bench {
                 self.now = read(args)?;
                 Value::Null
             }
-            "days" => json!(days_between(&db()?, read(&args["from"])?, read(&args["to"])?)?),
+            "days" => {
+                let (from, to) = (read(&args["from"])?, read(&args["to"])?);
+                json!(days_between(&db()?, from, to, day_of(self.now))?)
+            }
             "set_event" => {
                 let db = db()?;
                 events::set(
@@ -387,16 +390,14 @@ impl Bench {
                     "money_undo" => json!(desk.undo(read(&args["step"])?, today()?)?),
                     "money_sooner" => json!(desk.sooner(read(&args["cents"])?, today()?)?),
                     "read_statement" => json!(desk.read(&file()?)?),
-                    "preview_statement" => {
-                        json!(desk.preview(&file()?, read(&args["n"])?, read(&args["account"])?)?)
+                    _ => {
+                        let (n, account) = (read(&args["n"])?, read(&args["account"])?);
+                        let (file, decided) = (file()?, read(&args["decided"])?);
+                        match name {
+                            "preview_statement" => json!(desk.preview(&file, n, account, &decided, today()?)?),
+                            _ => json!(desk.save(&file, n, account, &decided, today()?)?),
+                        }
                     }
-                    _ => json!(desk.save(
-                        &file()?,
-                        read(&args["n"])?,
-                        read(&args["account"])?,
-                        &read(&args["given"])?,
-                        today()?
-                    )?),
                 }
             }
             "target" => {

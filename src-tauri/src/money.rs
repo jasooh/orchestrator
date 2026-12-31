@@ -1,11 +1,9 @@
 //! The commands of the Money screen. All of them refuse while it is locked.
 
-use std::collections::BTreeMap;
-
 use base64::{prelude::BASE64_STANDARD, Engine};
 use chrono::{DateTime, NaiveDate, Utc};
 use planner_core::budget::{Books, View};
-use planner_core::money::{self, Account, Act, Given, Kind, Preview, Quick};
+use planner_core::money::{self, Account, Act, Decided, Preview, Quick};
 use planner_core::statement::{self, Bank, Statement};
 use planner_core::store;
 use rusqlite::Connection;
@@ -31,6 +29,15 @@ pub struct Found {
     to: NaiveDate,
     /// The account that such a file was saved to before.
     account: Option<i64>,
+}
+
+/// What a bank file would change.
+#[derive(Debug, Serialize)]
+pub struct Shown {
+    #[serde(flatten)]
+    preview: Preview,
+    /// What is in the account after that, or owed on it.
+    after: i64,
 }
 
 /// The database of an open Money screen.
@@ -91,15 +98,25 @@ impl Desk<'_> {
         Ok(statements(file)?.iter().filter_map(found).collect())
     }
 
-    pub fn preview(&self, file: &str, n: usize, account: i64) -> Result<Preview, Failure> {
-        let kind = self.kind(account)?;
-        let statement = nth(file, n)?;
-        Ok(money::preview(self.db, kind, Some(account), &statement.rows)?)
+    pub fn preview(
+        &self,
+        file: &str,
+        n: usize,
+        account: i64,
+        decided: &Decided,
+        today: NaiveDate,
+    ) -> Result<Shown, Failure> {
+        self.known(account)?;
+        let s = nth(file, n)?;
+        Ok(Shown {
+            preview: money::preview(self.db, account, s.bank, &s.rows)?,
+            after: money::after(self.db, account, (s.bank, s.kind), &s.rows, decided, today, self.now)?,
+        })
     }
 
-    fn kind(&self, account: i64) -> Result<Kind, Failure> {
-        let of = self.accounts()?.into_iter().find(|a| a.id == account);
-        Ok(of.ok_or(Failure::Changed)?.kind)
+    fn known(&self, account: i64) -> Result<(), Failure> {
+        let there = self.accounts()?.iter().any(|a| a.id == account);
+        there.then_some(()).ok_or(Failure::Changed)
     }
 
     pub fn save(
@@ -107,12 +124,12 @@ impl Desk<'_> {
         file: &str,
         n: usize,
         account: i64,
-        given: &BTreeMap<usize, Given>,
+        decided: &Decided,
         today: NaiveDate,
     ) -> Result<Changed, Failure> {
-        self.kind(account)?;
+        self.known(account)?;
         let s = nth(file, n)?;
-        let undo = money::import(self.db, account, (s.bank, s.kind), &s.rows, given, self.now)?;
+        let undo = money::import(self.db, account, (s.bank, s.kind), &s.rows, decided, today, self.now)?;
         Ok(Changed {
             view: self.view(today)?,
             undo,
@@ -194,18 +211,31 @@ mod tests {
         let id = desk.act(card(), today()).unwrap().view.accounts[0].id;
         let found = desk.read(&file).unwrap();
         assert_eq!((found.len(), found[0].count, found[0].account), (1, 2, None));
-        assert_eq!(desk.preview(&file, 0, id).unwrap().rows.len(), 2);
-        let saved = desk.save(&file, 0, id, &BTreeMap::new(), today()).unwrap();
-        assert_eq!(saved.view.entries.len(), 2);
+        let as_it_is = Decided::default();
+        let show = |decided: &Decided| desk.preview(&file, 0, id, decided, today()).unwrap();
+        let shown = show(&as_it_is);
+        // Both are from before its balance was typed, so that has them.
+        assert_eq!((shown.preview.rows.len(), shown.after), (2, 1000));
+        let as_the_bank_says = Decided {
+            balance: Some(5000),
+            ..Decided::default()
+        };
+        assert_eq!(show(&as_the_bank_says).after, 5000);
+        assert!(desk.view(today()).unwrap().entries.is_empty());
+        let saved = desk.save(&file, 0, id, &as_the_bank_says, today()).unwrap();
+        assert_eq!((saved.view.entries.len(), saved.view.accounts[0].balance), (2, -5000));
         assert!(!serde_json::to_string(&saved.view).unwrap().contains("1234567890"));
         assert_eq!(desk.read(&file).unwrap()[0].account, Some(id));
-        assert_eq!(desk.preview(&file, 0, id).unwrap().again, 2);
-        assert!(desk.undo(saved.undo, today()).unwrap().entries.is_empty());
+        assert_eq!(show(&as_it_is).preview.again, 2);
+        let back = desk.undo(saved.undo, today()).unwrap();
+        assert_eq!((back.entries.len(), back.accounts[0].balance), (0, -1000));
         assert!(matches!(desk.read("bm90IGE="), Err(Failure::File(_))));
-        assert!(matches!(
-            desk.save(&file, 1, id, &BTreeMap::new(), today()),
-            Err(Failure::Changed)
-        ));
+        for (n, account) in [(1, id), (0, id + 1)] {
+            let none = desk.save(&file, n, account, &as_it_is, today());
+            assert!(matches!(none, Err(Failure::Changed)));
+            let none = desk.preview(&file, n, account, &as_it_is, today());
+            assert!(matches!(none, Err(Failure::Changed)));
+        }
     }
 
     #[test]

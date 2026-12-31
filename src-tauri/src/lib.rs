@@ -37,7 +37,7 @@ use planner_core::budget::{Books, View};
 use planner_core::day::{self, Item};
 use planner_core::events::{self, Event};
 use planner_core::lines::{self, Again};
-use planner_core::money::{self as core, Act, Given, Preview, Quick};
+use planner_core::money::{self as core, Act, Decided, Quick};
 use planner_core::store::Key;
 use planner_core::updates::{self, Happened, Update};
 use rusqlite::Connection;
@@ -56,7 +56,7 @@ use learn::Learn;
 use lessons::{Choice, Lesson, Meeting, Sections};
 use lock::{Lock, LockState};
 use merge::Merged;
-use money::{Changed, Found};
+use money::{Changed, Found, Shown};
 use own::{Action, Entry, Line, Lines, Mine, New, News, Refused};
 use session::{Problem, User};
 use sign_in::Site;
@@ -588,11 +588,16 @@ fn set_target(db: &Connection, course: &str, percent: f64) -> Result<(), Failure
     set_json(db, &key, &all)
 }
 
+/// The day that it is then in Waterloo.
+fn day_of(now: DateTime<Utc>) -> NaiveDate {
+    now.with_timezone(&chrono_tz::America::Toronto).date_naive()
+}
+
 /// Every day from one to another, at most half a year.
-fn days_between(db: &Connection, from: NaiveDate, to: NaiveDate) -> Result<Vec<Day>, Failure> {
+fn days_between(db: &Connection, from: NaiveDate, to: NaiveDate, today: NaiveDate) -> Result<Vec<Day>, Failure> {
     let saved = read_saved(db)?;
     let days = from.iter_days().take_while(|d| *d <= to).take(184);
-    let money = Books::read(db)?.on_calendar(from, to.min(from + chrono::Days::new(184)));
+    let money = Books::read(db)?.on_calendar(from, to.min(from + chrono::Days::new(184)), today);
     Ok(days
         .map(|day| {
             let mut items = day::items(day, &saved.entries, &saved.lessons, &saved.events, &saved.dates);
@@ -985,7 +990,7 @@ fn keep(
 /// Everything on each day from one to another.
 #[tauri::command]
 fn days(app: AppHandle, from: NaiveDate, to: NaiveDate) -> Result<Vec<Day>, Failure> {
-    days_between(&database(&app)?, from, to)
+    days_between(&database(&app)?, from, to, day_of(Utc::now()))
 }
 
 #[tauri::command]
@@ -1128,8 +1133,10 @@ fn preview_statement(
     file: String,
     n: usize,
     account: i64,
-) -> Result<Preview, Failure> {
-    money::desk(&database(&app)?, &lock, Utc::now())?.preview(&file, n, account)
+    decided: Decided,
+    today: NaiveDate,
+) -> Result<Shown, Failure> {
+    money::desk(&database(&app)?, &lock, Utc::now())?.preview(&file, n, account, &decided, today)
 }
 
 #[tauri::command]
@@ -1139,10 +1146,10 @@ fn save_statement(
     file: String,
     n: usize,
     account: i64,
-    given: BTreeMap<usize, Given>,
+    decided: Decided,
     today: NaiveDate,
 ) -> Result<Changed, Failure> {
-    money::desk(&database(&app)?, &lock, Utc::now())?.save(&file, n, account, &given, today)
+    money::desk(&database(&app)?, &lock, Utc::now())?.save(&file, n, account, &decided, today)
 }
 
 // Spending is added on Today without the PIN. These tell no amounts.

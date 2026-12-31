@@ -976,17 +976,26 @@ fn how_much_there_is_after_a_file_is_known_before_and_can_be_typed() {
     let rows = [row("02-04", "UNIQLO", -9000), row("02-06", "SOBEYS", -520)];
     let before = entries(&db);
     let after = |decided: &Decided| after(&db, card, RBC, &rows, decided, d("02-07"), at(60)).unwrap();
-    assert_eq!(after(&Decided::default()), -80_520);
+    assert_eq!(after(&Decided::default()), 80_520);
     assert_eq!(entries(&db), before);
     let typed = Decided {
         balance: Some(89_520),
         ..Decided::default()
     };
-    assert_eq!(after(&typed), -89_520);
+    assert_eq!(after(&typed), 89_520);
     import(&db, card, RBC, &rows, &typed, d("02-07"), at(60)).unwrap();
     assert_eq!(balance(&db, card), -89_520);
     let set = all::<Account>(&db).unwrap().remove(0);
     assert_eq!((set.on, set.name.as_str(), set.file), (d("02-07"), "Visa", Some(RBC)));
+    // What is shown before saving can be given back as it is.
+    let rows = [row("02-08", "SOBEYS", -1000)];
+    let shown = files::after(&db, card, RBC, &rows, &Decided::default(), d("02-08"), at(70)).unwrap();
+    let same = Decided {
+        balance: Some(shown),
+        ..Decided::default()
+    };
+    import(&db, card, RBC, &rows, &same, d("02-08"), at(70)).unwrap();
+    assert_eq!((shown, balance(&db, card)), (90_520, -90_520));
 }
 
 #[test]
@@ -1160,4 +1169,30 @@ fn two_payments_in_a_week_are_two() {
     assert_eq!((balance(&db, chequing), balance(&db, card)), (80_000, -60_000));
     bring(&db, card, &[row("02-13", "PAYMENT - THANK YOU", 20_000)]);
     assert_eq!((balance(&db, chequing), balance(&db, card)), (60_000, -40_000));
+}
+
+#[test]
+fn how_often_a_bill_comes_can_be_changed() {
+    let db = db();
+    let text = "Co-op fee $700 May 25".to_owned();
+    act(&db, Act::Bill { id: None, text }, d("02-04"), at(1)).unwrap();
+    let id = all::<Bill>(&db).unwrap()[0].id;
+    let set = |every, minute| {
+        act(&db, Act::Every(id, every), d("02-04"), at(minute)).unwrap();
+        let bill = all::<Bill>(&db).unwrap().remove(0);
+        let r = bill.read();
+        assert_eq!(
+            (r.title.as_str(), r.cents, r.first),
+            ("Co-op fee", Some(70_000), Some(d("05-25")))
+        );
+        assert_eq!(r.every, every);
+        bill.text
+    };
+    assert_eq!(set(Every::Once, 2), "Co-op fee $700 May 25 once");
+    assert_eq!(set(Every::Year, 3), "Co-op fee $700 May 25 yearly");
+    assert_eq!(set(Every::Month, 4), "Co-op fee $700 May 25");
+    // However it was typed.
+    let text = "Co-op fee $700/yr May 25".to_owned();
+    act(&db, Act::Bill { id: Some(id), text }, d("02-04"), at(5)).unwrap();
+    assert_eq!(set(Every::Once, 6), "Co-op fee $700 May 25 once");
 }

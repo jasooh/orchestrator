@@ -31,6 +31,13 @@ pub struct Prefs {
     /// Birthdays and other dates with a bell.
     pub dates: Vec<Before>,
     pub bills: Vec<Before>,
+    /// The least that has to be paid on a card. Without any, a late one isn't
+    /// said either.
+    pub cards: Vec<Before>,
+    pub tuition: Vec<Before>,
+    /// When to look back at the week, on Sundays.
+    pub check_in: Option<NaiveTime>,
+    pub tax: bool,
     /// When to list the day.
     pub summary: Option<NaiveTime>,
     pub quiet: Option<(NaiveTime, NaiveTime)>,
@@ -40,6 +47,10 @@ pub struct Prefs {
 }
 
 const DAY: u32 = 24 * 60;
+/// In the morning.
+const ON_THE_DAY: Before = Before::Minutes(0);
+/// A payment that is late is said for so many days.
+const LATE: u64 = 30;
 
 impl Default for Prefs {
     fn default() -> Self {
@@ -50,6 +61,10 @@ impl Default for Prefs {
             exam: vec![Before::Minutes(7 * DAY), Before::Evening, Before::Minutes(120)],
             dates: vec![Before::Minutes(7 * DAY), Before::Evening],
             bills: vec![Before::Minutes(5 * DAY), Before::Minutes(DAY)],
+            cards: vec![Before::Minutes(5 * DAY), Before::Minutes(DAY), ON_THE_DAY],
+            tuition: vec![Before::Minutes(14 * DAY), Before::Minutes(3 * DAY), ON_THE_DAY],
+            check_in: Some(at(18, 0)),
+            tax: true,
             summary: Some(at(8, 30)),
             quiet: Some((at(23, 0), at(8, 0))),
             changes: true,
@@ -161,34 +176,73 @@ pub fn plan(entries: &[Entry], dates: &[Line], prefs: &Prefs, now: DateTime<Utc>
 pub fn money(days: &[(NaiveDate, Say)], prefs: &Prefs, now: DateTime<Utc>) -> Vec<Alert> {
     let mut all = vec![];
     for &(day, say) in days {
+        let about = format!("{say:?} {day}");
+        let (title, before) = match say {
+            Say::Bill => ("Bill due", prefs.bills.clone()),
+            Say::Card => ("Card payment due", prefs.cards.clone()),
+            Say::Tuition => ("Tuition due", prefs.tuition.clone()),
+            Say::Trial => ("Trial ends", vec![Before::Minutes(DAY)]),
+            Say::Purchase => ("Purchase to decide", vec![ON_THE_DAY]),
+            Say::Tax if !prefs.tax => continue,
+            // From March on, a week before, and on the day.
+            Say::Tax => ("Tax return due", [60, 7, 0].map(|d| Before::Minutes(d * DAY)).into()),
+            Say::CheckIn => {
+                let Some(at) = prefs.check_in.map(|at| utc(day.and_time(at))) else {
+                    continue;
+                };
+                all.push(said_on(day, at, about, "Money check-in"));
+                continue;
+            }
+        };
         let when = When {
             day,
             time: None,
             until: None,
         };
-        let Some((when, due, until)) = ahead(now)(when) else {
-            continue;
+        if let Some((when, due, until)) = ahead(now)(when) {
+            for b in &before {
+                let (at, name) = time(*b, due, prefs.quiet);
+                all.push(Alert {
+                    id: format!("{say:?}@{day}/{name}"),
+                    about: about.clone(),
+                    name: title.into(),
+                    at,
+                    until,
+                    title: title.into(),
+                    body: String::new(),
+                    due: Some(when.clone()),
+                });
+            }
+        }
+        let late = match say {
+            Say::Card => "Card payment late",
+            Say::Tuition => "Tuition late",
+            _ => continue,
         };
-        let (title, before) = match say {
-            Say::Bill => ("Bill due", prefs.bills.clone()),
-            Say::Trial => ("Trial ends", vec![Before::Minutes(DAY)]),
-            Say::Purchase => ("Purchase to decide", vec![Before::Minutes(0)]),
-        };
-        for b in before {
-            let (at, name) = time(b, due, prefs.quiet);
-            all.push(Alert {
-                id: format!("{say:?}@{day}/{name}"),
-                about: format!("{say:?} {day}"),
-                name: title.into(),
-                at,
-                until,
-                title: title.into(),
-                body: String::new(),
-                due: Some(when.clone()),
-            });
+        if !before.is_empty() {
+            let days = day.iter_days().skip(1).take(LATE as usize);
+            all.extend(days.map(|on| {
+                let (at, _) = time(ON_THE_DAY, on.and_time(ALL_DAY), prefs.quiet);
+                said_on(on, at, about.clone(), late)
+            }));
         }
     }
+    all.retain(|a| a.until > now);
     all
+}
+
+/// Something to say on a day and not after it.
+fn said_on(day: NaiveDate, at: DateTime<Utc>, about: String, title: &str) -> Alert {
+    Alert {
+        id: format!("{about}/{title} {day}"),
+        about,
+        name: title.into(),
+        at,
+        until: utc((day + Days::new(1)).and_time(NaiveTime::MIN)),
+        title: title.into(),
+        body: String::new(),
+        due: None,
+    }
 }
 
 /// When it is and when it is over, unless it is already.
@@ -613,24 +667,77 @@ mod tests {
         assert!(plan(&[], &[line("Concert Feb 6", Some(true))], &only_due(), t("02-07 12:00")).is_empty());
     }
 
+    /// What is said at a time, if nothing was said before.
+    fn said(days: &[(NaiveDate, Say)], prefs: &Prefs, now: &str) -> Vec<String> {
+        let ready = ready(&money(days, prefs, t(now)), &BTreeSet::new(), t(now));
+        together(ready).into_iter().map(|(title, _)| title).collect()
+    }
+    fn day(text: &str) -> NaiveDate {
+        format!("2027-{text}").parse().unwrap()
+    }
+
     #[test]
     fn money_says_neither_names_nor_amounts() {
-        let day = |d: &str| d.parse::<NaiveDate>().unwrap();
         let days = [
-            (day("2027-02-12"), Say::Bill),
-            (day("2027-02-06"), Say::Purchase),
-            (day("2027-02-08"), Say::Trial),
+            (day("02-12"), Say::Bill),
+            (day("02-06"), Say::Purchase),
+            (day("02-08"), Say::Trial),
         ];
-        let plan = |now: &str| money(&days, &Prefs::default(), t(now));
-        let all = plan("02-04 12:00");
-        assert_eq!(all.len(), 4);
-        let said = |now: &str| -> Vec<String> {
-            let ready = ready(&plan(now), &BTreeSet::new(), t(now));
-            together(ready).into_iter().map(|(title, _)| title).collect()
-        };
+        let said = |now: &str| said(&days, &Prefs::default(), now);
         assert_eq!(said("02-06 09:01"), ["Purchase to decide today"]);
         assert_eq!(said("02-07 09:01"), ["Bill due Fri Feb 12", "Trial ends tomorrow"]);
         assert_eq!(said("02-11 09:01"), ["Bill due tomorrow"]);
+        // Most bills are paid by themselves.
+        assert_eq!(said("02-13 09:01"), [""; 0]);
+    }
+
+    #[test]
+    fn a_card_payment_is_said_on_the_day_and_every_day_after_it() {
+        let days = [(day("02-12"), Say::Card)];
+        let said = |now: &str| said(&days, &Prefs::default(), now);
+        assert_eq!(said("02-08 09:01"), ["Card payment due Fri Feb 12"]);
+        assert_eq!(said("02-12 09:01"), ["Card payment due today"]);
+        assert_eq!(said("02-13 08:59"), [""; 0]);
+        for late in ["02-13 09:01", "02-14 20:00", "02-26 12:00"] {
+            assert_eq!(said(late), ["Card payment late"], "{late}");
+        }
+        // Each day once, and not for ever.
+        let plan = |now: &str| money(&days, &Prefs::default(), t(now));
+        let ids: BTreeSet<String> = plan("02-04 12:00").into_iter().map(|a| a.id).collect();
+        assert_eq!(ids.len(), plan("02-04 12:00").len());
+        assert!(plan("03-20 12:00").is_empty());
+        // Off is off.
+        let off = Prefs {
+            cards: vec![],
+            ..Prefs::default()
+        };
+        assert!(money(&days, &off, t("02-04 12:00")).is_empty());
+    }
+
+    #[test]
+    fn tuition_is_said_long_before() {
+        let days = [(day("05-03"), Say::Tuition)];
+        let said = |now: &str| said(&days, &Prefs::default(), now);
+        assert_eq!(said("04-19 09:01"), ["Tuition due Mon May 3"]);
+        assert_eq!(said("05-03 09:01"), ["Tuition due today"]);
+        assert_eq!(said("05-04 09:01"), ["Tuition late"]);
+    }
+
+    #[test]
+    fn the_check_in_and_the_tax_return_can_be_switched_off() {
+        let days = [(day("02-07"), Say::CheckIn), (day("04-30"), Say::Tax)];
+        let prefs = Prefs::default();
+        assert_eq!(said(&days, &prefs, "02-07 17:59"), [""; 0]);
+        assert_eq!(said(&days, &prefs, "02-07 18:01"), ["Money check-in"]);
+        assert_eq!(said(&days, &prefs, "02-08 08:30"), [""; 0]);
+        assert_eq!(said(&days, &prefs, "03-01 10:01"), ["Tax return due Fri Apr 30"]);
+        assert_eq!(said(&days, &prefs, "04-30 09:01"), ["Tax return due today"]);
+        let off = Prefs {
+            check_in: None,
+            tax: false,
+            ..prefs
+        };
+        assert!(money(&days, &off, t("02-04 12:00")).is_empty());
     }
 
     #[test]

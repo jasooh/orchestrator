@@ -435,7 +435,8 @@ pub fn import(
     })
 }
 
-/// The balance of the account after that. Nothing is saved.
+/// What would be typed for the account after that: what is in it, or owed on it.
+/// Nothing is saved.
 pub fn after(
     db: &Connection,
     account: i64,
@@ -449,8 +450,15 @@ pub fn after(
     let _all = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
     import(db, account, file, rows, decided, today, now)?;
     let (accounts, entries) = (all::<Account>(db)?, all::<Entry>(db)?);
-    let of = accounts.iter().find(|a| a.id == account);
-    Ok(of.map_or(0, |a| balance_of(a, &accounts, &entries)))
+    let Some(of) = accounts.iter().find(|a| a.id == account) else {
+        return Ok(0);
+    };
+    let balance = balance_of(of, &accounts, &entries);
+    Ok(if matches!(of.kind, Kind::Card | Kind::Loan) {
+        -balance
+    } else {
+        balance
+    })
 }
 
 // ---- Money that moves, in both of its accounts ----

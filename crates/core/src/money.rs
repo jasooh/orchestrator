@@ -145,7 +145,10 @@ pub struct TermPlan {
     pub doing: Doing,
     pub tuition: Cents,
     pub tuition_paid: bool,
+    /// From OSAP: what has to be paid back, and what hasn't.
     pub osap: Cents,
+    #[serde(default)]
+    pub grant: Cents,
     pub osap_sure: bool,
     /// After tax, each payday.
     pub pay: Cents,
@@ -199,6 +202,27 @@ pub struct Basics {
     /// How much of the emergency fund came from which payday, the last time.
     #[serde(default)]
     pub put: Option<(NaiveDate, Cents)>,
+    /// When the week was last looked back at.
+    #[serde(default)]
+    pub checked: Option<NaiveDate>,
+    /// The last year that a tax return was filed for.
+    #[serde(default)]
+    pub filed: Option<i32>,
+}
+
+impl Basics {
+    pub const NONE: Basics = Basics {
+        id: 1,
+        payday: None,
+        emergency: 0,
+        emergency_goal: 0,
+        work: None,
+        study: None,
+        graduation: None,
+        put: None,
+        checked: None,
+        filed: None,
+    };
 }
 
 pub trait Doc: Serialize + DeserializeOwned + Clone {
@@ -448,14 +472,8 @@ pub fn begin(db: &Connection) -> Result<()> {
             e.put(&Line { id, name, monthly: 0 })?;
         }
         e.put(&Basics {
-            id: 1,
-            payday: None,
-            emergency: 0,
             emergency_goal: 100_000,
-            work: None,
-            study: None,
-            graduation: None,
-            put: None,
+            ..Basics::NONE
         })
     })?;
     // Not something that was asked for, so nothing to undo.
@@ -508,7 +526,7 @@ fn amount(text: &str) -> Option<(Cents, std::ops::Range<usize>)> {
     Some((statement::cents(&c[1])?, c.get(0)?.range()))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Every {
     Once,
@@ -531,11 +549,25 @@ fn tidy(text: &str) -> String {
     words.trim_matches([' ', ',', '-', '–', ';', ':', '/']).to_owned()
 }
 
+static EVERY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)/\s*(?:mo(?:nth)?|yr|year)\b|\b(?:(?:a|per|every|each)\s+(?:month|year)|monthly|yearly|annually|once)\b",
+    )
+    .unwrap()
+});
+
 impl Bill {
+    /// What would have been typed for that. Without a word for it, it is monthly.
+    fn comes(&self, every: Every) -> String {
+        let text = tidy(&EVERY.replace_all(&self.text, " "));
+        match every {
+            Every::Once => text + " once",
+            Every::Month => text,
+            Every::Year => text + " yearly",
+        }
+    }
+
     pub fn read(&self) -> BillRead {
-        static EVERY: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r"(?i)/\s*(?:mo(?:nth)?|yr|year)\b|\b(?:(?:a|per|every|each)\s+(?:month|year)|monthly|yearly|annually|once)\b").unwrap()
-        });
         static DAY: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"(?i)\b(?:on\s+)?(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\b").unwrap());
         static TRIAL: LazyLock<Regex> = LazyLock::new(|| {
@@ -670,6 +702,8 @@ pub enum Act {
         text: String,
     },
     Trial(i64, Trial),
+    /// How often a bill comes.
+    Every(i64, Every),
     /// Never suggest this one again.
     NotABill(String),
     Goal {
@@ -696,6 +730,10 @@ pub enum Act {
     },
     /// The code of the term by which the cards should be paid off.
     Graduation(Option<i64>),
+    /// The week was looked back at.
+    CheckedIn,
+    /// The tax return of a year was filed.
+    Filed(i32),
     Spend {
         name: String,
         cents: Cents,
@@ -726,6 +764,10 @@ pub enum Act {
     },
     Wait(Cents),
     Decided(i64),
+}
+
+fn basics(db: &Connection) -> Result<Option<Basics>> {
+    Ok(all(db)?.into_iter().next())
 }
 
 pub fn act(db: &Connection, act: Act, today: NaiveDate, now: DateTime<Utc>) -> Result<i64> {
@@ -804,6 +846,13 @@ pub fn act(db: &Connection, act: Act, today: NaiveDate, now: DateTime<Utc>) -> R
                 }),
                 None => Ok(()),
             },
+            Act::Every(id, every) => match one::<Bill>(db, id)? {
+                Some(b) => e.put(&Bill {
+                    text: b.comes(every),
+                    ..b
+                }),
+                None => Ok(()),
+            },
             Act::NotABill(key) => {
                 let mut rule = rule(db, &key)?;
                 rule.not_a_bill = true;
@@ -857,29 +906,35 @@ pub fn act(db: &Connection, act: Act, today: NaiveDate, now: DateTime<Utc>) -> R
                 emergency,
                 emergency_goal,
             } => {
-                let before = all::<Basics>(db)?.into_iter().next();
-                let before = before.as_ref();
+                let before = basics(db)?.unwrap_or(Basics::NONE);
                 e.put(&Basics {
-                    id: 1,
                     payday,
                     emergency: emergency.max(0),
                     emergency_goal: emergency_goal.max(0),
-                    work: before.and_then(|b| b.work),
-                    study: before.and_then(|b| b.study),
-                    graduation: before.and_then(|b| b.graduation),
-                    put: before.and_then(|b| b.put),
+                    ..before
                 })
             }
-            Act::Graduation(graduation) => match all::<Basics>(db)?.into_iter().next() {
+            Act::Graduation(graduation) => match basics(db)? {
                 Some(b) => e.put(&Basics { graduation, ..b }),
                 None => Ok(()),
             },
-            Act::Payments { work, study } => match all::<Basics>(db)?.into_iter().next() {
+            Act::Payments { work, study } => match basics(db)? {
                 Some(b) => e.put(&Basics {
                     work: work.map(|w| w.max(0)),
                     study: study.map(|s| s.max(0)),
                     ..b
                 }),
+                None => Ok(()),
+            },
+            Act::CheckedIn => match basics(db)? {
+                Some(b) => e.put(&Basics {
+                    checked: Some(today),
+                    ..b
+                }),
+                None => Ok(()),
+            },
+            Act::Filed(year) => match basics(db)? {
+                Some(b) => e.put(&Basics { filed: Some(year), ..b }),
                 None => Ok(()),
             },
             Act::Spend {
@@ -1213,6 +1268,7 @@ pub fn unplanned(term: Term, doing: Doing) -> TermPlan {
         tuition: 0,
         tuition_paid: false,
         osap: 0,
+        grant: 0,
         osap_sure: false,
         pay: 0,
         pay_sure: false,

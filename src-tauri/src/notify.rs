@@ -33,8 +33,7 @@ fn due(db: &Connection, now: DateTime<Utc>) -> Result<Vec<(String, String)>, Fai
 
 fn plan(db: &Connection, prefs: &Prefs, saved: &Saved, now: DateTime<Utc>) -> Result<Vec<Alert>, Failure> {
     let mut plan = alerts::plan(&saved.entries, &saved.dates, prefs, now);
-    let today = now.with_timezone(&chrono_tz::America::Toronto).date_naive();
-    plan.extend(alerts::money(&Books::read(db)?.to_say(today), prefs, now));
+    plan.extend(alerts::money(&Books::read(db)?.to_say(crate::day_of(now)), prefs, now));
     Ok(plan)
 }
 
