@@ -402,9 +402,11 @@ const Course = ({ course }: { course: string }) => {
   const [target, setTarget] = useState(aim?.target ?? 80);
   useEffect(() => setTarget(aim?.target ?? 80), [course, aim?.target]);
 
+  // One of many entries of the calendar, which aren't asked about singly.
+  const isAhead = (e: Entry) => !!e.need?.old && !e.need.days.every((d) => over(d, now));
   const left = [
     ...timed.filter((e) => e.course === course && !e.done && !(e.test && over(e.when!, now))),
-    ...undated.filter((e) => e.course === course && !e.closing && !e.need?.line && !e.need?.noted.length),
+    ...undated.filter((e) => e.course === course && !e.closing && !e.need?.noted.length && (!e.need?.line || isAhead(e))),
   ];
   const marks = saved.grades.filter((g) => g.course === course);
   // As the Rust side works it out, to follow the handle while it moves.

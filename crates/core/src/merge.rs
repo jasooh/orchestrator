@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::exam;
 use crate::noted::STEP;
 use crate::outline::WORK;
-use crate::types::{split_old_date, Deadline, Source};
+use crate::types::{split_old_date, Deadline, Source, UNSURE};
 
 /// A date that one source gave.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -220,6 +220,7 @@ fn carry_over(saved: &Merged, mut fresh: Merged, all_fresh: &[Merged]) -> Merged
     deadline.closes_at = deadline.closes_at.or(saved.deadline.closes_at);
     let site_read = |site: &str| sources.iter().any(|(s, _)| s.site() == site);
     let words = saved.deadline.date_text.iter().flat_map(|t| t.lines());
+    let words = words.filter(|l| *l != UNSURE);
     let words = words.filter(|l| split_old_date(l).is_none_or(|(site, _)| !site_read(site)));
     let words = words.collect::<Vec<_>>().join("\n");
     deadline.date_text = deadline.date_text.or(Some(words).filter(|w| !w.is_empty()));
@@ -259,6 +260,8 @@ fn combine(items: Vec<Deadline>) -> Merged {
     let weight = items.iter().find_map(|d| d.weight.clone());
     let closes_at = items.iter().find_map(|d| d.closes_at);
     let mut words: Vec<&str> = items.iter().filter_map(|d| d.date_text.as_deref()).collect();
+    // Another site has it, too.
+    words.retain(|w| *w != UNSURE || items.len() == 1);
     words.dedup();
     let date_text = (!words.is_empty()).then(|| words.join("\n"));
     let sitting = items.iter().find_map(|d| d.sitting.clone());

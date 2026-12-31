@@ -194,7 +194,7 @@ impl Bench {
                         found += 1;
                         result.deadlines.push(d)
                     }
-                    Source::Odyssey => result.deadlines.push(d),
+                    Source::Odyssey | Source::LearnCalendar => result.deadlines.push(d),
                     _ => {}
                 }
             }

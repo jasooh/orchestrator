@@ -1,7 +1,10 @@
 //! Courses, assignments, quizzes and calendar entries from LEARN. Read only:
 //! every request here is a GET.
 
-use std::{collections::HashSet, sync::LazyLock};
+use std::{
+    collections::HashSet,
+    sync::{LazyLock, OnceLock},
+};
 
 use chrono::{DateTime, Days, NaiveDate, NaiveTime, SecondsFormat, Utc};
 use chrono_tz::America::Toronto;
@@ -13,9 +16,10 @@ use tauri::Url;
 
 use crate::access::Access;
 use crate::grades::Grade;
+use crate::outline::WORK;
 use crate::session::{get_json, join, Problem, Versions, JSON};
 use crate::term::Term;
-use crate::types::{course_code, entry_kind, Deadline, EntryKind, Source};
+use crate::types::{course_code, entry_kind, Deadline, EntryKind, Source, UNSURE};
 
 const MAX_PAGES: usize = 50;
 /// The most courses LEARN takes in one request.
@@ -553,9 +557,6 @@ struct Event {
 impl Event {
     /// `None` for opening times, and for events that are not course work.
     fn deadline(self, course: &Course) -> Option<Deadline> {
-        static WORK: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r"(?i)\b(exams?|midterms?|finals?|tests?|quiz(zes)?|due|deadline|assignments?)\b").unwrap()
-        });
         let (title, by_title) = entry_kind(self.title.trim());
         let kind = match self.event_type {
             Some(6) => EntryKind::Due,
@@ -569,9 +570,9 @@ impl Event {
             .and_then(toronto_day)
             .filter(|_| self.is_all_day_event);
         let at = day.or(self.start_date_time);
+        let sure = kind != EntryKind::Other || is_work(title, self.is_recurring)?;
         let (due_at, closes_at) = match kind {
             EntryKind::Opens => return None,
-            EntryKind::Other if !WORK.is_match(title) => return None,
             EntryKind::Closes => (None, at),
             EntryKind::Due | EntryKind::Other => (at, None),
         };
@@ -586,8 +587,50 @@ impl Event {
             due_at,
             closes_at,
             all_day: day.is_some() && due_at.is_some(),
+            date_text: (!sure).then(|| UNSURE.into()),
             ..undated(Source::LearnCalendar, id, course, title)
         })
+    }
+}
+
+/// Whether an entry that someone typed is work, or may be some. `None` for a
+/// class and the like, and for what is given out.
+fn is_work(title: &str, repeats: bool) -> Option<bool> {
+    let new = |pattern: &str| Regex::new(&format!(r"(?i)\b(?:{pattern})\b")).unwrap();
+    static ALL: OnceLock<[Regex; 6]> = OnceLock::new();
+    let named = format!(r"{WORK}|assessments?|(?:a|q|hw|ps)\s?\d+");
+    let [due, given, in_class, work, class, session] = ALL.get_or_init(|| {
+        [
+            new(r"due|deadlines?|closes?|submit|submissions?|hand(?:ed)?[ -]?in"),
+            new(r"released?|posted|opens?|available"),
+            // "Tutorial quiz 3" is a quiz.
+            new(&format!(r"(?:tutorial|class|seminar|lecture|week(?:ly)?|module|chapter|unit)(?: \d+)? ({WORK})")),
+            new(&named),
+            new(
+                r"lectures?|lec|tutorials?|tut|class(?:es)?|seminars?|office hours?|holidays?|break|week|day|good friday|easter|thanksgiving|sessions?|reviews?|help|practice|q ?& ?a|workshops?|drop-?in|period|begins?|starts?|ends?|cancell?ed|module|chapter|unit|topic",
+            ),
+            // One in every week is a class, too.
+            new(r"labs?|presentations?|demos?"),
+        ]
+    });
+    if due.is_match(title) {
+        return Some(true);
+    }
+    if given.is_match(title) {
+        return None;
+    }
+    let title = in_class.replace_all(title, "$1");
+    let title = if repeats {
+        session.replace_all(&title, " ")
+    } else {
+        title
+    };
+    let is_named = work.is_match(&title);
+    let is_class = class.is_match(&work.replace_all(&title, " "));
+    match (is_named, is_class) {
+        (true, false) => Some(true),
+        (false, true) => None,
+        _ => (!repeats).then_some(false),
     }
 }
 
@@ -949,6 +992,91 @@ pub(crate) mod tests {
         .await;
         let titles: Vec<_> = found.iter().map(|d| d.title.as_str()).collect();
         assert_eq!(titles, ["Midterm 1", "Final Exam"]);
+    }
+
+    #[tokio::test]
+    async fn typed_entries_are_work_or_are_asked_about() {
+        let once = |title: &str| event(1, title, "null");
+        let weekly = |title: &str| once(title).replace("\"IsRecurring\":false", "\"IsRecurring\":true");
+        for (is, titles) in [
+            (
+                "work",
+                &[
+                    "Homework 3",
+                    "Project Milestone 2",
+                    "Project proposal",
+                    "Term paper",
+                    "Mid-term",
+                    "Problem set 4",
+                    "HW4",
+                    "A4",
+                    "WebWork 5",
+                    "Deliverable 1",
+                    "Submit topic",
+                    "Lab report 2",
+                    "Lab 4",
+                    "Essay 1",
+                    "Presentation",
+                    "Case study",
+                    "Peer review",
+                    "Discussion post 3",
+                    "Draft hand-in",
+                    "Assessment 2",
+                    "Tutorial quiz 3",
+                    "Week 5 quiz",
+                    "Class test",
+                    "Lecture notes due",
+                ][..],
+            ),
+            (
+                "asked",
+                &[
+                    "Client meeting",
+                    "MATLAB Grader 3",
+                    "Lecture 8: Midterm 1",
+                    "Midterm review session",
+                    "No class (midterm)",
+                    "Exam period begins",
+                ],
+            ),
+            (
+                "left out",
+                &[
+                    "Lecture 5",
+                    "Tutorial 5",
+                    "Latest office hours",
+                    "Classes end",
+                    "Seminar: Ethics",
+                    "Reading week",
+                    "Family Day",
+                    "Good Friday",
+                    "Assignment 4 released",
+                    "Q&A session",
+                    "Week 6",
+                ],
+            ),
+        ] {
+            for title in titles {
+                let found = calendar(&[once(title)]).await;
+                let was = match found.first() {
+                    Some(d) if d.date_text.as_deref() == Some(UNSURE) => "asked",
+                    Some(_) => "work",
+                    None => "left out",
+                };
+                assert_eq!(was, is, "{title}");
+            }
+        }
+        for (title, is) in [
+            ("Weekly quiz", true),
+            ("Reflection due", true),
+            ("Lab", false),
+            ("Team meeting", false),
+            ("Assignment help session", false),
+        ] {
+            let found = calendar(&[weekly(title)]).await;
+            assert_eq!(found.iter().any(|d| d.date_text.is_none()), is, "{title}");
+            assert_eq!(found.len(), usize::from(is), "{title}");
+        }
     }
 
     #[tokio::test]

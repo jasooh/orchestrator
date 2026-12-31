@@ -24,7 +24,7 @@ use crate::outline_site::{self, Listed};
 use crate::own::Line;
 use crate::session::{whoami, Problem};
 use crate::term::Term;
-use crate::types::{Deadline, Source};
+use crate::types::{Deadline, Source, UNSURE};
 use crate::{dated, pdf};
 
 /// Courses asked about at the same time, to go easy on LEARN.
@@ -376,6 +376,8 @@ pub async fn check(
         }),
         None => {}
     }
+    let is_ours = |d: &Deadline| d.due_at.is_some_and(|t| Term::at(t) == term);
+    deadlines.retain(|d| d.date_text.as_deref() != Some(UNSURE) || is_ours(d));
     for d in &mut deadlines {
         // A site for every semester has the dates of the next one, too.
         let of_term = courses.iter().any(|c| c.code == d.course && c.term.is_some());
@@ -1099,6 +1101,34 @@ mod tests {
             .filter(|t| t.starts_with('T'))
             .collect();
         assert_eq!(titles, ["T1", "T3"]);
+    }
+
+    #[tokio::test]
+    async fn what_the_calendar_has_of_another_semester_is_not_asked_about() {
+        let learn = |path: &str| {
+            let event = |id: u8, title: &str, at: &str| {
+                format!(
+                    r#"{{"CalendarEventId":{id},"OrgUnitId":11,"Title":"{title}","EventType":null,"StartDateTime":"{at}",
+                        "EndDateTime":null,"IsAllDayEvent":false,"StartDay":null,"IsRecurring":false}}"#
+                )
+            };
+            let all = [
+                event(1, "Client meeting", "2027-02-10T19:00:00.000Z"),
+                event(2, "Site visit", "2027-05-12T19:00:00.000Z"),
+            ];
+            path.contains("/calendar/").then(|| {
+                response(
+                    "200 OK",
+                    "",
+                    &format!(r#"{{"Next":null,"Objects":[{}]}}"#, all.join(",")),
+                )
+            })
+        };
+        let c = run_with(&server(learn), &outlines(), None, winter(), &[])
+            .await
+            .unwrap();
+        let typed = c.deadlines.iter().filter(|d| d.source == Source::LearnCalendar);
+        assert_eq!(typed.map(|d| d.title.as_str()).collect::<Vec<_>>(), ["Client meeting"]);
     }
 
     #[tokio::test]
