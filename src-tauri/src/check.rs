@@ -359,7 +359,12 @@ pub async fn check(
                     Some(named) => *named == term,
                     None => d.due_at.is_none_or(|at| Term::at(at) == term),
                 })
-                .map(|(_, d)| d)
+                .map(|(_, d)| {
+                    // It may name another code of the course first.
+                    let course = courses.iter().chain(&others).find(|c| c.codes.contains(&d.course));
+                    let course = course.map_or(d.course.clone(), |c| c.code.clone());
+                    Deadline { course, ..d }
+                })
                 .filter(|d| !skip(&d.course)),
         ),
         Some(Err(problem)) => problems.push(Trouble {
@@ -1089,6 +1094,34 @@ mod tests {
             .filter(|t| t.starts_with('T'))
             .collect();
         assert_eq!(titles, ["T1", "T3"]);
+    }
+
+    #[tokio::test]
+    async fn crowdmarks_course_of_two_codes_is_the_one_you_take() {
+        let crowdmark = || {
+            TestServer::start(|path| {
+                let body = if path.starts_with("/api/v2/student/courses") {
+                    r#"{"data":[{"id":"a","attributes":{"name":"MATH 230/STAT 230 - Winter 2027"}}]}"#
+                } else {
+                    r#"{"data":[{"id":"1","type":"assignments","attributes":{"due":"2027-02-04T04:59:00Z"},
+                            "relationships":{"exam-master":{"data":{"id":"m1"}}}}],
+                        "included":[{"id":"m1","attributes":{"title":"Written 3","due":null},
+                            "relationships":{"course":{"data":{"id":"a"}}}}]}"#
+                };
+                response("200 OK", "", body)
+            })
+        };
+        let work = |c: &Check| -> Vec<String> {
+            let written = c.deadlines.iter().filter(|d| d.title == "Written 3");
+            written.map(|d| d.course.clone()).collect()
+        };
+        let read = |choices: &'static [(&str, bool)]| async move {
+            run_with(&server(|_| None), &outlines(), Some(&crowdmark()), winter(), choices)
+                .await
+                .unwrap()
+        };
+        assert_eq!(work(&read(&[]).await), ["STAT 230"]);
+        assert_eq!(work(&read(&[("1271 STAT 230", false)]).await), Vec::<String>::new());
     }
 
     /// Crowdmark with these courses and no work.

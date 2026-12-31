@@ -413,7 +413,10 @@ mod tests {
         save(
             &db,
             T,
-            &merge(vec![learn("1", "A3", FEB3_LATE)], vec![outline("o1", "Asst 3", None)]),
+            &merge(
+                vec![learn("1", "A3", FEB3_LATE)],
+                vec![outline("o1", "Problems 3", None)],
+            ),
         )
         .unwrap();
         let fresh = merge(vec![learn("1", "A3", FEB3_LATE)], vec![outline("o1", "A3", None)]);

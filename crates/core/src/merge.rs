@@ -7,6 +7,9 @@ use chrono_tz::America::Toronto;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+use crate::exam;
+use crate::noted::STEP;
+use crate::outline::WORK;
 use crate::types::{split_old_date, Deadline, Source};
 
 /// A date that one source gave.
@@ -29,8 +32,9 @@ pub struct Merged {
     pub dates: Vec<SourceDate>,
 }
 
-/// Matches on the same course and the same title, ignoring case and
-/// punctuation. Anything less certain stays as separate items.
+/// Matches on the same course and the same title, ignoring case, punctuation
+/// and what may stand behind a numbered name. Anything less certain stays as
+/// separate items.
 ///
 /// `learn` may hold dropbox, quiz and calendar items together.
 pub fn merge(learn: Vec<Deadline>, outline: Vec<Deadline>) -> Vec<Merged> {
@@ -43,10 +47,14 @@ pub fn merge(learn: Vec<Deadline>, outline: Vec<Deadline>) -> Vec<Merged> {
         }
     }
 
-    let mut merged = vec![];
-    for (_, mut items) in groups {
+    for (_, items) in &mut groups {
         items.sort_by_key(|d| d.source);
-        join_closing(&mut items);
+        join_closing(items);
+    }
+
+    let mut merged = vec![];
+    for mut items in join_alike(groups) {
+        items.sort_by_key(|d| d.source);
         // Two "Reflection" items in one source: no way to tell which is which.
         if items.windows(2).any(|w| w[0].source == w[1].source) {
             merged.extend(items.into_iter().map(|d| combine(vec![d])));
@@ -55,6 +63,39 @@ pub fn merge(learn: Vec<Deadline>, outline: Vec<Deadline>) -> Vec<Merged> {
         }
     }
     merged
+}
+
+/// Joins what has nearly the same name, unless a source has two such things.
+fn join_alike(groups: Vec<(Key, Vec<Deadline>)>) -> Vec<Vec<Deadline>> {
+    let mut names: Vec<Key> = groups.iter().map(|(_, items)| short_key(&items[0])).collect();
+    // The only midterm may be called "Midterm 1".
+    let more = |(_, name): &&Key| name.starts_with("midterm ") && exam::number(name).is_some_and(|n| n != "1");
+    let several: Vec<String> = names.iter().filter(more).map(|(course, _)| course.clone()).collect();
+    for (course, name) in &mut names {
+        if name == "midterm" && !several.contains(course) {
+            name.push_str(" 1");
+        }
+    }
+
+    let sources = |name: &Key| {
+        let same = names.iter().zip(&groups).filter(|(n, _)| *n == name);
+        same.flat_map(|(_, (_, items))| items)
+            .map(|d| d.source)
+            .collect::<Vec<_>>()
+    };
+    let once = names.iter().map(|n| {
+        let all = sources(n);
+        (1..all.len()).all(|i| !all[i..].contains(&all[i - 1]))
+    });
+    let once: Vec<bool> = once.collect();
+    let mut joined: Vec<(Key, Vec<Deadline>)> = vec![];
+    for ((name, once), (_, items)) in names.into_iter().zip(once).zip(groups) {
+        match joined.iter_mut().find(|(n, _)| once && *n == name) {
+            Some((_, all)) => all.extend(items),
+            None => joined.push((name, items)),
+        }
+    }
+    joined.into_iter().map(|(_, items)| items).collect()
 }
 
 /// A calendar lists a quiz's due date and closing date as two entries. Joins
@@ -293,26 +334,83 @@ pub fn key(d: &Deadline) -> Key {
     key_of(&d.course, &d.title)
 }
 
+/// A course's code is no part of the name of its work.
 pub fn key_of(course: &str, title: &str) -> Key {
+    let mut name = normal_title(title);
+    if course.contains(|c: char| c.is_ascii_digit()) {
+        let code = format!(" {} ", normal_title(course));
+        let rest = format!(" {name} ").replacen(&code, " ", 1);
+        if !rest.trim().is_empty() {
+            name = rest.trim().into();
+        }
+    }
     let course = course.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect();
-    (course, normal_title(title))
+    (course, name)
 }
 
+/// The key without what may stand behind a numbered name: "Assignment 3: Loops",
+/// "Quiz 1 (Section 002)", "A3 submission". A step or a part is something of its
+/// own, so "Project 1: Proposal" stays whole.
+fn short_key(d: &Deadline) -> Key {
+    static BREAK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[:(\[]|\s[–—-]|[–—-]\s").unwrap());
+    static ENDING: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?: (?:submissions?|due|date|deadline|dropbox))+$").unwrap());
+    static NUMBERED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"^(?:\pL+ )*(?:assignment|homework|problem set|quiz|test|midterm|lab|tutorial|project|essay|exercise|worksheet|case study)(?: \d+)+(?: \pL)?$",
+        )
+        .unwrap()
+    });
+    static PART: LazyLock<Regex> = LazyLock::new(|| {
+        let more = "written|programming|coding|code|theory|practical|group|team|individual|conflict|alternat(?:e|ive)|make-?up|deferred|online|paper|questions?|q\\d*|finals?";
+        Regex::new(&format!(r"(?i)\b(?:{WORK}|{more})\b")).unwrap()
+    });
+
+    let (course, whole) = key(d);
+    let is_part = |text: &str| STEP.is_match(&text.to_lowercase()) || PART.is_match(text) || !LETTERS.is_match(text);
+    let heads = BREAK.find_iter(&d.title).filter(|m| !is_part(&d.title[m.end()..]));
+    let name = heads
+        .map(|m| key_of(&d.course, &d.title[..m.start()]).1)
+        .chain([whole.clone()])
+        .map(|name| ENDING.replace(&name, "").into_owned())
+        .find(|name| NUMBERED.is_match(name));
+    (course, name.unwrap_or(whole))
+}
+
+static LETTERS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\pL{2}").unwrap());
+
 /// Punctuation becomes a space, not nothing, so "Quiz 1.0" is not "Quiz 10".
-/// Common short names are written out, so "A03" is "Assignment 3".
+/// Common short names are written out, so "A03" is "Assignment 3", and the
+/// term is left out.
 pub fn normal_title(title: &str) -> String {
     static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d+|[^\W\d_]+").unwrap());
     let lower = title.to_lowercase();
     let found: Vec<&str> = WORD.find_iter(&lower).map(|m| m.as_str()).collect();
     let is_number = |w: &str| w.starts_with(|c: char| c.is_ascii_digit());
+    let is_year = |w: &str| (w.len() == 4 && w.starts_with("20")) || (w.len() == 2 && ("20".."40").contains(&w));
 
     let mut words: Vec<&str> = vec![];
-    for (i, &word) in found.iter().enumerate() {
-        let numbered = found.get(i + 1).is_some_and(|next| is_number(next));
+    let mut left = found.iter().copied().peekable();
+    while let Some(word) = left.next() {
+        let next = left.peek().copied().unwrap_or_default();
+        let numbered = is_number(next);
+        let after = words.last().copied().unwrap_or_default();
         words.push(match word {
-            "a" | "asn" | "assn" | "asgn" if numbered => "assignment",
+            "a" | "asn" | "assn" | "asgn" | "asst" if numbered => "assignment",
             "q" if numbered => "quiz",
-            "exam" if matches!(words.last(), Some(&("midterm" | "final"))) => continue,
+            "hw" if numbered => "homework",
+            "ps" | "pset" if numbered => "problem set",
+            "mid" if next == "term" => {
+                left.next();
+                "midterm"
+            }
+            "term" if next == "test" => continue,
+            "exam" | "examination" if matches!(after, "midterm" | "final") => continue,
+            "test" if after == "midterm" => continue,
+            "winter" | "spring" | "summer" | "fall" | "w" | "s" | "f" if is_year(next) => {
+                left.next();
+                continue;
+            }
             w if is_number(w) => match w.trim_start_matches('0') {
                 "" => "0",
                 n => n,
@@ -435,6 +533,80 @@ mod tests {
     use super::testing::*;
     use super::*;
     use crate::types::Sitting;
+
+    /// How many things these are, the first names from LEARN and the others from
+    /// the outline.
+    fn count(learned: &[&str], outlined: &[&str]) -> usize {
+        let l = |(n, t): (usize, &&str)| learn(&n.to_string(), t, FEB3_LATE);
+        let o = |(n, t): (usize, &&str)| outline(&n.to_string(), t, Some(FEB3_DAY));
+        let learned = learned.iter().enumerate().map(l).collect();
+        merge(learned, outlined.iter().enumerate().map(o).collect()).len()
+    }
+
+    #[test]
+    fn the_same_work_under_two_names_is_one() {
+        for (a, b) in [
+            ("HW 4", "Homework 4"),
+            ("HW04", "Homework #4"),
+            ("PS4", "Problem Set 4"),
+            ("Asst. #3", "Assignment 3"),
+            ("Mid-term", "Midterm"),
+            ("Midterm Test", "Midterm Examination"),
+            ("Midterm Test 1", "Midterm 1"),
+            ("Term Test 1", "Test 1"),
+            ("Final Examination", "Final"),
+            ("Assignment 3: Loops", "Assignment 3"),
+            ("Assignment 3 - Loops", "A3"),
+            ("Assignment #3 (Loops and lists)", "Assignment 3"),
+            ("A3: Loops", "Assignment 3 – Recursion"),
+            ("Assignment 3 (extended)", "Assignment 3"),
+            ("Assignment 3 Submission", "Assignment 3"),
+            ("Assignment 3 due", "Assignment 3"),
+            ("CS 136 Assignment 3", "Assignment 3"),
+            ("CS136 - Assignment 3", "Assignment 3"),
+            ("Assignment 3 - Winter 2027", "Assignment 3"),
+            ("Midterm W27", "Midterm"),
+            ("Quiz 1 (Section 002)", "Quiz 1"),
+            ("Midterm", "Midterm 1"),
+            ("Quiz 1a: Limits", "Quiz 1a"),
+        ] {
+            assert_eq!((count(&[a], &[b]), count(&[b], &[a])), (1, 1), "{a} | {b}");
+        }
+    }
+
+    #[test]
+    fn work_that_may_be_another_stays_apart() {
+        for (a, b) in [
+            ("Assignment 1a", "Assignment 1b"),
+            ("Assignment 1a: Loops", "Assignment 1"),
+            ("Quiz 1.1", "Quiz 1.2"),
+            ("Quiz 10", "Quiz 1.0"),
+            ("Quiz 1", "Quiz 11"),
+            ("Assignment 3 (written)", "Assignment 3"),
+            ("Assignment 3: Part 2", "Assignment 3"),
+            ("Assignment 3 - Peer review", "Assignment 3"),
+            ("Assignment 3 (bonus)", "Assignment 3"),
+            ("Assignment 3: Quiz", "Assignment 3"),
+            ("Assignment 3 resubmission", "Assignment 3"),
+            ("Assignments 1-5", "Assignment 1"),
+            ("Midterm 1 (conflict)", "Midterm 1"),
+            ("Midterm 2", "Midterm"),
+            ("Midterm review", "Midterm"),
+            ("Project 1: Proposal", "Project 1: Report"),
+            ("Project 1: Proposal", "Project 1"),
+            ("Final Project", "Project"),
+            ("Final", "Midterm"),
+            ("Lab 2 Report", "Lab 2"),
+            ("Homework 3", "Assignment 3"),
+            ("Test 1", "Midterm 1"),
+        ] {
+            assert_eq!((count(&[a], &[b]), count(&[b], &[a])), (2, 2), "{a} | {b}");
+        }
+        // Which one is meant?
+        assert_eq!(count(&["Midterm"], &["Midterm 1", "Midterm 2"]), 3);
+        assert_eq!(count(&["Quiz 1 (Section 001)", "Quiz 1 (Section 002)"], &["Quiz 1"]), 3);
+        assert_eq!(count(&["Assignment 3", "Assignment 3: Loops"], &["Assignment 3"]), 2);
+    }
 
     #[test]
     fn outline_weight_is_added_to_learn_item() {

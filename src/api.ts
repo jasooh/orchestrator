@@ -164,7 +164,7 @@ export type Wrote = {
   undo: { events: [number, Event | null][]; items: Done["undo"][] };
 };
 export type Checked = { name: string; first: boolean; saved: Saved };
-export type Course = { id: string; code: string; name: string; checked: boolean };
+export type Course = { id: string; code: string; name: string; checked: boolean; gone: boolean };
 export type Semesters = { semesters: { term: Term; none: boolean; courses: Course[] }[]; suggested: Term; other: Course[] };
 export type Progress =
   { step: "listed"; courses: string[] } | { step: "course"; report: { course: string } } | { step: "rest"; part: Part; ok: boolean };
@@ -190,6 +190,7 @@ export type Action =
   | { keep_written: Fact }
   | { worth: number | null }
   | { mark: number | null }
+  | { test: boolean }
   | { later: boolean }
   | "delete"
   | "put_back"

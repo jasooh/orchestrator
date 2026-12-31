@@ -249,6 +249,9 @@ pub struct Mine {
     pub worth: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mark: Option<f64>,
+    /// Whether it is an exam, if you say otherwise than its site.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test: Option<bool>,
     /// What announcements and PDFs said about it that you have answered.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub heard: Vec<String>,
@@ -289,6 +292,7 @@ impl Mine {
             later: None,
             worth: None,
             mark: None,
+            test: None,
             heard: vec![],
         }
     }
@@ -791,6 +795,7 @@ fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
         .map(facts)
         .or_else(|| mine.map(|r| r.facts.clone()))
         .expect("an entry is about something");
+    let test = mine.and_then(|r| r.test).unwrap_or(published.test);
     let d = dates(m, mine);
     let item = mine.is_none_or(|r| matches!(r.about, About::Item(_)));
     let edit = |f: fn(&Mine) -> &Option<Edit>| mine.and_then(|r| f(r).as_ref());
@@ -845,7 +850,7 @@ fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
         let later = mine
             .and_then(|r| r.later.as_deref())
             .is_some_and(|t| t == text.unwrap_or_default());
-        let days = text.map(|t| offered(t, published.test, term)).unwrap_or_default();
+        let days = text.map(|t| offered(t, test, term)).unwrap_or_default();
         need(text, days, &[], later, false)
     });
     let id = match (deadline, mine) {
@@ -866,7 +871,7 @@ fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
     // A date of yours may be later than for everyone else.
     let yours = mine.is_some_and(|r| r.date.is_some() || r.ext.is_some());
     let closing = closes.as_ref().is_some_and(|c| {
-        let first = |w: &When| !yours && !published.test && c.is_before(w);
+        let first = |w: &When| !yours && !test && c.is_before(w);
         when.as_ref().is_none_or(first)
     });
     Entry {
@@ -877,7 +882,7 @@ fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
             |d| d.course.clone(),
         ),
         title: value(&Some(published.title.clone()), title).unwrap_or(published.title.clone()),
-        test: published.test,
+        test,
         when,
         room: value(&published.room, room),
         seat: value(&published.seat, seat),
@@ -902,7 +907,7 @@ fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
         differs: news,
         added: !item,
         gone: false,
-        done: !published.test && mine.map_or(submitted, |r| r.done.unwrap_or(submitted || r.is_marked())),
+        done: !test && mine.map_or(submitted, |r| r.done.unwrap_or(submitted || r.is_marked())),
         submitted,
         unlisted: false,
         closes,
@@ -1338,6 +1343,8 @@ pub enum Action {
     /// What it counts and its mark, in percent. `None` for what the sites say.
     Worth(Option<f64>),
     Mark(Option<f64>),
+    /// It is an exam, or not.
+    Test(bool),
     /// Back to what the sites say. An extension stays.
     Restore,
     /// Asks for the date again.
@@ -1417,6 +1424,7 @@ pub fn change(
             | Action::Done(_)
             | Action::Worth(_)
             | Action::Mark(_)
+            | Action::Test(_)
             | Action::KeepWritten(_)
             | Action::UseWritten(_)
     );
@@ -1607,6 +1615,10 @@ pub fn change(
             }
             *slot = *n;
         }
+        Action::Test(yes) => match m {
+            Some(m) => r.test = (*yes != is_test(m)).then_some(*yes),
+            None => (r.facts.test, r.test) = (*yes, None),
+        },
         Action::Restore => {
             if !item {
                 return Err(Refused::Changed);
@@ -1839,6 +1851,7 @@ pub fn follow(before: &[Merged], saved: &[Merged], mine: &mut [Mine]) {
                 x.seen = m.dates.iter().filter(|d| at.agrees(d)).cloned().collect();
             }
             r.about = About::Item(ids(m));
+            r.test = (r.facts.test != theirs.test).then_some(r.facts.test);
             r.facts = theirs;
         } else {
             published(r, ids(m), m);

@@ -34,11 +34,13 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
   const [seat, setSeat] = useState(e.seat ?? "");
   const [worth, setWorth] = useState(shown(e.weight));
   const [mark, setMark] = useState(shown(e.score));
+  const [test, setTest] = useState(e.test);
   const line = !!e.need?.line;
 
   const actions: Action[] = [];
-  const when: When = { day, time: time || null, until: (e.test && time && until) || null };
-  const moved = day !== (e.when?.day ?? "") || time !== (e.when?.time ?? "") || (e.test && until !== (e.when?.until ?? ""));
+  const when: When = { day, time: time || null, until: (test && time && until) || null };
+  const moved = day !== (e.when?.day ?? "") || time !== (e.when?.time ?? "") || (test && until !== (e.when?.until ?? ""));
+  if (test !== e.test) actions.push({ test });
   if (moved && day) actions.push({ date: { when, ...(line && { title }) } });
   if (!line && title !== e.title) actions.push({ write: { what: "title", value: title } });
   if (room !== (e.room ?? "")) actions.push({ write: { what: "room", value: room } });
@@ -109,22 +111,22 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
           </Field>
         </div>
         {/* Two times beside a date are too narrow to read on a phone. */}
-        <div className={e.test ? "phone:col-span-2" : ""}>
+        <div className={test ? "phone:col-span-2" : ""}>
           <Field label="Date">
             <Input type="date" value={day} {...range} onChange={(x) => setDay(x.target.value)} />
           </Field>
         </div>
-        <div className={e.test ? "grid grid-cols-2 gap-2 phone:col-span-2 phone:gap-4" : ""}>
-          <Field label={e.test ? "From" : "Time"}>
-            <Input type="time" value={time} onChange={(x) => setTime(x.target.value)} className={e.test ? "px-1.5" : ""} />
+        <div className={test ? "grid grid-cols-2 gap-2 phone:col-span-2 phone:gap-4" : ""}>
+          <Field label={test ? "From" : "Time"}>
+            <Input type="time" value={time} onChange={(x) => setTime(x.target.value)} className={test ? "px-1.5" : ""} />
           </Field>
-          {e.test && (
+          {test && (
             <Field label="Until">
               <Input type="time" value={until} onChange={(x) => setUntil(x.target.value)} className="px-1.5" />
             </Field>
           )}
         </div>
-        {e.test && (
+        {test && (
           <>
             <Field label="Room">
               <Input value={room} onChange={(x) => setRoom(x.target.value)} />
@@ -145,11 +147,22 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
           </>
         )}
       </div>
-      {!e.test && (!e.need || e.closing) && (
-        <label className="mt-3 -ml-[11px] flex w-fit items-center">
-          <Checkbox checked={e.done} onCheckedChange={() => void one({ done: !e.done }, `${e.title} ${e.done ? "not done" : "done"}`)} />
-          Done
-        </label>
+      {!line && (
+        <div className="mt-3 -ml-[11px] flex gap-4">
+          {!e.test && (!e.need || e.closing) && (
+            <label className="flex items-center">
+              <Checkbox
+                checked={e.done}
+                onCheckedChange={() => void one({ done: !e.done }, `${e.title} ${e.done ? "not done" : "done"}`)}
+              />
+              Done
+            </label>
+          )}
+          <label className="flex items-center">
+            <Checkbox checked={test} onCheckedChange={(on) => setTest(on === true)} />
+            Exam
+          </label>
+        </div>
       )}
       {details.length > 0 && (
         <dl className="mt-4 border-b border-line">

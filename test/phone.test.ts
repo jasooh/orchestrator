@@ -58,9 +58,12 @@ const cut = (page: Page) =>
       if (box.scrollWidth > box.clientWidth) bad.push(`${box.tagName} scrolls sideways by ${box.scrollWidth - box.clientWidth}`);
     for (const e of document.querySelectorAll<HTMLElement>("body *")) {
       if (!e.checkVisibility() || e.matches("option, script, style") || e.closest("svg")) continue;
-      if (![...e.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim())) continue;
+      // Only the words: a checkbox has an unseen copy beside it.
+      const words = [...e.childNodes].filter((n) => n.nodeType === 3 && n.textContent!.trim());
+      if (!words.length) continue;
       const range = document.createRange();
-      range.selectNodeContents(e);
+      range.setStartBefore(words[0]);
+      range.setEndAfter(words.at(-1)!);
       const r = range.getBoundingClientRect(),
         hides = getComputedStyle(e).textOverflow === "ellipsis";
       if (!hides && (r.left < -1 || r.right > innerWidth + 1)) bad.push(`outside: ${e.textContent}`);
