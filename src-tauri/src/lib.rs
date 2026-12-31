@@ -196,6 +196,8 @@ struct Saved {
     unreadable: Vec<(String, String)>,
     /// What was typed on the calendar, of any semester.
     events: Vec<Event>,
+    /// Those you deleted.
+    gone_events: Vec<events::Gone>,
     /// What to watch out for.
     watch: Vec<lines::Line>,
     /// Birthdays and other dates, as they were typed.
@@ -420,6 +422,7 @@ fn read_saved(db: &Connection) -> Result<Saved, Failure> {
         standings: BTreeMap::new(),
         unreadable: vec![],
         events: events::all(db)?,
+        gone_events: events::deleted(db)?,
         watch: lines::all(db, lines::Kind::Watch)?,
         dates: lines::all(db, lines::Kind::Date)?,
     };

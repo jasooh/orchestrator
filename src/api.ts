@@ -91,7 +91,9 @@ export type Saved = {
   grades: Grade[];
   standings: Record<string, Aim>;
   unreadable: [string, string][];
-  events: { id: number; text: string; day: string; skips: string[] }[];
+  events: Event[];
+  /** Those you deleted, with the last day they were for. */
+  gone_events: { event: Event; last: string | null }[];
   watch: Line[];
   dates: Line[];
 };
@@ -120,6 +122,7 @@ export type DayItem = {
 };
 export type Day = { day: string; items: DayItem[] };
 export type Done = { saved: Saved; id: string | null; undo: { id: number; rev: number } };
+type Event = { id: number; text: string; day: string; skips: string[] };
 /** What became of a line on the calendar. Without `when` it is gone. */
 export type Wrote = {
   saved: Saved;
@@ -127,7 +130,7 @@ export type Wrote = {
   when: When | null;
   /** Such as "weekly until Apr 2". */
   often: string | null;
-  undo: { events: unknown[]; items: Done["undo"][] };
+  undo: { events: [number, Event | null][]; items: Done["undo"][] };
 };
 export type Checked = { name: string; first: boolean; saved: Saved };
 export type Course = { id: string; code: string; name: string; checked: boolean };

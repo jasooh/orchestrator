@@ -1,10 +1,10 @@
 //! Things typed into the calendar, such as "Volleyball 7 pm weekly".
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use chrono_tz::America::Toronto;
 use rusqlite::{params, types::Type, Connection, Error, Result};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::{changes, store, typed};
 
@@ -137,6 +137,44 @@ pub fn move_to(
 
 pub fn put_back(db: &Connection, was: &[Was], now: DateTime<Utc>) -> Result<()> {
     store::atomically(db, || was.iter().try_for_each(|(id, e)| save(db, *id, e.as_ref(), now)))
+}
+
+/// One that you deleted, as it was, and the last day that it was for.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Gone {
+    pub event: Event,
+    pub last: Option<NaiveDate>,
+}
+
+/// Found among the changes, where nothing is lost.
+pub fn deleted(db: &Connection) -> Result<Vec<Gone>> {
+    let ids: Vec<String> = db
+        .prepare(
+            "SELECT item FROM changes WHERE kind = 'event' AND CAST(item AS INTEGER) NOT IN (SELECT id FROM events)
+             GROUP BY item ORDER BY min(seq)",
+        )?
+        .query_map([], |r| r.get(0))?
+        .collect::<Result<_>>()?;
+    let mut found = vec![];
+    for id in ids {
+        let (mut now, mut made, mut gone) = (Map::new(), None, None);
+        for c in changes::of(db, "event", &id)? {
+            if !c.field.is_empty() {
+                made.get_or_insert(c.at);
+                now.insert(c.field, c.value);
+            } else if let Some(made) = made.take() {
+                // One that was taken back at once never was.
+                let was = std::mem::take(&mut now);
+                gone = (c.at - made > TimeDelta::minutes(1)).then_some(was);
+            }
+        }
+        let event = gone.and_then(|g| serde_json::from_value::<Event>(Value::Object(g)).ok());
+        found.extend(event.map(|event| Gone {
+            last: typed::again(&event.text, event.day).map_or(Some(event.day), |a| a.last()),
+            event,
+        }));
+    }
+    Ok(found)
 }
 
 /// Takes one week of a weekly event out, or puts it back.
@@ -462,6 +500,44 @@ mod tests {
         put_back(&db, &was, now).unwrap();
         assert_eq!(days("Volleyball"), "04 11 25");
         assert_eq!(move_to(&db, 5, day("11"), day("12"), now).unwrap(), None);
+    }
+
+    #[test]
+    fn what_was_deleted_can_be_found() {
+        let db = store::open(std::path::Path::new(":memory:"), &store::Key([0; 32])).unwrap();
+        let day = |d: &str| format!("2027-02-{d}").parse::<NaiveDate>().unwrap();
+        let at = |t: &str| format!("2027-02-04T{t}Z").parse::<DateTime<Utc>>().unwrap();
+        let add = |text: &str, t: &str| set(&db, None, day("04"), text, at(t)).unwrap().unwrap();
+        let delete = |id: i64, t: &str| set(&db, Some(id), day("04"), "", at(t)).unwrap();
+        let weekly = add("Volleyball 7 pm weekly", "10:00:00");
+        skip(&db, weekly, day("11"), true, at("10:01:00")).unwrap();
+        add("Dentist 10 am", "10:02:00");
+        let course = add("First aid daily until Feb 9", "10:03:00");
+        assert_eq!(deleted(&db).unwrap(), []);
+        delete(weekly, "12:00:00");
+        delete(course, "12:00:01");
+        // Taken back at once, so it never was.
+        let wrong = add("Dentst 9 am", "12:30:00");
+        delete(wrong, "12:30:05");
+        let found = deleted(&db).unwrap();
+        let said: Vec<_> = found.iter().map(|g| (g.event.text.as_str(), g.last)).collect();
+        assert_eq!(
+            said,
+            [
+                ("Volleyball 7 pm weekly", None),
+                ("First aid daily until Feb 9", Some(day("09")))
+            ]
+        );
+        assert_eq!(found[0].event.skips, [day("11")]);
+        put_back(&db, &[(weekly, Some(found[0].event.clone()))], at("13:00:00")).unwrap();
+        assert_eq!(deleted(&db).unwrap().len(), 1);
+        assert_eq!(all(&db).unwrap().len(), 2);
+        // Deleted on two devices.
+        delete(weekly, "14:00:00");
+        let mut again = changes::of(&db, "event", &weekly.to_string()).unwrap().pop().unwrap();
+        (again.device, again.at) = ("other".into(), at("14:00:30"));
+        changes::receive(&db, &again).unwrap();
+        assert_eq!(deleted(&db).unwrap().len(), 2);
     }
 
     #[test]

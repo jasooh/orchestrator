@@ -74,6 +74,10 @@ impl Again {
         from.iter_days().take(7).find(named).unwrap_or(from)
     }
 
+    pub(crate) fn last(&self) -> Option<NaiveDate> {
+        self.last
+    }
+
     /// Such as "weekly", "Tue/Thu" or "every 2 weeks".
     fn often(&self) -> String {
         match (self.unit, self.every) {

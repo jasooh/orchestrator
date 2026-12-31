@@ -42,6 +42,7 @@ export const School = () => {
     return (
       <Screen title="School" actions={small} panel={null}>
         <p className="border-t border-line pt-2.5 text-mid">No courses</p>
+        <Deleted />
       </Screen>
     );
   return (
@@ -98,7 +99,52 @@ export const School = () => {
           ))}
         </section>
       )}
+      <Deleted />
     </Screen>
+  );
+};
+
+/** What you deleted this term, and events that would still come. */
+const Deleted = () => {
+  const { saved, now, change, attempt } = usePlanner();
+  const [open, setOpen] = useState(false);
+  const gone = saved.entries.filter((e) => e.gone),
+    events = saved.gone_events.filter((g) => !g.last || g.last >= now.day);
+  const row = (key: string, name: string, about: string, back: () => Promise<boolean>) => (
+    <li key={key} className="flex min-h-[50px] items-center gap-3 border-t border-line">
+      <div className="min-w-0 flex-1 leading-[1.3]">
+        <span className="block truncate font-semibold">{name}</span>
+        <span className="block truncate text-[14px] text-mid">{about}</span>
+      </div>
+      <button type="button" className="link reach" aria-label={`Put back ${name}`} onClick={() => void back()}>
+        Put back
+      </button>
+    </li>
+  );
+  if (!gone.length && !events.length) return null;
+  return (
+    <section aria-label="Deleted" className="mt-6">
+      <button type="button" className="link reach text-[14px]" aria-expanded={open} onClick={() => setOpen(!open)}>
+        Deleted: {gone.length + events.length}
+      </button>
+      {open && (
+        <ul className="mt-2.5">
+          {gone.map((e) => {
+            const name = e.title || e.need?.says || "Question";
+            const about = [e.course, e.when && full(e.when, now.day)].filter(Boolean).join(", ");
+            return row(e.id, name, about, () => change(e, "put_back", `${e.title || "Question"} put back`));
+          })}
+          {events.map(({ event: e }) =>
+            row(`event ${e.id}`, e.text, "Event", () =>
+              attempt(() => api.undoEvent({ events: [[e.id, e]], items: [] }), {
+                text: `${e.text} put back`,
+                undo: () => api.event(e.id, e.day, "").then((w) => w.saved),
+              }),
+            ),
+          )}
+        </ul>
+      )}
+    </section>
   );
 };
 
