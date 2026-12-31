@@ -134,15 +134,13 @@ fn exams(table: ElementRef) -> Option<Vec<Exam>> {
 /// "CS 136 Midterm 1" is the course and the name.
 fn split_name(name: &str) -> (Vec<String>, String) {
     static CODES: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^[A-Z]{2,8} ?\d{3}[A-Z]?(?:\s*[/,&]\s*[A-Z]{2,8} ?\d{3}[A-Z]?)*\b\s*[-:]?\s*").unwrap()
+        Regex::new(r"^[A-Z]{2,8} ?\d{1,3}[A-Z]?(?:\s*[/,&]\s*[A-Z]{2,8} ?\d{3}[A-Z]?)*\b\s*[-:]?\s*").unwrap()
     });
-    match CODES.find(name) {
-        Some(found) => {
+    let found = CODES.find(name).map(|f| (course_codes(f.as_str()), f));
+    match found.filter(|(codes, _)| !codes.is_empty()) {
+        Some((codes, found)) => {
             let title = &name[found.end()..];
-            (
-                course_codes(found.as_str()),
-                if title.is_empty() { name } else { title }.to_owned(),
-            )
+            (codes, if title.is_empty() { name } else { title }.to_owned())
         }
         None => (vec!["Other".into()], name.to_owned()),
     }
@@ -234,6 +232,12 @@ mod tests {
 
     fn one(row: &str) -> Exam {
         parse(&page(row)).unwrap().remove(0)
+    }
+
+    #[test]
+    fn a_course_of_two_digits_is_split_from_its_exam() {
+        assert_eq!(split_name("PD 11 Final"), (vec!["PD 11".into()], "Final".into()));
+        assert_eq!(split_name("EXAM 1"), (vec!["Other".into()], "EXAM 1".into()));
     }
 
     #[test]

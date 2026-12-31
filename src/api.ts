@@ -135,7 +135,7 @@ export type DayItem = {
 export type Day = { day: string; items: DayItem[] };
 export type Done = { saved: Saved; id: string | null; undo: { id: number; rev: number } };
 export type Checked = { name: string; first: boolean; newer: Term | null; saved: Saved };
-export type Course = { id: string; code: string; name: string; checked: boolean };
+export type Course = { id: string; code: string; name: string; checked: boolean; gone: boolean };
 export type Semesters = { semesters: { term: Term; courses: Course[] }[]; suggested: Term; other: Course[] };
 export type Progress =
   { step: "listed"; courses: string[] } | { step: "course"; report: { course: string } } | { step: "rest"; part: Part; ok: boolean };

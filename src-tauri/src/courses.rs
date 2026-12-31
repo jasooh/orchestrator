@@ -50,6 +50,11 @@ impl Course {
         }
     }
 
+    /// No site lists it any more.
+    pub fn is_gone(&self) -> bool {
+        self.units.is_empty() && self.outlines.is_empty() && !self.crowdmark
+    }
+
     /// Whether to check it. Unless the student says otherwise, that is every
     /// course. A page without a semester or a course code, such as a club, is
     /// not one.
@@ -188,6 +193,7 @@ pub struct Choice {
     pub name: String,
     pub checked: bool,
     pub on_learn: OnLearn,
+    pub gone: bool,
     /// The site that has it, if the outline site lists other courses of this
     /// semester but not this one.
     pub added_from: Option<&'static str>,
@@ -223,6 +229,7 @@ pub fn semesters(list: &CourseList, choices: &Choices, now: DateTime<Utc>) -> Se
         name: c.outlines.first().map_or(&c.name, |l| &l.title).clone(),
         checked: c.picked(choices),
         on_learn: c.on_learn(),
+        gone: c.is_gone(),
         added_from: (c.outlines.is_empty() && outlined(c.term)).then_some(if c.units.is_empty() {
             "Crowdmark"
         } else {

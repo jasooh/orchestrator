@@ -522,13 +522,31 @@ fn unread(db: &Connection, term: Term) -> Result<Vec<String>, Failure> {
 }
 
 /// Saves the course list, unless it lacks the outline site's courses and an
-/// earlier one has them.
-fn save_list(db: &Connection, list: &CourseList) -> Result<(), Failure> {
+/// earlier one has them. A course that is gone stays while it has work. Gives
+/// what is saved now.
+fn save_list(db: &Connection, list: &CourseList) -> Result<CourseList, Failure> {
     let before: Option<CourseList> = json_setting(db, COURSES)?;
-    if list.outline_problem.is_some() && before.is_some_and(|b| b.outline_problem.is_none()) {
-        return Ok(());
+    if let Some(b) = before
+        .clone()
+        .filter(|b| list.outline_problem.is_some() && b.outline_problem.is_none())
+    {
+        return Ok(b);
     }
-    set_json(db, COURSES, list)
+    let mut list = list.clone();
+    for mut c in before.map(|b| b.courses).unwrap_or_default() {
+        let Some(term) = c.term else { continue };
+        let is_listed = |n: &Course| n.term == c.term && n.codes.contains(&c.code);
+        let has_work = |m: &Merged| m.deadline.course == c.code;
+        if list.courses.iter().any(is_listed) || !store::load(db, &term.code())?.iter().any(has_work) {
+            continue;
+        }
+        if list.outline_problem.is_none() && list.crowdmark_problem.is_none() {
+            (c.units, c.outlines, c.crowdmark) = (vec![], vec![], false);
+        }
+        list.courses.push(c);
+    }
+    set_json(db, COURSES, &list)?;
+    Ok(list)
 }
 
 /// Changes what you decided about one entry in the chosen semester.
@@ -902,7 +920,7 @@ async fn semesters(app: AppHandle, running: State<'_, Running>, replace: bool) -
     let now = Utc::now();
     let list = check::list_courses(&opened.sites(), now).await?.list(now);
     let db = database(&app)?;
-    save_list(&db, &list)?;
+    let list = save_list(&db, &list)?;
     Ok(courses::semesters(&list, &json_setting(&db, CHOICES)?, now))
 }
 
@@ -1001,8 +1019,10 @@ fn keep(
             return Err(Failure::Changed);
         }
         let before = Shelf::read(db, term)?;
-        set_json(db, &of(term, HIDDEN), &result.hidden)?;
-        save_list(db, &result.list)?;
+        let mut gone = save_list(db, &result.list)?.courses;
+        gone.retain(Course::is_gone);
+        let unticked = courses::hidden(&gone, term, &json_setting(db, CHOICES)?);
+        set_json(db, &of(term, HIDDEN), &[&result.hidden[..], &unticked].concat())?;
         let mut read: Vec<String> = if whole {
             vec![]
         } else {
@@ -2677,6 +2697,50 @@ mod tests {
             (0, vec!["STAT 230".to_owned()], 0)
         );
         assert_eq!(store::load(&db, "1271").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_course_that_is_gone_stays_listed_while_it_has_work() {
+        let db = winter();
+        let stat = types::Deadline {
+            course: "STAT 230".into(),
+            ..learn("2", "Quiz 1", FEB5_LATE)
+        };
+        let found = |here: &[&str]| Check {
+            list: list(here, None),
+            ..result(vec![learn("1", "A3", FEB3_LATE)])
+        };
+        let mut first = found(&["CS 136", "MATH 138", "STAT 230"]);
+        first.deadlines.push(stat);
+        check_at(&db, "01", first);
+        let listed = |db: &Connection| -> Vec<(String, bool, bool)> {
+            let list = json_setting::<Option<CourseList>>(db, COURSES).unwrap().unwrap();
+            let all = courses::semesters(&list, &json_setting(db, CHOICES).unwrap(), Utc::now());
+            let winter = all.semesters.into_iter().find(|s| s.term == term("1271")).unwrap();
+            winter
+                .courses
+                .into_iter()
+                .map(|c| (c.code, c.gone, c.checked))
+                .collect()
+        };
+        let all = |gone, checked| {
+            vec![
+                ("CS 136".to_owned(), false, true),
+                ("STAT 230".to_owned(), gone, checked),
+            ]
+        };
+        check_at(&db, "02", found(&["CS 136"]));
+        assert_eq!(listed(&db), all(true, true), "MATH 138 had nothing");
+        assert_eq!(read_saved(&db).unwrap().entries.len(), 2);
+
+        choose(&db, term("1271"), Choices::from([("1271 STAT 230".into(), false)])).unwrap();
+        for day in ["03", "04"] {
+            assert_eq!(read_saved(&db).unwrap().entries.len(), 1);
+            check_at(&db, day, found(&["CS 136"]));
+        }
+        assert_eq!(listed(&db), all(true, false));
+        check_at(&db, "05", found(&["CS 136", "STAT 230"]));
+        assert_eq!(listed(&db), all(false, false));
     }
 
     #[test]

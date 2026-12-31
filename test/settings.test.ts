@@ -145,6 +145,23 @@ test("accounts, sections and deleting everything", async () => {
   assert.equal((await bench.call("saved")).semester, null);
 });
 
+test("a course that is gone", async () => {
+  const gone = { ...semester(), courses: ["CS 241", "MATH 239", "PHYS 121"] };
+  gone.items = gone.items.filter((i) => i.course !== "STAT 231");
+  await bench.seed(semester(), gone);
+  const { page, wrong } = await bench.open();
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "Change" }).click();
+  const row = page.locator("label").filter({ hasText: "STAT 231" });
+  assert.equal(await row.innerText(), "STAT 231\nNot listed");
+  await row.getByRole("checkbox").click();
+  await page.getByRole("button", { name: "Done" }).click();
+  await page.getByRole("heading", { name: "Thursday, February 4" }).waitFor();
+  await bench.call("check", { missing: false, only: null });
+  assert.deepEqual((await bench.call("saved")).courses, ["CS 241", "MATH 239", "PHYS 121"]);
+  assert.deepEqual(wrong, []);
+});
+
 test("changing courses", async () => {
   const { page } = await settings();
   await page.getByRole("button", { name: "Change" }).click();

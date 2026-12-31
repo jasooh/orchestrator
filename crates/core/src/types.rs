@@ -104,10 +104,19 @@ pub fn course_code(text: &str) -> Option<String> {
     course_codes(text).into_iter().next()
 }
 
-/// Every course code in the text, in order.
+/// Every course code in the text, in order. One with two digits, such as
+/// "PD 11", only counts at the start: elsewhere it is a week or a room.
 pub fn course_codes(text: &str) -> Vec<String> {
     static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b([A-Z]{2,8}) ?(\d{3}[A-Z]?)\b").unwrap());
-    CODE.captures_iter(text)
+    static SHORT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*([A-Z]{2,5}) ?(\d{1,2})\b").unwrap());
+    const OTHER: [&str; 24] = [
+        "FALL", "WEEK", "TERM", "YEAR", "CLASS", "GROUP", "TEAM", "UNIT", "PART", "TOPIC", "SEC", "LEC", "LAB", "TUT",
+        "SEM", "ROOM", "QUIZ", "TEST", "EXAM", "FINAL", "ESSAY", "TASK", "HW", "PS",
+    ];
+    let short = SHORT.captures(text).filter(|c| !OTHER.contains(&&c[1]));
+    short
+        .into_iter()
+        .chain(CODE.captures_iter(text))
         .map(|c| format!("{} {}", &c[1], &c[2]))
         .collect()
 }
@@ -135,4 +144,28 @@ pub fn entry_kind(title: &str) -> (&str, EntryKind) {
         }
     }
     (title, EntryKind::Other)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn course_codes_can_have_two_digits() {
+        for (text, codes) in [
+            ("PD 11 - Winter 2027", &["PD 11"][..]),
+            ("PD11", &["PD 11"]),
+            ("CO 1: Career Basics", &["CO 1"]),
+            ("CS 136L/CS 135", &["CS 136L", "CS 135"]),
+            // Not a course's.
+            ("CS 136 in MC 40, LEC 1", &["CS 136"]),
+            ("WEEK 3", &[]),
+            ("FALL 26 Orientation", &[]),
+            ("LAB 2", &[]),
+            ("SE 2027 Class", &[]),
+            ("Reading for PD 11", &[]),
+        ] {
+            assert_eq!(course_codes(text), codes, "{text}");
+        }
+    }
 }

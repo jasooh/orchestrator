@@ -224,7 +224,7 @@ const Collect = ({ from, done }: SetupProps) => {
               aria-label={c.code}
             />
             <span className="w-32 shrink-0 font-semibold">{c.code}</span>
-            <span className="truncate text-mid">{c.name === c.code ? "" : c.name}</span>
+            <span className="truncate text-mid">{c.gone ? "Not listed" : c.name === c.code ? "" : c.name}</span>
           </label>
         ))}
         <div className="flex items-center justify-end gap-3 border-t border-line pt-4">
