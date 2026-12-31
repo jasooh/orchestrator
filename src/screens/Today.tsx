@@ -1,53 +1,117 @@
-import { useState } from "react";
-import type { Entry } from "../api.ts";
-import { siteNames } from "../api.ts";
-import { between, full, long, monthDay, weekday, near, over, plus, short, since } from "../dates.ts";
+import { useState, type ReactNode } from "react";
+import { api, siteNames, why, type Entry, type Saved, type Site } from "../api.ts";
+import { between, full, long, mondayOf, monthDay, weekday, near, over, plus, range, since } from "../dates.ts";
 import { Add } from "../parts/Add.tsx";
 import { DayList } from "../parts/DayList.tsx";
 import { QuickBar } from "../parts/QuickBar.tsx";
+import { ChooseSection } from "../parts/Sections.tsx";
 import { Figure, Heading, Screen, ToCalendar, ToSettings } from "../parts/Shell.tsx";
+import { SignIn } from "../parts/SignIn.tsx";
 import { Spend } from "../parts/Spend.tsx";
 import { Name, Tick } from "../parts/Tick.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { phone } from "../phone.ts";
-import { useDays, useEntries, usePlanner } from "../state.tsx";
-import { examName, needsDate, place, updateText, worth } from "../words.ts";
+import { useDays, useEntries, usePlanner, useRefused, useSync } from "../state.tsx";
+import {
+  asOne,
+  blank,
+  examName,
+  maybe,
+  nextTerm,
+  none,
+  oldSites,
+  place,
+  questions,
+  sameTime,
+  unknown,
+  updateText,
+  worth,
+} from "../words.ts";
+import { Scan } from "./settings/Devices.tsx";
 
-const FEW = 5;
+const at = (e: Entry) => `${e.when!.day} ${e.when!.time ?? "99"}`;
+const inOrder = (a: Entry, b: Entry) => at(a).localeCompare(at(b));
 
 export const Today = () => {
-  const { saved, now, signIn, signingIn, nextTerm, setup } = usePlanner();
-  const { dated } = useEntries();
+  const { saved, setSaved, now, signingIn, setup, check, checking, say, attempt } = usePlanner();
+  const { dated, undated } = useEntries();
   const [all, setAll] = useState(false);
+  const [showDone, setShowDone] = useState(false);
   // What was ticked just now stays where it is, to be seen and taken back.
   const [ticked, setTicked] = useState<string[]>([]);
   const keep = (id: string) => () => setTicked((t) => [...t, id]);
 
   const open = dated.filter((e) => (e.test ? !over(e.when!, now) : !e.done || ticked.includes(e.id)));
   const tomorrow = plus(now.day, 1),
-    week = plus(now.day, 7);
+    week = plus(now.day, 7),
+    weekAgo = plus(now.day, -7);
   const doneToday = dated.filter((e) => e.when!.day === now.day && e.done && !ticked.includes(e.id));
-  const soon = [...doneToday, ...open.filter((e) => e.when!.day <= tomorrow)].sort((a, b) =>
-    `${a.when!.day} ${a.when!.time ?? "99"}`.localeCompare(`${b.when!.day} ${b.when!.time ?? "99"}`),
-  );
-  const next = open.filter((e) => e.when!.day > tomorrow && e.when!.day <= week);
+  const soon = [...doneToday, ...open.filter((e) => e.when!.day >= weekAgo && e.when!.day <= tomorrow)].sort(inOrder);
+  const late = open.filter((e) => e.when!.day < weekAgo);
+  // Of what is done, all that doesn't stand somewhere here already.
+  const done = [...dated].reverse().filter((e) => e.done && !doneToday.includes(e) && !ticked.includes(e.id));
+  const asked = questions(undated, saved.sources);
+  // What isn't confirmed stands here also for today and tomorrow.
+  const unsure = asked.flatMap((e) => maybe(e, now)).filter((e) => e.when!.day <= week);
+  const next = [...open.filter((e) => e.when!.day > tomorrow && e.when!.day <= week), ...unsure].sort(inOrder);
   const later = open.filter((e) => e.when!.day > week);
-  const mustDo = dated.filter((e) => !e.test && (e.when!.day === now.day || (e.when!.day < now.day && (!e.done || ticked.includes(e.id)))));
+  // Three weeks and the rest of the last one, and every exam.
+  const soonest = plus(mondayOf(plus(now.day, 21)), 6);
+  const few = later.filter((e) => e.test || e.when!.day <= soonest);
+  const mustDo = soon.filter((e) => !e.test && e.when!.day <= now.day);
   const left = mustDo.filter((e) => !e.done).length;
-  const out = saved.sources.filter((s) => s.problem === "SignedOut");
+  const out = saved.sources.filter((s) => s.problem === "SignedOut" && !s.left_out),
+    old = oldSites(saved, now);
+  const unused: Site[] = saved.sources.filter((s) => s.left_out).map((s) => s.site);
+  if (saved.crowdmark === null && saved.sources.some((s) => s.checked)) unused.push("Crowdmark");
+  const sync = useSync(),
+    refused = useRefused();
+  // A phone has nothing of its own to choose from.
+  const alone = phone && !saved.courses.length && sync?.on === false;
+  const term = alone ? null : nextTerm(saved, now);
+  const [choosing, choose] = useState<string | null>(null);
+  const unchosen = saved.sections.filter((s) => !s.chosen);
 
-  const exam = dated.find((e) => e.test && !over(e.when!, now));
+  const exams = dated.filter((e) => e.test && e.when!.day === now.day && !over(e.when!, now)).length;
   const today = useDays(now.day, now.day)?.[0].items ?? [];
   const ahead = today.filter(
-    (i) => !i.done && (i.start ? (i.end ?? i.start) > now.time : i.kind === "event" || i.kind === "date" || i.kind === "money"),
+    (i) =>
+      !i.done &&
+      (i.kind === "maybe" || (i.start ? (i.end ?? i.start) > now.time : i.kind === "event" || i.kind === "date" || i.kind === "money")),
   );
   // Being free until the next thing needs no line.
   const first = ahead.findIndex((i) => i.kind !== "free");
   const rest = first < 0 ? [] : ahead.filter((i, n) => n >= first || i.kind !== "free");
+  const missing = unknown(saved, now.day);
+  const news = updates(saved);
+  // On the phone what is due stands right below, and the time between in the Calendar.
+  const seen = phone ? rest.filter((i) => i.kind !== "free" && i.kind !== "due") : rest;
+  const further = phone && dated.find((e) => e.test && e.when!.day > now.day);
+  const notUsed = unused.map((site) => {
+    const leave = (out: boolean) => api.leaveOut(site, out);
+    return (
+      <Notice key={site} name={siteNames[site]}>
+        {phone ? (
+          onLaptop
+        ) : (
+          <>
+            <button
+              type="button"
+              className="link reach mr-4"
+              onClick={() => void attempt(() => leave(true), { text: `${siteNames[site]} not used`, undo: () => leave(false) })}
+            >
+              Not used
+            </button>
+            <SignIn site={site} />
+          </>
+        )}
+      </Notice>
+    );
+  });
 
   return (
     <Screen
-      title={phone ? `${weekday(now.day)}, ${monthDay(now.day)}` : long(now.day)}
+      title={phone ? `${weekday(now.day).slice(0, innerWidth < 400 ? 3 : 9)}, ${monthDay(now.day)}` : long(now.day)}
       actions={
         phone ? (
           <>
@@ -62,11 +126,21 @@ export const Today = () => {
       below={null}
       bar={<QuickBar />}
     >
-      <section className="grid shrink-0 grid-cols-[minmax(140px,36%)_minmax(0,1fr)] items-center gap-12 max-[1300px]:gap-6 rounded-box border border-line px-5 py-4 phone:block phone:border-0 phone:p-0">
+      <section className="grid shrink-0 grid-cols-[minmax(140px,36%)_minmax(0,1fr)] items-center gap-12 max-[1300px]:grid-cols-[140px_minmax(0,1fr)] max-[1300px]:gap-6 rounded-box border border-line px-5 py-4 phone:block phone:border-0 phone:p-0">
         <div>
           <div className="flex items-baseline gap-2.5">
-            <span className="big text-[76px] phone:text-[60px]">{left}</span>
-            <span className="text-[17px] font-semibold">left today</span>
+            <span className="big text-[76px] phone:text-[60px]">
+              {exams > 1 ? exams : exams ? "Exam" : !mustDo.length && none(saved, "") ? "–" : left}
+            </span>
+            <span className="text-[17px] font-semibold">
+              {[
+                exams ? `${exams > 1 ? "exams " : ""}today` : "left today",
+                exams > 0 && left > 0 && `${left} left`,
+                late.some((e) => !e.done) && `${late.filter((e) => !e.done).length} late`,
+              ]
+                .filter(Boolean)
+                .join(", ")}
+            </span>
           </div>
           <div
             role="img"
@@ -79,13 +153,38 @@ export const Today = () => {
             />
           </div>
         </div>
-        <div className="min-w-0 phone:mt-5">
-          <h2 className="head mb-1.5">Rest of day</h2>
-          {rest.length ? <DayList items={rest} urgent wide /> : <p className="flex h-[34px] items-center text-mid">Free</p>}
-        </div>
+        {further && (
+          <section aria-label="Next exam" className="mt-3 flex min-h-[50px] items-center justify-between gap-4 border-b border-line pb-1">
+            <div className="min-w-0">
+              <Name entry={further} className="block" text={examName(further)} />
+              <span className="block truncate text-[14px] text-mid">
+                {[full(further.when!, now.day), place(further)].filter(Boolean).join(", ")}
+              </span>
+              <SameTime entry={further} named />
+            </div>
+            <span className="shrink-0 font-semibold">{examIn(further, now.day)}</span>
+          </section>
+        )}
+        {(seen.length > 0 || missing || !rest.length) && (
+          <div className="min-w-0 phone:mt-5">
+            <h2 className="head mb-1.5">Rest of day</h2>
+            {seen.length > 0 && <DayList items={seen} day={now.day} wide />}
+            {(missing || !seen.length) && (
+              <p className={`flex min-h-[34px] items-center text-mid ${seen.length ? "mt-1" : ""}`}>{missing ?? "Free"}</p>
+            )}
+          </div>
+        )}
       </section>
 
-      {(soon.length > 0 || out.length > 0 || nextTerm) && (
+      {(soon.length > 0 ||
+        out.length > 0 ||
+        old.length > 0 ||
+        (!phone && unused.length > 0) ||
+        unchosen.length > 0 ||
+        term ||
+        alone ||
+        refused ||
+        done.length > 0) && (
         <section aria-label="To do" className="mt-[26px] phone:mt-5">
           <h2 className="head mb-2">To do</h2>
           {soon.map((e) => {
@@ -96,69 +195,132 @@ export const Today = () => {
                 <div className="ml-[5px] min-w-0 flex-1">
                   <Name entry={e} className="block" />
                   <span className="block truncate text-[14px] text-mid">{[e.course, worth(e), place(e)].filter(Boolean).join(", ")}</span>
+                  <SameTime entry={e} />
                 </div>
-                <span className={`ml-4 whitespace-nowrap ${red ? "font-semibold text-alert" : "text-mid"}`}>{near(e.when!, now.day)}</span>
+                <span className={`ml-4 whitespace-nowrap ${red ? "font-semibold text-alert" : "text-mid"}`}>
+                  <Due text={near(e.when!, now.day)} />
+                </span>
               </div>
             );
           })}
-          {nextTerm && (
-            <div className="mb-1 flex min-h-[52px] items-center rounded bg-row py-1 pr-2 pl-[47px] phone:pl-[51px]">
-              <div className="min-w-0 flex-1">
-                <span className="block font-semibold">{nextTerm}</span>
-                <span className="block text-[14px] text-mid">Courses</span>
-              </div>
+          {alone && (
+            <Notice name="Laptop" text="Not connected">
+              <Scan done={() => void api.saved().then(setSaved)} failed={(e) => say({ text: why(e), bad: true })}>
+                {(scan, busy) => (
+                  <Button size="small" disabled={busy} onClick={scan}>
+                    Scan
+                  </Button>
+                )}
+              </Scan>
+            </Notice>
+          )}
+          {term && (
+            <Notice name={term} text="Courses">
               {phone ? (
-                <span className="px-1 text-mid">On laptop</span>
+                onLaptop
               ) : (
-                <Button size="small" onClick={setup}>
+                <Button size="small" onClick={() => setup(true)}>
                   Choose
                 </Button>
               )}
+            </Notice>
+          )}
+          {[...new Set(unchosen.map((s) => s.course))].map((course) => (
+            <Notice
+              key={course}
+              name={`${course} section`}
+              text={unchosen
+                .filter((s) => s.course === course)
+                .map((s) => s.kind)
+                .join(", ")}
+            >
+              <Button size="small" onClick={() => choose(course)}>
+                Choose
+              </Button>
+            </Notice>
+          ))}
+          {out.map((s) => (
+            <Notice
+              key={s.site}
+              name={`${siteNames[s.site]} sign-in`}
+              text={s.checked ? `Last checked ${since(s.checked, now.day)}` : "Not checked"}
+            >
+              {phone ? onLaptop : <SignIn site={s.site} />}
+            </Notice>
+          ))}
+          {old.map((s) => (
+            <Notice key={s.name} name={s.name} text={s.text} bad={!!s.problem}>
+              {!phone ? (
+                <Button size="small" disabled={!!checking || !!signingIn} onClick={() => void check()}>
+                  Refresh
+                </Button>
+              ) : (
+                !s.problem && onLaptop
+              )}
+            </Notice>
+          ))}
+          {!phone && notUsed}
+          {refused && <Notice name="Notifications off" text="No alerts on this phone" />}
+          {done.length > 0 && (
+            <button type="button" className="link reach mt-2 text-[14px]" aria-expanded={showDone} onClick={() => setShowDone(!showDone)}>
+              Done: {done.length}
+            </button>
+          )}
+          {showDone && done.length > 0 && (
+            <div className="mt-2.5">
+              <Rows entries={done} />
             </div>
           )}
-          {out.map((s) => (
-            <div key={s.site} className="mb-1 flex min-h-[52px] items-center rounded bg-row py-1 pr-2 pl-[47px] phone:pl-[51px]">
-              <div className="min-w-0 flex-1">
-                <span className="block font-semibold">{siteNames[s.site]} sign-in</span>
-                <span className="block text-[14px] text-mid">
-                  {s.checked ? `Last checked ${since(s.checked, now.day)}` : "Not checked"}
-                </span>
-              </div>
-              {phone ? (
-                <span className="px-1 text-mid">On laptop</span>
-              ) : (
-                <Button size="small" disabled={!!signingIn} onClick={() => void signIn(s.site)}>
-                  Sign in
-                </Button>
-              )}
-            </div>
-          ))}
         </section>
       )}
-
-      {phone && exam && (
-        <section aria-label="Next exam" className="mt-5 flex min-h-[50px] shrink-0 items-center justify-between gap-4 border-y border-line">
-          <div className="min-w-0">
-            <Name entry={exam} className="block" text={examName(exam)} />
-            <span className="block truncate text-[14px] text-mid">
-              {[full(exam.when!, now.day), place(exam)].filter(Boolean).join(", ")}
-            </span>
-          </div>
-          <span className="shrink-0 font-semibold">{examIn(exam, now.day)}</span>
-        </section>
-      )}
+      <ChooseSection course={choosing} close={() => choose(null)} />
 
       <section aria-label="Next 7 days" className="mt-6">
-        <Heading className="mb-1.5" side={<ToCalendar />}>
+        <Heading className="mb-1.5" side={<ToCalendar day={next[0]?.when!.day} />}>
           Next 7 days
         </Heading>
         <Rows entries={next} keep={keep} />
       </section>
+      {phone && (asked.length > 0 || news.length > 0) && (
+        <ul className="mt-5 border-b border-line">
+          {news.length > 0 && (
+            <Line name={`Updates: ${news.length}`} text={`${updateText(news[0], now.day)}, ${news[0].course}`} at="Updates">
+              School
+            </Line>
+          )}
+          {asked.length > 0 && <NoDate asked={asked} />}
+        </ul>
+      )}
+      {phone && notUsed.length > 0 && (
+        <section aria-label="Sites" className="mt-5">
+          {notUsed}
+        </section>
+      )}
+      {late.length > 0 && (
+        <section aria-label="Late" className="mt-[22px]">
+          <h2 className="head mb-1.5">Late</h2>
+          <Rows entries={late} keep={keep} />
+        </section>
+      )}
       {later.length > 0 && (
         <section aria-label="Later" className="mt-[22px]">
-          <h2 className="head mb-1.5">Later</h2>
-          <Rows entries={all ? later : later.slice(0, FEW)} keep={keep} />
-          {later.length > FEW && (
+          <h2 className="head">Later</h2>
+          {byWeek(later, week).map(([name, those]) => {
+            const rows = those.filter((e) => all || few.includes(e));
+            const what = asOne(those.filter((e) => !e.done));
+            return (
+              rows.length > 0 && (
+                <div key={name}>
+                  <h3 className="mt-2.5 mb-1.5 text-[14px] text-mid">
+                    <strong className="font-semibold text-ink">{name}</strong>
+                    {what && `, ${what}`}
+                  </h3>
+                  <Rows entries={rows} keep={keep} />
+                </div>
+              )
+            );
+          })}
+          {few.length < later.length && (
             <div className="border-t border-line pt-3">
               <button type="button" className="link reach text-[14px]" onClick={() => setAll(!all)}>
                 {all ? "Show fewer" : `Show all ${later.length}`}
@@ -171,27 +333,79 @@ export const Today = () => {
   );
 };
 
+/** With the days of each week. The first may have begun before them. */
+const byWeek = (entries: Entry[], after: string) => {
+  const weeks = new Map<string, Entry[]>();
+  for (const e of entries) {
+    const monday = mondayOf(e.when!.day);
+    const name = range(monday > after ? monday : plus(after, 1), plus(monday, 6));
+    weeks.set(name, [...(weeks.get(name) ?? []), e]);
+  }
+  return [...weeks];
+};
+
+/** Something else to see to, among what there is to do. */
+const Notice = ({ name, text, bad, children }: { name: string; text?: string; bad?: boolean; children?: ReactNode }) => (
+  <div className="mb-1 flex min-h-[52px] items-center rounded bg-row py-1 pr-2 pl-[47px] phone:pl-[51px]">
+    <div className="min-w-0 flex-1">
+      <span className="block font-semibold">{name}</span>
+      {text && <span className={`block text-[14px] ${bad ? "text-alert" : "text-mid"}`}>{text}</span>}
+    </div>
+    {children}
+  </div>
+);
+const onLaptop = <span className="px-1 text-mid">On laptop</span>;
+
+/** You can't write two exams at once. */
+const SameTime = ({ entry, named }: { entry: Entry; named?: boolean }) => {
+  const { now } = usePlanner();
+  const others = sameTime(entry, useEntries().dated, now);
+  if (!others.length) return null;
+  return (
+    <span className="block text-[14px] text-alert">
+      {["Same time", named && others.map(examName).join(", ")].filter(Boolean).join(": ")}
+    </span>
+  );
+};
+
 const examIn = (e: Entry, today: string) => {
   const days = between(today, e.when!.day);
   return days === 0 ? "Today" : days === 1 ? "1 day" : `${days} days`;
 };
 
-const Rows = ({ entries, keep }: { entries: Entry[]; keep: (id: string) => () => void }) => {
-  const { now } = usePlanner();
-  if (!entries.length) return <p className="flex h-[41px] items-center border-t border-line text-mid">Nothing due</p>;
+/** On a phone the time stands below the day, so that names keep their room. */
+const Due = ({ text }: { text: string }) =>
+  phone
+    ? text.split(", ").map((part, n) => (
+        <span key={n} className={`block text-right ${n ? "text-[14px]" : ""}`}>
+          {part}
+        </span>
+      ))
+    : text;
+
+const UNSURE = "Not confirmed";
+const Rows = ({ entries, keep }: { entries: Entry[]; keep?: (id: string) => () => void }) => {
+  const { saved, now } = usePlanner();
+  const overdue = (e: Entry) => !e.done && e.when!.day < now.day;
+  if (!entries.length) return <p className="flex h-[41px] items-center border-t border-line text-mid">{none(saved, "Nothing due")}</p>;
   if (phone)
     return (
       <ul>
         {entries.map((e) => (
           <li key={e.id} className="flex min-h-[52px] items-center border-t border-line">
             <div className="-ml-[13px] shrink-0">
-              <Tick entry={e} onTick={keep(e.id)} />
+              <Tick entry={e} onTick={keep?.(e.id)} />
             </div>
             <div className="ml-0.5 min-w-0 flex-1">
               <Name entry={e} className="block" />
-              <span className="block truncate text-[14px] text-mid">{[e.course, worth(e)].filter(Boolean).join(", ")}</span>
+              <span className="block truncate text-[14px] text-mid">
+                {[e.course, worth(e), e.need && UNSURE].filter(Boolean).join(", ")}
+              </span>
+              <SameTime entry={e} />
             </div>
-            <span className="ml-4 whitespace-nowrap text-mid">{short(e.when!.day, now.day)}</span>
+            <span className={`ml-4 whitespace-nowrap ${overdue(e) ? "text-alert" : "text-mid"}`}>
+              <Due text={full(e.when!, now.day)} />
+            </span>
           </li>
         ))}
       </ul>
@@ -199,16 +413,18 @@ const Rows = ({ entries, keep }: { entries: Entry[]; keep: (id: string) => () =>
   return (
     <ul>
       {entries.map((e) => (
-        <li key={e.id} className="flex h-[41px] items-center border-t border-line">
+        <li key={e.id} className="flex min-h-[41px] items-center border-t border-line">
           <div className="-ml-[11px] shrink-0">
-            <Tick entry={e} onTick={keep(e.id)} />
+            <Tick entry={e} onTick={keep?.(e.id)} />
           </div>
-          <div className="ml-[3px] flex w-[156px] min-w-[90px] shrink pr-3">
+          <div className="ml-[3px] flex w-[156px] min-w-[90px] shrink flex-col py-1 pr-3">
             <Name entry={e} />
+            {e.need && <span className="text-[14px] text-mid">{UNSURE}</span>}
+            <SameTime entry={e} />
           </div>
           <span className="w-[106px] shrink-0 truncate pr-2">{e.course}</span>
           <span className="w-[60px] shrink-0">{worth(e)}</span>
-          <span className="w-[158px] shrink-0 whitespace-nowrap">{full(e.when!, now.day)}</span>
+          <span className={`w-[158px] shrink-0 whitespace-nowrap ${overdue(e) ? "text-alert" : ""}`}>{full(e.when!, now.day)}</span>
           <span className="min-w-0 flex-1 truncate text-mid max-[1300px]:hidden">{place(e)}</span>
         </li>
       ))}
@@ -216,25 +432,53 @@ const Rows = ({ entries, keep }: { entries: Entry[]; keep: (id: string) => () =>
   );
 };
 
+type LineProps = { name: string; text: string; at: string; label?: string; children: string };
+/** What School has more of, and where. */
+const Line = ({ name, text, at, label, children }: LineProps) => {
+  const { go } = usePlanner();
+  return (
+    <li className="flex min-h-14 items-center gap-4 border-t border-rule phone:border-line">
+      <div className="min-w-0 flex-1">
+        <span className="block font-semibold">{name}</span>
+        <span className="block truncate text-[14px] text-mid">{text}</span>
+      </div>
+      <button type="button" className="link reach" aria-label={label} onClick={() => go("school", at)}>
+        {children}
+      </button>
+    </li>
+  );
+};
+const NoDate = ({ asked }: { asked: Entry[] }) => {
+  const names = asked.map((e) => e.title || e.course).slice(0, 3);
+  return (
+    <Line name={`No date: ${asked.length}`} text={names.join(", ")} at="Needs a date" label="Add dates">
+      Add
+    </Line>
+  );
+};
+/** Questions have a line of their own. */
+const updates = (saved: Saved) => saved.updates.filter((u) => u.kind !== "needs");
+
 const Panel = () => {
-  const { saved, now, go } = usePlanner();
+  const { saved, now } = usePlanner();
   const { dated, undated } = useEntries();
   const exam = dated.find((e) => e.test && !over(e.when!, now));
-  const missing = undated.filter((e) => needsDate(e, now));
-  const names = missing.map((e) => e.title || e.course).slice(0, 3);
-  // Questions have a line of their own.
-  const updates = saved.updates.filter((u) => u.kind !== "needs").slice(0, missing.length ? 4 : 5);
+  const asked = questions(undated, saved.sources);
+  // As many as leave room for the buttons below them.
+  const room = Math.max(2, Math.min(5, Math.floor((innerHeight - 532) / 56)));
+  const news = updates(saved).slice(0, asked.length ? room - 1 : room);
   return (
     <>
       {exam && (
         <Figure label="Next exam" big={examIn(exam, now.day)}>
           <strong className="block truncate font-semibold">{examName(exam)}</strong>
           <span className="block text-mid">{[full(exam.when!, now.day), place(exam)].filter(Boolean).join(", ")}</span>
+          <SameTime entry={exam} named />
         </Figure>
       )}
       <h2 className="head">Updates</h2>
       <ul className="mt-3">
-        {updates.map((u) => (
+        {news.map((u) => (
           <li key={u.id} className="flex min-h-14 flex-col justify-center border-t border-rule">
             <span className="truncate font-semibold">{updateText(u, now.day)}</span>
             <span className="text-[14px] text-mid">
@@ -242,18 +486,8 @@ const Panel = () => {
             </span>
           </li>
         ))}
-        {missing.length > 0 && (
-          <li className="flex min-h-14 items-center gap-4 border-t border-rule">
-            <div className="min-w-0 flex-1">
-              <span className="block font-semibold">No date: {missing.length}</span>
-              <span className="block truncate text-[14px] text-mid">{names.join(", ")}</span>
-            </div>
-            <button type="button" className="link reach" aria-label="Add dates" onClick={() => go("school")}>
-              Add
-            </button>
-          </li>
-        )}
-        {!updates.length && !missing.length && <li className="border-t border-rule pt-3 text-mid">None</li>}
+        {asked.length > 0 && <NoDate asked={asked} />}
+        {!news.length && !asked.length && <li className="border-t border-rule pt-3 text-mid">{blank(saved) ? "Not checked" : "None"}</li>}
       </ul>
       <Spend />
     </>

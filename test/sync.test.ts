@@ -104,6 +104,18 @@ test("the recovery code brings everything back", async () => {
   assert.deepEqual(await texts(phone), ["Volleyball 7 pm"]);
 });
 
+test("set up again, it sends also what another device once wrote", async () => {
+  await pair();
+  await event(phone, "Dentist 2 pm");
+  await event(laptop, "Volleyball 7 pm");
+  await both();
+  await laptop.call("sync_leave", { all: true });
+  // A new phone.
+  await phone.call("bench_reset");
+  await pair();
+  assert.deepEqual(await texts(phone), ["Dentist 2 pm", "Volleyball 7 pm"]);
+});
+
 test("a QR code works once", async () => {
   await start();
   const text = await laptop.call<string>("sync_invite");
@@ -248,6 +260,8 @@ test("a new laptop is filled from the recovery code", async () => {
   await dialog.getByText("Wrong code").waitFor();
   await dialog.getByLabel("Recovery code").fill(code);
   await dialog.getByRole("button", { name: "Restore" }).click();
+  await page.getByRole("heading", { name: "Alerts" }).waitFor();
+  await page.getByRole("button", { name: "Done" }).click();
   await page.getByRole("navigation").waitFor();
   assert.deepEqual(await texts(phone), ["Volleyball 7 pm"]);
 });

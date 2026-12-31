@@ -36,6 +36,9 @@ export const mondayOf = (day: string) => plus(day, -((utc(day).getUTCDay() + 6) 
 export const long = (day: string) => `${weekday(day)}, ${monthName(day)} ${dayNumber(day)}`;
 /** "Feb 4" */
 export const monthDay = (day: string) => `${monthName(day).slice(0, 3)} ${dayNumber(day)}`;
+/** "Mar 1–7", or "Mar 29–Apr 4" */
+export const range = (from: string, to: string) =>
+  from === to ? monthDay(from) : `${monthDay(from)}–${from.slice(0, 7) === to.slice(0, 7) ? dayNumber(to) : monthDay(to)}`;
 /** "Thu 4", or "Thu Mar 4" in another month than today. */
 export const short = (day: string, today: string) =>
   `${weekday(day).slice(0, 3)} ${day.slice(0, 7) === today.slice(0, 7) ? dayNumber(day) : monthDay(day)}`;
@@ -48,16 +51,23 @@ export const bare = (time: string) => {
 /** "2:30 pm" */
 export const clock = (time: string) => `${bare(time)} ${+time.slice(0, 2) < 12 ? "am" : "pm"}`;
 export const minutes = (time: string) => +time.slice(0, 2) * 60 + +time.slice(3, 5);
+/** Whether both are on at some moment. Without an end each counts as an hour. */
+export const overlap = (a: When, b: When) => {
+  if (a.day !== b.day || !a.time || !b.time) return false;
+  const end = (w: When) => (w.until ? minutes(w.until) : minutes(w.time!) + 60);
+  return minutes(a.time) < end(b) && minutes(b.time) < end(a);
+};
 /** "3 h 10 min" */
 export const length = (n: number) => [n >= 60 && `${Math.floor(n / 60)} h`, n % 60 && `${n % 60} min`].filter(Boolean).join(" ");
 
 /** "Tue 9, 5:00 pm" */
 export const full = (w: When, today: string) => short(w.day, today) + (w.time ? `, ${clock(w.time)}` : "");
-/** The time if it is today, and otherwise the day. */
+/** The time if it is today or tomorrow, and otherwise the day. */
 export const near = (w: When, today: string) => {
   const days = between(today, w.day);
   if (days === 0) return w.time ? clock(w.time) : "Today";
-  return days === 1 ? "Tomorrow" : days === -1 ? "Yesterday" : short(w.day, today);
+  if (days === 1) return `Tomorrow${w.time ? `, ${clock(w.time)}` : ""}`;
+  return days === -1 ? "Yesterday" : short(w.day, today);
 };
 /** When something happened: "2:10 pm" or "Tue 2". */
 export const since = (at: string, today: string) => {

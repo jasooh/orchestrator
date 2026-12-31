@@ -1,15 +1,16 @@
 //! What is typed on the Relationship screen: lines to watch out for, dates
 //! such as "Birthday Sep 23", and one page of notes.
 
+use std::ops::Range;
 use std::sync::LazyLock;
 
 use chrono::{DateTime, Datelike, Days, NaiveDate, NaiveTime, TimeDelta, Utc, Weekday};
-use regex::Regex;
+use regex::{Captures, Regex};
 use rusqlite::{params, types::Type, Connection, Error, OptionalExtension, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::{changes, events, store};
+use crate::{changes, store, typed};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -54,7 +55,9 @@ pub struct Line {
     pub gone: bool,
 }
 
-pub fn read(text: &str, typed: NaiveDate) -> Read {
+/// The first date that is written out, and where. It is the next one from a day
+/// on if it has no year, and `None` if there is no such day.
+pub(crate) fn date(text: &str, from: NaiveDate, yearly: bool) -> Option<(Option<NaiveDate>, Range<usize>)> {
     const MONTH: &str = r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b\.?";
     static FULL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(20\d\d)-(\d\d)-(\d\d)\b").unwrap());
     static MONTH_DAY: LazyLock<Regex> = LazyLock::new(|| {
@@ -69,6 +72,31 @@ pub fn read(text: &str, typed: NaiveDate) -> Read {
         ))
         .unwrap()
     });
+    // "Coffee with May 7 pm"
+    static CLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^\s*(?:[ap]\.?m\b|:\d\d)").unwrap());
+    let a_time = |c: &Captures| c.get(0).is_some_and(|m| CLOCK.is_match(&text[m.end()..]));
+    let full = FULL.captures(text).map(|c| (c, [1, 2, 3]));
+    let (c, [year, month, day]) = full
+        .or_else(|| {
+            MONTH_DAY
+                .captures_iter(text)
+                .find(|c| !a_time(c))
+                .map(|c| (c, [3, 1, 2]))
+        })
+        .or_else(|| DAY_MONTH.captures(text).map(|c| (c, [3, 2, 1])))?;
+    let month = c[month].parse().unwrap_or_else(|_| number(&c[month]));
+    let day: u32 = c[day].parse().unwrap_or(0);
+    let found = match c.get(year) {
+        Some(y) => {
+            let year = y.as_str().parse().ok();
+            year.and_then(|y| NaiveDate::from_ymd_opt(y, month, day))
+        }
+        None => coming(month, day, from, yearly),
+    };
+    Some((found, c.get(0)?.range()))
+}
+
+pub fn read(text: &str, typed: NaiveDate) -> Read {
     static WEEKDAY: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r"(?i)\b(?:(every)\s+|on\s+)?(mon|tue(?:s)?|wed(?:nes)?|thu(?:rs?)?|fri|sat(?:ur)?|sun)(?:day(s)?)?\b",
@@ -76,6 +104,7 @@ pub fn read(text: &str, typed: NaiveDate) -> Read {
         .unwrap()
     });
     static YEARLY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:every year|yearly)\b").unwrap());
+    static WEEKLY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:weekly|every week)\b").unwrap());
     static EVERY_YEAR: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)birthday|\bbday\b|anniversary|valentine|christmas").unwrap());
 
@@ -85,24 +114,11 @@ pub fn read(text: &str, typed: NaiveDate) -> Read {
     } else {
         Again::Never
     };
-    let full = FULL.captures(&rest).map(|c| (c, [1, 2, 3]));
-    let found = full
-        .or_else(|| MONTH_DAY.captures(&rest).map(|c| (c, [3, 1, 2])))
-        .or_else(|| DAY_MONTH.captures(&rest).map(|c| (c, [3, 2, 1])));
     let mut first = None;
-    if let Some((c, [year, month, day])) = found {
-        let month = c[month].parse().unwrap_or_else(|_| number(&c[month]));
-        let day: u32 = c[day].parse().unwrap_or(0);
-        first = match c.get(year) {
-            Some(y) => y
-                .as_str()
-                .parse()
-                .ok()
-                .and_then(|y| NaiveDate::from_ymd_opt(y, month, day)),
-            None => coming(month, day, typed, again == Again::Year),
-        };
+    if let Some((found, at)) = date(&rest, typed, again == Again::Year) {
+        first = found;
         if first.is_some() {
-            rest.replace_range(c.get(0).expect("the match").range(), " ");
+            rest.replace_range(at, " ");
         }
     } else if let Some(c) = WEEKDAY.captures(&rest) {
         let weekday: Weekday = c[2][..3].parse().expect("one of the seven");
@@ -121,14 +137,23 @@ pub fn read(text: &str, typed: NaiveDate) -> Read {
             until: None,
         };
     }
-    let e = events::read(&rest);
-    let bare = e.title.is_empty() || rest.trim().is_empty();
+    let said = rest.trim().to_owned();
+    if WEEKLY.is_match(&rest) {
+        again = Again::Week;
+        rest = WEEKLY.replace_all(&rest, " ").into_owned();
+    }
+    let (title, time, until) = typed::timed(&rest, text);
+    let title = match (title.is_empty(), said.is_empty()) {
+        (_, true) => text.trim().into(),
+        (true, _) => said,
+        _ => title,
+    };
     Read {
-        title: if bare { text.trim().into() } else { e.title },
+        title,
         first,
-        again: if e.weekly { Again::Week } else { again },
-        time: e.time,
-        until: e.until,
+        again,
+        time,
+        until,
     }
 }
 

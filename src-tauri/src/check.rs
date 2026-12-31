@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use tauri::Url;
 
 use crate::access::Access;
-use crate::courses::{add_crowdmark, combine, hidden, suggested, Choices, Course, CourseList, OnLearn};
+use crate::courses::{add_crowdmark, combine, hidden, Choices, Course, CourseList, OnLearn};
 use crate::crowdmark::{self, Enrolled};
 use crate::grades::Grade;
 use crate::learn::{Announcement, Course as Unit, Learn, PdfTopic};
@@ -161,8 +161,6 @@ pub struct Check {
     pub files: BTreeMap<String, Vec<PdfRead>>,
     /// Problems that are not about one course.
     pub problems: Vec<Trouble>,
-    /// A later semester the student could switch to.
-    pub newer: Option<Term>,
 }
 
 /// Every course of every semester, and what could not be read.
@@ -259,7 +257,6 @@ pub async fn check(
     let listing = list_courses(sites, now).await?;
     let outline_problem = listing.outline_problem();
     let list = listing.list(now);
-    let newer = Some(suggested(&list.courses, now)).filter(|t| *t > term);
     let hidden = hidden(&list.courses, term, choices);
     let (courses, others): (Vec<Course>, Vec<Course>) = listing
         .courses
@@ -406,7 +403,6 @@ pub async fn check(
         posts,
         files,
         problems,
-        newer,
     })
 }
 
@@ -878,7 +874,7 @@ mod tests {
         );
         assert_eq!(c.meetings["CS 136"].len(), 1);
         assert_eq!((c.deadlines.len(), c.outlines.len()), (2, 5));
-        assert_eq!((c.problems, c.newer), (vec![], None));
+        assert_eq!(c.problems, vec![]);
     }
 
     #[tokio::test]
@@ -891,7 +887,6 @@ mod tests {
         let c = run_with(&server(|_| None), &outlines, None, fall, &[]).await.unwrap();
         let names: Vec<_> = c.courses.iter().map(|r| r.course.as_str()).collect();
         assert_eq!(names, ["MATH 135"]);
-        assert_eq!(c.newer, Some(winter()));
     }
 
     #[tokio::test]

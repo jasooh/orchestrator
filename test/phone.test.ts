@@ -87,6 +87,26 @@ const small = (page: Page) =>
     return bad;
   });
 
+/** What takes a finger away from the middle of a button, or from 44 px around it. */
+const missed = (page: Page) =>
+  page.evaluate(() => {
+    const bad: string[] = [];
+    for (const e of document.querySelectorAll<HTMLElement>("button, select, input, [role=checkbox], [role=switch]")) {
+      if (!e.checkVisibility() || e.matches(":disabled, [type=file], [tabindex='-1']")) continue;
+      e.scrollIntoView({ block: "center" });
+      const box = e.closest("label") ?? (e.matches("input") ? e.closest("[data-box]") : null) ?? e;
+      const r = box.getBoundingClientRect(),
+        x = r.left + r.width / 2,
+        y = r.top + r.height / 2;
+      const hit = (by: number) => box.contains(document.elementFromPoint(x, y + by));
+      let [up, down] = [0, 0];
+      while (up < 44 && hit(-up - 1)) up++;
+      while (down < 44 && hit(down + 1)) down++;
+      if (up + down + 1 < 43) bad.push(`${e.getAttribute("aria-label") ?? e.textContent}: ${up} up, ${down} down`);
+    }
+    return bad;
+  });
+
 for (const width of [360, 412])
   test(`everything fits a phone ${width} wide`, async () => {
     if (width === 360) await everything();
@@ -116,13 +136,14 @@ for (const width of [360, 412])
       await page.waitForTimeout(200);
       assert.deepEqual(await cut(page), [], `${name} is cut`);
       assert.deepEqual(await small(page), [], `${name} is hard to press`);
+      assert.deepEqual(await missed(page), [], `something lies on ${name}`);
       const close = page.getByRole("button", { name: "Close" });
       if (await close.count()) await close.click();
     }
     // The dialogs.
     await tab(page, "Today");
-    for (const name of ["Add", "Edit", "Other amount"]) {
-      await page.getByRole("button", { name, exact: true }).click();
+    for (const name of width === 360 ? ["Add", "Other", "Other, Edit buttons"] : ["Add", "Edit", "Other amount"]) {
+      for (const button of name.split(", ")) await page.getByRole("button", { name: button, exact: true }).click();
       await page.getByRole("dialog").waitFor();
       assert.deepEqual(await cut(page), [], `${name} is cut`);
       assert.deepEqual(await small(page), [], `${name} is hard to press`);
@@ -166,6 +187,43 @@ test("one tap adds spending, and it can be taken back", async () => {
     ],
   );
   assert.deepEqual(wrong, []);
+});
+
+test("on a small phone spending takes one row", async () => {
+  const { page, wrong } = await bench.open({ phone: true, width: 360, height: 640 });
+  const bar = page.getByRole("region", { name: "Spending" });
+  await bar.getByRole("button", { name: /^Coffee/ }).waitFor();
+  assert.ok((await bar.boundingBox())!.height <= 64);
+  assert.equal(await bar.getByRole("button", { name: "Edit" }).isVisible(), false);
+  // What stood in the second one is behind "Other".
+  const pad = page.getByRole("dialog");
+  await bar.getByRole("button", { name: "Other" }).click();
+  await pad.getByRole("button", { name: "None today" }).click();
+  await page.getByRole("status").getByText("No spending today").waitFor();
+  const [toast, top] = [(await page.getByRole("status").boundingBox())!, (await bar.boundingBox())!.y];
+  assert.ok(toast.y + toast.height <= top, "the message lies on the buttons");
+  await bar.getByRole("button", { name: "Other" }).click();
+  assert.equal(await pad.getByRole("button", { name: "None today" }).count(), 0);
+  await pad.getByRole("button", { name: "Edit buttons" }).click();
+  await page.getByRole("heading", { name: "Quick buttons" }).waitFor();
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("dialog").waitFor({ state: "detached" });
+  assert.deepEqual(wrong, []);
+});
+
+test("a message leaves Save free", async () => {
+  const { page } = await bench.open({ phone: true });
+  await page.getByRole("checkbox", { name: /^Quiz 3/ }).click();
+  await page.getByRole("status").getByRole("button", { name: "Undo" }).waitFor();
+  await page.getByRole("button", { name: "Settings" }).click();
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await save.waitFor();
+  const free = await save.evaluate((e) => {
+    const r = e.getBoundingClientRect();
+    return [r.top + 1, r.bottom - 1].map((y) => e.contains(document.elementFromPoint(r.left + r.width / 2, y)));
+  });
+  assert.deepEqual(free, [true, true]);
+  await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
 });
 
 test("quick buttons are only on the phone", async () => {

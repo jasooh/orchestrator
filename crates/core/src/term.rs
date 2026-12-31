@@ -43,6 +43,10 @@ impl Term {
         Term((day.year() - 1900) as u16 * 10 + start)
     }
 
+    pub fn next(self) -> Term {
+        Term(self.0 + if self.0 % 10 == 9 { 2 } else { 4 })
+    }
+
     pub fn code(self) -> String {
         self.0.to_string()
     }

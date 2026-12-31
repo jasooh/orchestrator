@@ -130,7 +130,8 @@ export async function startBench() {
         calls: unknown[][] = [],
         heard = new Map<string, number>(),
         back = new Map<number, (x: unknown) => void>();
-      let last = 0;
+      let last = 0,
+        stop = () => {};
       // The tests set these to hold up or change what the app gets.
       w.fake = { calls, signIn: {}, slow: 0, before: undefined };
       // As if the background did something.
@@ -155,6 +156,9 @@ export async function startBench() {
           if (name === "finger" && !w.fake.finger) return false;
           if (name === "unlock_with_finger" && !(await w.fake.finger?.())) throw { reason: "Locked" };
           if (["open_site", "show_sign_in", "disconnect", "open_at_login"].includes(name)) return null;
+          if (name === "finish_setup") return true;
+          // Both end a check that is running.
+          if (name === "sign_in" || name === "check") stop();
           if (name === "cancel_sign_in") {
             w.fake.cancel?.();
             return null;
@@ -163,12 +167,15 @@ export async function startBench() {
             return typeof w.fake.signIn[args.site] === "function" ? w.fake.signIn[args.site]() : (w.fake.signIn[args.site] ?? true);
           const { ok, error } = w.fake.fail?.[name] ? { ok: null, error: w.fake.fail[name] } : await w.bench(name, args);
           if (error) throw error;
+          if (name === "options") return { ...ok, refused: !!w.fake.refused };
           if (name !== "check") return ok;
+          const stopped = new Promise((_, fail) => (stop = () => fail({ reason: "Stopped" })));
+          stopped.catch(() => {});
           for (const payload of ok.events) {
             if (w.fake.slow) await new Promise((r) => setTimeout(r, w.fake.slow));
             back.get(heard.get("progress")!)!({ event: "progress", id: 1, payload });
           }
-          await w.fake.before;
+          await Promise.race([w.fake.before, stopped]);
           return ok.checked;
         },
       };

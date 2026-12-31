@@ -104,14 +104,22 @@ impl Bench {
             term: Term::from_code("1271"),
             when: crate::learn::When::Current,
         };
+        let mut courses = courses::combine(
+            self.sites.courses.iter().enumerate().map(unit).collect(),
+            self.sites.courses.iter().map(listed).collect(),
+        );
+        if let Some(newer) = self.sites.newer.as_deref().and_then(Term::from_code) {
+            let next = Course {
+                term: Some(newer),
+                ..courses[0].clone()
+            };
+            courses.push(next);
+        }
         CourseList {
-            courses: courses::combine(
-                self.sites.courses.iter().enumerate().map(unit).collect(),
-                self.sites.courses.iter().map(listed).collect(),
-            ),
+            courses,
             outline_problem: None,
             crowdmark_problem: None,
-            listed_at: Utc::now(),
+            listed_at: self.now,
         }
     }
 
@@ -140,7 +148,6 @@ impl Bench {
             posts: self.sites.posts.clone(),
             files: self.sites.files.clone(),
             problems: self.sites.problems.clone(),
-            newer: self.sites.newer.as_deref().and_then(Term::from_code),
         };
         let reading: Vec<&String> = self
             .sites
@@ -285,11 +292,20 @@ impl Bench {
             }
             "choose_semester" => {
                 let db = db()?;
-                choose(
-                    &db,
-                    Term::from_code(args["term"].as_str().unwrap_or_default()).ok_or(Failure::NoSemester)?,
-                    read(&args["courses"])?,
-                )?;
+                let term = Term::from_code(args["term"].as_str().unwrap_or_default()).ok_or(Failure::NoSemester)?;
+                let mut courses: Choices = read(&args["courses"])?;
+                courses.insert(courses::none(term), args["none"] == true);
+                choose(&db, term, courses)?;
+                json!(read_saved(&db)?)
+            }
+            "skip_setup" => {
+                let db = db()?;
+                skip(&db, args["term"].as_str().and_then(Term::from_code), self.now)?;
+                json!(read_saved(&db)?)
+            }
+            "leave_out_site" => {
+                let db = db()?;
+                leave_out(&db, &read::<String>(&args["site"])?, read(&args["out"])?)?;
                 json!(read_saved(&db)?)
             }
             "bench_now" => {
@@ -301,16 +317,14 @@ impl Bench {
                 json!(days_between(&db()?, from, to, day_of(self.now))?)
             }
             "set_event" => {
-                let db = db()?;
-                events::set(
-                    &db,
-                    read(&args["id"])?,
-                    read(&args["day"])?,
-                    &read::<String>(&args["text"])?,
-                    self.now,
-                )?;
-                json!(read_saved(&db)?)
+                let (id, day) = (read(&args["id"])?, read(&args["day"])?);
+                json!(write_event(&db()?, id, day, &read::<String>(&args["text"])?, self.now)?)
             }
+            "move_event" => {
+                let (day, to) = (read(&args["day"])?, read(&args["to"])?);
+                json!(moved(&db()?, read(&args["id"])?, day, to, self.now)?)
+            }
+            "undo_event" => json!(put_back(&db()?, &read(&args["before"])?, self.now)?),
             "skip_event" => {
                 let db = db()?;
                 events::skip(
@@ -407,7 +421,8 @@ impl Bench {
             }
             "options" => json!(Options {
                 alerts: json_setting(&db()?, notify::PREFS)?,
-                open_at_login: false
+                open_at_login: false,
+                refused: false,
             }),
             "set_alerts" => json!(set_json(&db()?, notify::PREFS, &read::<Prefs>(&args["alerts"])?)?),
             "note_versions" => json!(lines::note_versions(&db()?)?),

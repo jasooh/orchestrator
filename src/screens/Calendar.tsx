@@ -1,39 +1,59 @@
 import { useRef, useState } from "react";
-import { api, type DayItem } from "../api.ts";
+import { api, OTHER, type DayItem, type Wrote } from "../api.ts";
 import { Button } from "../components/ui/button.tsx";
-import { dayNumber, firstOf, lastOf, long, mondayOf, monthDay, monthName, plus, weekday } from "../dates.ts";
+import { Dialog } from "../components/ui/dialog.tsx";
+import { clock, dayNumber, firstOf, lastOf, long, mondayOf, monthDay, monthName, plus, short, weekday } from "../dates.ts";
 import { DayList } from "../parts/DayList.tsx";
-import { Typed, written } from "../parts/Typed.tsx";
+import { Field, Input } from "../parts/fields.tsx";
+import { Typed } from "../parts/Typed.tsx";
 import { phone } from "../phone.ts";
 import { Figure, Screen } from "../parts/Shell.tsx";
 import { useDays, usePlanner } from "../state.tsx";
+import { count, unknown } from "../words.ts";
 
 const kinds = ["school", "relationship", "money", "events"] as const;
 type Kind = (typeof kinds)[number];
 const kindOf = (i: DayItem): Kind =>
   i.kind === "event" ? "events" : i.kind === "date" ? "relationship" : i.kind === "money" ? "money" : "school";
-const count = (n: number, one: string, many = `${one}s`) => n > 0 && `${n} ${n === 1 ? one : many}`;
 const MOST = 3;
 
-const Dot = ({ kind }: { kind: Kind }) => (
+/** Exams first, then what is due, and the rest as in the day. */
+const first = (items: DayItem[]) => {
+  const at = (i: DayItem) => (i.kind === "exam" ? 0 : i.kind === "due" ? 1 : 2);
+  return [...items].sort((a, b) => at(a) - at(b));
+};
+/** "STAT" and what it is, or "STAT 231" if two courses have the same letters. */
+const subject = (i: DayItem, courses: string[]) => {
+  if (!i.course || i.course === OTHER) return "";
+  const letters = i.course.split(" ")[0];
+  return `${courses.filter((c) => c.split(" ")[0] === letters).length > 1 ? i.course : letters} `;
+};
+
+/** An exam has a longer one. */
+const Dot = ({ kind, exam }: { kind: Kind; exam?: boolean }) => (
   <i
     aria-hidden
-    className={`size-2 shrink-0 ${{ school: "rounded-[2px] bg-current", relationship: "rounded-full border-2 border-current", money: "rounded-[2px] border-[1.5px] border-current", events: "rounded-full bg-current" }[kind]}`}
+    className={`${exam ? "h-3.5 w-2 phone:h-2 phone:w-[18px]" : "size-2"} shrink-0 ${{ school: "rounded-[2px] bg-current", relationship: "rounded-full border-2 border-current", money: "rounded-[2px] border-[1.5px] border-current", events: "rounded-full bg-current" }[kind]}`}
   />
 );
 
 export const Calendar = () => {
-  const { now } = usePlanner();
-  const [day, setDay] = useState(now.day);
-  const [month, setMonth] = useState(firstOf(now.day));
+  const { saved, now, at: asked } = usePlanner();
+  const [day, setDay] = useState(asked ?? now.day);
+  const [month, setMonth] = useState(firstOf(day));
   const [off, setOff] = useState<Kind[]>([]);
+  // The week after this one is always there, also at the end of a month.
+  const nextWeek = plus(mondayOf(now.day), 7),
+    lastWeek = mondayOf(lastOf(month));
   const from = mondayOf(month),
-    to = plus(mondayOf(lastOf(month)), 6);
+    to = plus(month === firstOf(now.day) && nextWeek > lastWeek ? nextWeek : lastWeek, 6);
   const days = useDays(from, to);
   // The last one stays until the next is there.
   const last = useRef(days);
   if (days) last.current = days;
   const cells = Array.from({ length: Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1 }, (_, i) => plus(from, i));
+  // Lower rows, so that as many weeks as there may be fit a small window.
+  const low = !phone && (cells.length > 35 || innerHeight < 780);
   const at = (d: string) => last.current?.find((x) => x.day === d)?.items ?? [];
   const seen = (i: DayItem) => !off.includes(kindOf(i));
 
@@ -97,9 +117,14 @@ export const Calendar = () => {
           </span>
         ))}
       </div>
-      <div className="grid flex-1 auto-rows-[minmax(112px,143px)] grid-cols-7 phone:flex-none phone:auto-rows-[52px]" onKeyDown={move}>
+      <div
+        className={`grid min-h-0 flex-1 grid-cols-7 phone:flex-none phone:auto-rows-[52px] ${low ? "auto-rows-[minmax(99px,143px)]" : "auto-rows-[minmax(112px,143px)]"}`}
+        onKeyDown={move}
+      >
         {cells.map((d, n) => {
-          const items = at(d).filter((i) => seen(i) && i.kind !== "class" && i.kind !== "free");
+          // A day that isn't confirmed stands only in the list of that day.
+          const items = first(at(d).filter((i) => seen(i) && i.kind !== "class" && i.kind !== "free" && i.kind !== "maybe"));
+          const shown = low && items.length > MOST ? MOST - 1 : MOST;
           const on = d === day,
             outside = firstOf(d) !== month;
           return (
@@ -109,9 +134,9 @@ export const Calendar = () => {
               data-day={d}
               tabIndex={on ? 0 : -1}
               aria-pressed={on}
-              aria-label={[long(d), ...items.map((i) => i.title)].join(", ")}
+              aria-label={[long(d), ...items.map((i) => (i.course && i.course !== OTHER ? `${i.course} ${i.title}` : i.title))].join(", ")}
               onClick={() => pick(d)}
-              className={`flex min-w-0 flex-col items-stretch px-1.5 pt-2 text-left focus-visible:-outline-offset-2 ${n >= 7 ? "border-t border-line" : ""} ${
+              className={`flex min-w-0 flex-col items-stretch pt-2 pl-1.5 text-left focus-visible:-outline-offset-2 ${n >= 7 ? "border-t border-line" : ""} ${
                 on ? "rounded border-transparent bg-ink text-white focus-visible:outline-white" : "hover:bg-row"
               }`}
             >
@@ -120,21 +145,28 @@ export const Calendar = () => {
               </span>
               {phone && (
                 <span className="flex gap-[3px]">
-                  {[...new Set(items.map(kindOf))].map((k) => (
-                    <Dot key={k} kind={k} />
+                  {items.slice(0, MOST).map((i, k) => (
+                    <Dot key={k} kind={kindOf(i)} exam={i.kind === "exam"} />
                   ))}
                 </span>
               )}
-              {(phone ? [] : items.slice(0, MOST)).map((i, k) => (
-                <span
-                  key={k}
-                  className={`flex h-[23px] items-center gap-[5px] text-[14px] ${i.done ? (on ? "opacity-70" : "text-quiet") : ""}`}
-                >
-                  <Dot kind={kindOf(i)} />
-                  <span className={`truncate ${i.done ? "line-through" : ""}`}>{i.title}</span>
-                </span>
-              ))}
-              {!phone && items.length > MOST && <span className="pl-[13px] text-[13px] leading-[18px]">+{items.length - MOST}</span>}
+              {(phone ? [] : items.slice(0, shown)).map((i, k) => {
+                // The number at its end stays if it is cut.
+                const [, name, number] = /^(.*?)( \S*\d+)?$/.exec(subject(i, saved.courses) + i.title)!;
+                return (
+                  <span
+                    key={k}
+                    className={`flex h-[23px] items-center text-[13px] tracking-[-0.02em] ${i.kind === "exam" ? "font-bold" : ""} ${i.done ? (on ? "opacity-70" : "text-quiet") : ""}`}
+                  >
+                    <Dot kind={kindOf(i)} exam={i.kind === "exam"} />
+                    <span data-item="" className={`ml-1 flex min-w-0 whitespace-pre ${i.done ? "line-through" : ""}`}>
+                      <span className="truncate">{name}</span>
+                      <span className="shrink-0">{number}</span>
+                    </span>
+                  </span>
+                );
+              })}
+              {!phone && items.length > shown && <span className="pl-3 text-[13px] leading-[18px]">+{items.length - shown}</span>}
             </button>
           );
         })}
@@ -144,7 +176,8 @@ export const Calendar = () => {
 };
 
 const Panel = ({ day, items, all }: { day: string; items: DayItem[]; all: DayItem[] }) => {
-  const { now } = usePlanner();
+  const { saved } = usePlanner();
+  const missing = unknown(saved, day);
   const many = (kind: DayItem["kind"]) => items.filter((i) => i.kind === kind).length;
   const say = [
     count(many("class"), "class", "classes"),
@@ -153,18 +186,21 @@ const Panel = ({ day, items, all }: { day: string; items: DayItem[]; all: DayIte
     count(many("date"), "date"),
     count(items.filter((i) => i.kind === "money" && i.title === "Bill due").length, "bill"),
     count(many("event"), "event"),
-  ];
+    count(many("maybe"), "not confirmed", "not confirmed"),
+  ].filter(Boolean);
   return (
     <>
       {!phone && (
         <Figure label={weekday(day).slice(0, 3)} big={monthDay(day)}>
-          <strong className="font-semibold">{say.filter(Boolean).join(", ") || "Nothing planned"}</strong>
+          <strong className="font-semibold">{say.join(", ") || missing || "Nothing planned"}</strong>
+          {say.length > 0 && missing && <span className="block text-mid">{missing}</span>}
         </Figure>
       )}
-      {items.length > 0 && (
+      {(items.length > 0 || (phone && missing)) && (
         <section aria-label="Day" className="mb-[26px]">
           <h2 className="head mb-1.5">{phone ? `${weekday(day).slice(0, 3)}, ${monthDay(day)}` : "Day"}</h2>
-          <DayList items={items} urgent={day === now.day} />
+          {items.length > 0 && <DayList items={items} day={day} />}
+          {phone && missing && <p className="mt-1 flex min-h-10 items-center text-mid">{missing}</p>}
         </section>
       )}
       <Events day={day} items={all.filter((i) => i.kind === "event")} />
@@ -172,37 +208,62 @@ const Panel = ({ day, items, all }: { day: string; items: DayItem[]; all: DayIte
   );
 };
 
+/** "Dentist added, Fri 5, 10:00 am" */
+const told = ({ title, when, often }: Wrote, what: string, today: string) => {
+  if (!when) return `${title} deleted`;
+  const year = when.day.slice(0, 4);
+  const on = short(when.day, today) + (year === today.slice(0, 4) ? "" : `, ${year}`);
+  return [`${title} ${what}`, on, when.time && clock(when.time), often].filter(Boolean).join(", ");
+};
+
+type Write = (work: () => Promise<Wrote>, what: string) => Promise<boolean>;
+
 /** Typed like a list. There is always an empty line at the end. */
 const Events = ({ day, items }: { day: string; items: DayItem[] }) => {
-  const { saved } = usePlanner();
-  const here = items.map((i) => saved.events.find((e) => String(e.id) === i.id)).filter((e) => !!e);
+  const { saved, now, attempt, say } = usePlanner();
+  const [added, setAdded] = useState(0);
+  const write: Write = (work, what) =>
+    attempt(async () => {
+      const wrote = await work();
+      say({ text: told(wrote, what, now.day), undo: () => api.undoEvent(wrote.undo) });
+      return wrote.saved;
+    });
   return (
     <section aria-label="Events">
       <h2 className="head mb-2">Events</h2>
-      {here.map((e) => (
-        <Line key={e.id} id={e.id} text={e.text} day={day} weekly={!!items.find((i) => i.id === String(e.id))?.weekly} />
-      ))}
-      <Line key={`new ${here.length}`} id={null} text="" day={day} weekly={false} />
+      {items.map((i) => {
+        const e = saved.events.find((e) => String(e.id) === i.id);
+        return e && <Line key={e.id} item={i} id={e.id} text={e.text} day={day} write={write} />;
+      })}
+      {/* A new one may go to another day, and this line is empty again. */}
+      <div key={`new ${added}`} className="flex h-[45px] border-t border-rule">
+        <Typed
+          text=""
+          name="Event"
+          empty="New event"
+          example="Volleyball 7 pm weekly"
+          save={async (text) => (await write(() => api.event(null, day, text), "added")) && setAdded(added + 1)}
+        />
+      </div>
     </section>
   );
 };
 
-const Line = ({ id, text, day, weekly }: { id: number | null; text: string; day: string; weekly: boolean }) => {
-  const { saved, attempt, say } = usePlanner();
-  const save = (now: string) =>
-    attempt(async () => {
-      const next = await api.event(id, day, now);
-      const mine = id ?? next.events.find((e) => !saved.events.some((o) => o.id === e.id))?.id;
-      const start = saved.events.find((e) => e.id === id)?.day ?? day;
-      if (mine !== undefined) say({ text: written(text, now), undo: () => api.event(mine, start, text) });
-      return next;
-    });
+const Line = ({ item, id, text, day, write }: { item: DayItem; id: number; text: string; day: string; write: Write }) => {
+  const { attempt } = usePlanner();
+  const [open, setOpen] = useState(false);
   const skip = () =>
-    attempt(() => api.skip(id!, day, true), { text: `${text}: ${monthDay(day)} skipped`, undo: () => api.skip(id!, day, false) });
+    attempt(() => api.skip(id, day, true), { text: `${text}: ${monthDay(day)} skipped`, undo: () => api.skip(id, day, false) });
   return (
-    <div className="flex h-[45px] items-center gap-3 border-t border-rule">
-      <Typed text={text} name="Event" empty="New event" save={save} />
-      {weekly && (
+    <div className="flex h-[45px] items-center gap-4 border-t border-rule">
+      {/* Without its text it is gone on this day only. */}
+      <Typed
+        text={text}
+        name="Event"
+        empty="New event"
+        save={(now) => (!now && item.often ? skip() : write(() => api.event(id, day, now), "saved"))}
+      />
+      {item.often && (
         <button
           type="button"
           className="link reach text-[14px]"
@@ -212,6 +273,44 @@ const Line = ({ id, text, day, weekly }: { id: number | null; text: string; day:
           Skip
         </button>
       )}
+      <button type="button" className="link reach text-[14px]" aria-label={`Edit ${text}`} onClick={() => setOpen(true)}>
+        Edit
+      </button>
+      <Dialog title={item.title} open={open} onClose={() => setOpen(false)}>
+        <Edit item={item} id={id} day={day} write={write} close={() => setOpen(false)} />
+      </Dialog>
     </div>
+  );
+};
+
+const Edit = ({ item, id, day, write, close }: { item: DayItem; id: number; day: string; write: Write; close: () => void }) => {
+  const [to, setTo] = useState(day);
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        close();
+        void write(() => api.moveEvent(id, day, to), "moved");
+      }}
+    >
+      <Field label={item.often ? `Move ${monthDay(day)} to` : "Date"}>
+        <Input type="date" autoFocus value={to} onChange={(e) => setTo(e.target.value)} />
+      </Field>
+      <div className="mt-6 flex items-center justify-between">
+        <button
+          type="button"
+          className="link reach"
+          onClick={() => {
+            close();
+            void write(() => api.event(id, day, ""), "deleted");
+          }}
+        >
+          {item.often ? "Delete all" : "Delete"}
+        </button>
+        <Button type="submit" variant="solid" disabled={!to || to === day}>
+          Save
+        </Button>
+      </div>
+    </form>
   );
 };

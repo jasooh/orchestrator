@@ -8,9 +8,10 @@ import { siteName } from "../parts/Item.tsx";
 import { Add } from "../parts/Add.tsx";
 import { phone } from "../phone.ts";
 import { Figure, Heading, Screen, ToCalendar, ToSettings } from "../parts/Shell.tsx";
+import { SignIn } from "../parts/SignIn.tsx";
 import { Name } from "../parts/Tick.tsx";
 import { useEntries, usePlanner } from "../state.tsx";
-import { needsDate, percent, twoDates, updateText, weight, worth } from "../words.ts";
+import { none, percent, questions, sameTime, twoDates, updateText, weight, worth } from "../words.ts";
 
 const partNames: Partial<Record<Part, string>> = {
   Submissions: "Submissions",
@@ -21,7 +22,9 @@ const partNames: Partial<Record<Part, string>> = {
 const FEW = 6;
 
 export const School = () => {
-  const { saved, now, checking, check } = usePlanner();
+  const { saved, now, checking, check, signingIn, at } = usePlanner();
+  const next = useEntries().dated.find((e) => !e.done && !over(e.when!, now) && e.when!.day >= now.day);
+  useEffect(() => document.querySelector(`main [aria-label="${at}"]`)?.scrollIntoView(), []);
   const [picked, pick] = useState<string | null>(null);
   const course = saved.courses.find((c) => c === picked) ?? saved.courses.find((c) => saved.standings[c]) ?? saved.courses[0];
   const reading = checking?.all.find((c) => !checking.read.includes(c));
@@ -31,28 +34,36 @@ export const School = () => {
         {null}
       </Screen>
     );
+  const small = phone && (
+    <>
+      <ToSettings />
+      <Add />
+    </>
+  );
+  if (!course)
+    return (
+      <Screen title="School" actions={small} panel={null}>
+        <p className="border-t border-line pt-2.5 text-mid">No courses</p>
+        <Deleted />
+      </Screen>
+    );
   return (
     <Screen
       title="School"
       actions={
-        phone ? (
-          <>
-            <ToSettings />
-            <Add />
-          </>
-        ) : (
-          <Button onClick={() => void check()} disabled={!!checking}>
+        small || (
+          <Button onClick={() => void check()} disabled={!!checking || !!signingIn}>
             {checking ? (reading ? `${reading}, ${checking.read.length + 1} of ${checking.all.length}` : "Checking") : "Refresh"}
           </Button>
         )
       }
-      panel={course && <Course course={course} />}
+      panel={<Course course={course} />}
       below={null}
     >
       <section aria-label="Grades" className="shrink-0 rounded-box border border-line px-1.5 pt-3.5 pb-3">
         <div className="mx-2.5 mb-2 flex min-h-6 items-center justify-between">
           <h2 className="head">Grades</h2>
-          {phone ? <ToCalendar /> : <span className="w-[130px] text-[14px] text-mid">Due next</span>}
+          {phone ? <ToCalendar day={next?.when!.day} /> : <span className="w-[130px] text-[14px] text-mid">Due next</span>}
         </div>
         {saved.courses.map((c) => (
           <GradeRow key={c} course={c} on={c === course} press={() => pick(c)} />
@@ -90,7 +101,52 @@ export const School = () => {
           ))}
         </section>
       )}
+      <Deleted />
     </Screen>
+  );
+};
+
+/** What you deleted this term, and events that would still come. */
+const Deleted = () => {
+  const { saved, now, change, attempt } = usePlanner();
+  const [open, setOpen] = useState(false);
+  const gone = saved.entries.filter((e) => e.gone),
+    events = saved.gone_events.filter((g) => !g.last || g.last >= now.day);
+  const row = (key: string, name: string, about: string, back: () => Promise<boolean>) => (
+    <li key={key} className="flex min-h-[50px] items-center gap-3 border-t border-line">
+      <div className="min-w-0 flex-1 leading-[1.3]">
+        <span className="block truncate font-semibold">{name}</span>
+        <span className="block truncate text-[14px] text-mid">{about}</span>
+      </div>
+      <button type="button" className="link reach" aria-label={`Put back ${name}`} onClick={() => void back()}>
+        Put back
+      </button>
+    </li>
+  );
+  if (!gone.length && !events.length) return null;
+  return (
+    <section aria-label="Deleted" className="mt-6">
+      <button type="button" className="link reach text-[14px]" aria-expanded={open} onClick={() => setOpen(!open)}>
+        Deleted: {gone.length + events.length}
+      </button>
+      {open && (
+        <ul className="mt-2.5">
+          {gone.map((e) => {
+            const name = e.title || e.need?.says || "Question";
+            const about = [e.course, e.when && full(e.when, now.day)].filter(Boolean).join(", ");
+            return row(e.id, name, about, () => change(e, "put_back", `${e.title || "Question"} put back`));
+          })}
+          {events.map(({ event: e }) =>
+            row(`event ${e.id}`, e.text, "Event", () =>
+              attempt(() => api.undoEvent({ events: [[e.id, e]], items: [] }), {
+                text: `${e.text} put back`,
+                undo: () => api.event(e.id, e.day, "").then((w) => w.saved),
+              }),
+            ),
+          )}
+        </ul>
+      )}
+    </section>
   );
 };
 
@@ -110,7 +166,7 @@ const GradeRow = ({ course, on, press }: { course: string; on: boolean; press: (
         <span aria-hidden className="mt-1.5 block h-2 bg-rule">
           {aim && <span className="block h-2 bg-ink" style={{ width: `${Math.min(100, aim.now.average)}%` }} />}
         </span>
-        <span className="mt-1 block truncate text-[14px] text-mid">{next ? `${next.title}, ${day}` : "Nothing due"}</span>
+        <span className="mt-1 block truncate text-[14px] text-mid">{next ? `${next.title}, ${day}` : none(saved, "Nothing due")}</span>
       </button>
     );
   return (
@@ -138,9 +194,9 @@ const GradeRow = ({ course, on, press }: { course: string; on: boolean; press: (
 
 /** What has no date, and what has two. */
 const Questions = () => {
-  const { now, change, edit } = usePlanner();
+  const { saved, now, change, edit } = usePlanner();
   const { dated, undated } = useEntries();
-  const missing = undated.filter((e) => needsDate(e, now)),
+  const missing = questions(undated, saved.sources),
     two = dated.filter(twoDates);
   return (
     <>
@@ -156,7 +212,7 @@ const Questions = () => {
                 <span className="font-semibold">{e.title || e.course}</span>{" "}
                 <span className="text-mid">{[e.title && e.course, siteName(e.from ?? "Outline")].filter(Boolean).join(", ")}</span>
                 {e.need!.says && <p className="words text-[14px] text-mid">{e.need!.says}</p>}
-                <div className="mt-2 flex flex-wrap items-center gap-2">
+                <div className="mt-2 flex flex-wrap items-center gap-2 phone:min-h-11">
                   {e.need!.days.slice(0, 5).map((d) => (
                     <button
                       key={d.day}
@@ -237,7 +293,7 @@ const Updates = ({ today }: { today: string }) => {
   const { saved, edit } = usePlanner();
   const [all, setAll] = useState(false);
   const shown = saved.updates.filter((u) => u.kind !== "needs");
-  if (!shown.length) return <p className="border-t border-line pt-2.5 text-mid">None</p>;
+  if (!shown.length) return <p className="border-t border-line pt-2.5 text-mid">{none(saved)}</p>;
   const opens = (u: Update) => u.entry && saved.entries.some((e) => e.id === u.entry);
   return (
     <>
@@ -268,7 +324,7 @@ const Updates = ({ today }: { today: string }) => {
 };
 
 const SourceRow = ({ source: s }: { source: Source }) => {
-  const { now, signIn, signingIn } = usePlanner();
+  const { now } = usePlanner();
   const at = s.checked && since(s.checked, now.day);
   const missing = s.missing.map((p) => partNames[p] ?? p);
   return (
@@ -278,11 +334,7 @@ const SourceRow = ({ source: s }: { source: Source }) => {
         {s.problem ? `${problems[s.problem]}${at ? `, last checked ${at}` : ""}` : (at ?? "Not checked")}
         {missing.length > 0 && <span className="text-mid">. Not available: {missing.join(", ")}</span>}
       </span>
-      {s.problem === "SignedOut" && !phone && (
-        <Button variant="solid" size="small" className="my-1" disabled={!!signingIn} onClick={() => void signIn(s.site)}>
-          Sign in
-        </Button>
-      )}
+      {s.problem === "SignedOut" && !phone && <SignIn site={s.site} solid className="my-1" />}
     </div>
   );
 };
@@ -307,7 +359,7 @@ const Course = ({ course }: { course: string }) => {
     <>
       <Figure label={phone ? "Average" : course} big={aim ? percent(aim.now.average) : "–"}>
         <strong className="font-semibold">
-          {aim ? `${percent(aim.now.graded)} of course graded` : marks.length ? "No average" : "No grades"}
+          {aim ? `${percent(aim.now.graded)} of course graded` : marks.length ? "No average" : none(saved, "No grades")}
         </strong>
       </Figure>
       {aim && needed !== null && (
@@ -334,7 +386,7 @@ const Course = ({ course }: { course: string }) => {
         </section>
       )}
       <section aria-label="Remaining">
-        <Heading side={<ToCalendar />}>Remaining</Heading>
+        <Heading side={<ToCalendar day={left.find((e) => e.when && e.when.day >= now.day)?.when!.day} />}>Remaining</Heading>
         <ul className="mt-2">
           {left.map((e) => (
             <li key={e.id} className="min-h-12 border-t border-rule pt-2 pb-1.5">
@@ -342,6 +394,7 @@ const Course = ({ course }: { course: string }) => {
                 <div className="min-w-0 flex-1 [&>button]:font-normal">
                   <Name entry={e} className="block" />
                 </div>
+                {e.when && sameTime(e, dated, now).length > 0 && <span className="ml-3 shrink-0 text-alert">Same time</span>}
                 {e.unlisted && <span className="ml-3 text-mid">Not listed</span>}
                 <span className={`ml-3 shrink-0 ${e.when && e.when.day <= now.day ? "text-alert" : "text-mid"}`}>
                   {e.when ? (e.when.day <= now.day ? near({ day: e.when.day }, now.day) : monthDay(e.when.day)) : "No date"}
@@ -353,7 +406,7 @@ const Course = ({ course }: { course: string }) => {
               )}
             </li>
           ))}
-          {!left.length && <li className="border-t border-rule pt-2.5 text-mid">None</li>}
+          {!left.length && <li className="border-t border-rule pt-2.5 text-mid">{none(saved)}</li>}
         </ul>
       </section>
       {marks.length > 0 && (

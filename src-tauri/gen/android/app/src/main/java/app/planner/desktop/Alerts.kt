@@ -1,6 +1,5 @@
 package app.planner.desktop
 
-import android.Manifest
 import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,7 +7,6 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -69,12 +67,14 @@ object Alerts {
     }
   }
 
-  fun allowed(context: Context) =
-    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-      context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+  /** Not without the permission, nor if they are off in Android's settings. */
+  fun allowed(context: Context): Boolean {
+    val manager = context.getSystemService(NotificationManager::class.java)
+    return manager.areNotificationsEnabled() &&
+      manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
+  }
 
   private fun show(context: Context, title: String, text: String) {
-    if (!allowed(context)) return
     val manager = context.getSystemService(NotificationManager::class.java)
     manager.createNotificationChannel(NotificationChannel(CHANNEL, "Alerts", NotificationManager.IMPORTANCE_HIGH))
     val open =
@@ -84,10 +84,12 @@ object Alerts {
         .setSmallIcon(R.drawable.ic_alert)
         .setContentTitle(title)
         .setContentText(text)
+        .setStyle(NotificationCompat.BigTextStyle().bigText(text))
         .setContentIntent(open)
         .setAutoCancel(true)
         .build()
-    manager.notify(title, 0, one)
+    // Two courses may have an "Assignment 4" at the same time.
+    manager.notify("$title|$text", 0, one)
   }
 
   /** The other devices' changes, a few times an hour. */

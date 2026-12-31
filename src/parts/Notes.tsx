@@ -24,6 +24,8 @@ const kit = StarterKit.configure({
   underline: false,
 });
 
+const LOST = "Couldn't be saved";
+
 /** Saved on its own a moment after typing, and at once when it is left. */
 export const Notes = () => {
   const { say, saved } = usePlanner();
@@ -49,9 +51,9 @@ const Editor = ({ text }: { text: string }) => {
     const now = unsaved.current;
     if (now === null) return;
     unsaved.current = null;
-    api.setNote(now).catch((e) => {
+    api.setNote(now).catch(() => {
       unsaved.current ??= now;
-      say({ text: why(e), bad: true });
+      say({ text: LOST, bad: true });
     });
   };
   const editor = useEditor({
@@ -106,7 +108,7 @@ const Editor = ({ text }: { text: string }) => {
           <Older
             put={(old) => {
               put(old);
-              void api.setNote(old).catch((e) => say({ text: why(e), bad: true }));
+              void api.setNote(old).catch(() => say({ text: LOST, bad: true }));
             }}
           />
           {tool("Bold", on.bold, () => editor.chain().focus().toggleBold().run(), "B")}

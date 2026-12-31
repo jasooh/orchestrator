@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Days, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::crowdmark::Enrolled;
@@ -165,6 +165,9 @@ pub fn add_crowdmark(all: &mut Vec<Course>, enrolled: Vec<Enrolled>) {
 /// Codes of the courses that the student unticked in a semester.
 pub fn hidden(courses: &[Course], term: Term, choices: &Choices) -> Vec<String> {
     let here = || courses.iter().filter(|c| c.term.is_none_or(|t| t == term));
+    if is_none(term, choices) {
+        return here().map(|c| c.code.clone()).collect();
+    }
     let shown = |code: &str| here().any(|c| c.code == code && c.picked(choices));
     let unticked = here().filter(|c| choices.get(&c.id()) == Some(&false));
     unticked.filter(|c| !shown(&c.code)).map(|c| c.code.clone()).collect()
@@ -196,6 +199,8 @@ pub struct Choice {
 #[derive(Debug, PartialEq, Serialize)]
 pub struct Semester {
     pub term: Term,
+    /// You said that it has no courses.
+    pub none: bool,
     pub courses: Vec<Choice>,
 }
 
@@ -230,7 +235,9 @@ pub fn semesters(list: &CourseList, choices: &Choices, now: DateTime<Utc>) -> Se
         }),
     };
     let suggested = suggested(courses, now);
-    let mut terms: Vec<Term> = courses.iter().filter_map(|c| c.term).chain([suggested]).collect();
+    let current = Term::at(now);
+    let always = [suggested, current, current.next()];
+    let mut terms: Vec<Term> = courses.iter().filter_map(|c| c.term).chain(always).collect();
     terms.sort();
     terms.dedup();
     let of = |term: Option<Term>| {
@@ -244,6 +251,7 @@ pub fn semesters(list: &CourseList, choices: &Choices, now: DateTime<Utc>) -> Se
             .rev()
             .map(|term| Semester {
                 term,
+                none: is_none(term, choices),
                 courses: of(Some(term)),
             })
             .collect(),
@@ -255,19 +263,32 @@ pub fn semesters(list: &CourseList, choices: &Choices, now: DateTime<Utc>) -> Se
     }
 }
 
+/// The choice that a semester has no courses, as when you work.
+pub fn none(term: Term) -> String {
+    format!("{} none", term.code())
+}
+
+pub fn is_none(term: Term, choices: &Choices) -> bool {
+    choices.get(&none(term)) == Some(&true)
+}
+
 /// The semester at the top of the outline site: the one the student is in or
-/// about to start. Without its list, the newest one in Crowdmark that is not
-/// over, then the newest one anywhere.
+/// about to start. Without its list, the newest one in Crowdmark, then the
+/// newest one anywhere. Never one that is over.
+pub fn known(courses: &[Course], now: DateTime<Utc>) -> Option<Term> {
+    let newest = |there: fn(&Course) -> bool| {
+        let terms = courses.iter().filter(|c| there(c)).filter_map(|c| c.term);
+        terms.max().filter(|t| *t >= Term::at(now))
+    };
+    newest(|c| !c.outlines.is_empty())
+        .or_else(|| newest(|c| c.crowdmark))
+        .or_else(|| newest(|_| true))
+}
+
+/// The same, or what the calendar says if no site knows. In the last two weeks
+/// of a semester that is the next one.
 pub fn suggested(courses: &[Course], now: DateTime<Utc>) -> Term {
-    let on_outline_site = courses.iter().filter(|c| !c.outlines.is_empty()).filter_map(|c| c.term);
-    let in_crowdmark = courses.iter().filter(|c| c.crowdmark).filter_map(|c| c.term);
-    let current = in_crowdmark.max().filter(|t| *t >= Term::at(now));
-    let anywhere = courses.iter().filter_map(|c| c.term);
-    on_outline_site
-        .max()
-        .or(current)
-        .or_else(|| anywhere.max())
-        .unwrap_or_else(|| Term::at(now))
+    known(courses, now).unwrap_or_else(|| Term::at(now + Days::new(14)))
 }
 
 #[cfg(test)]
@@ -476,9 +497,47 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn this_semester_and_the_next_can_always_be_chosen() {
+        let offered = |courses: Vec<Course>, day: &str| {
+            let now = format!("{day}T17:00:00Z").parse().unwrap();
+            let s = semesters(&list(courses), &Choices::new(), now);
+            let names: Vec<_> = s.semesters.iter().map(|s| s.term.name()).collect();
+            (s.suggested.name(), names.join(", "))
+        };
+        let of = |name: &str| combine(vec![unit(1, &format!("CS 136 - {name}"), When::Older)], vec![]);
+        // LEARN still has only the last study term.
+        assert_eq!(
+            offered(of("Spring 2026"), "2026-12-30"),
+            ("Winter 2027".into(), "Winter 2027, Fall 2026, Spring 2026".into())
+        );
+        assert_eq!(
+            offered(of("Winter 2027"), "2027-02-04"),
+            ("Winter 2027".into(), "Spring 2027, Winter 2027".into())
+        );
+        assert_eq!(offered(vec![], "2027-04-10").0, "Winter 2027");
+        assert_eq!(offered(vec![], "2027-04-20").0, "Spring 2027");
+        // What only the calendar says is no news.
+        assert_eq!(known(&of("Spring 2026"), "2026-12-30T17:00:00Z".parse().unwrap()), None);
+        assert_eq!(known(&of("Winter 2027"), now()), Some(term("1271")));
+    }
+
+    #[test]
+    fn a_semester_can_be_without_courses() {
+        let choices = Choices::from([(none(term("1271")), true)]);
+        let s = semesters(&list(sample()), &choices, now());
+        let ticked = |n: usize| s.semesters[n].courses.iter().filter(|c| c.checked).count();
+        assert_eq!(
+            (s.semesters[0].none, ticked(0)),
+            (true, 2),
+            "they are ticked again if it isn't"
+        );
+        assert_eq!((s.semesters[1].none, ticked(1)), (false, 1));
+    }
+
+    #[test]
     fn there_is_always_a_semester_to_choose() {
         let s = semesters(&list(vec![]), &Choices::new(), now());
-        assert_eq!((s.semesters.len(), s.suggested.name().as_str()), (1, "Fall 2026"));
+        assert_eq!((s.semesters.len(), s.suggested.name().as_str()), (2, "Winter 2027"));
         // The outline site decides when both have an opinion.
         let all = combine(
             vec![unit(1, "CS 136 - Spring 2027", When::OpensLater(None))],

@@ -162,7 +162,7 @@ test("on the calendar, and back from there", async () => {
   await cell.getByText("Valentine’s Day").waitFor();
   await cell.click();
   const day = page.getByRole("region", { name: "Day" });
-  assert.deepEqual(await day.getByRole("listitem").allTextContents(), ["All dayValentine’s Day", "7:00Dinner"]);
+  assert.deepEqual(await day.getByRole("listitem").allTextContents(), ["All dayValentine’s Day", "7:00 pmDinner"]);
   await page.getByText("2 dates").waitFor();
   const filter = page.getByRole("group", { name: "Show" }).getByRole("button", { name: "Relationship" });
   await filter.click();

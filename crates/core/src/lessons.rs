@@ -171,6 +171,23 @@ pub fn yours(all: &BTreeMap<String, Vec<Meeting>>, chosen: &Sections) -> (Vec<Le
     (lessons, choices)
 }
 
+/// What has no class times yet: a course whose outline hasn't been read, such
+/// as "CS 136", or the kinds that you have to choose first, such as
+/// "CS 136 LEC/TUT".
+pub fn untimed(courses: &[String], all: &BTreeMap<String, Vec<Meeting>>, choices: &[Choice]) -> Vec<String> {
+    let mut found = vec![];
+    for course in courses {
+        let open = choices.iter().filter(|c| c.course == *course && c.chosen.is_none());
+        let open: Vec<&str> = open.map(|c| c.kind.as_str()).collect();
+        if !all.contains_key(course) {
+            found.push(course.clone());
+        } else if !open.is_empty() {
+            found.push(format!("{course} {}", open.join("/")));
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

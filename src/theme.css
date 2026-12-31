@@ -5,6 +5,8 @@
 
 /* Stronger than what a narrow window says. */
 @custom-variant phone (&:is(.phone *));
+/* A small phone, or a small window. */
+@custom-variant low (@media (height < 740px));
 /* The keyboard is up. */
 @custom-variant short (@media (height < 480px));
 

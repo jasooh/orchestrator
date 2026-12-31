@@ -20,7 +20,13 @@ pub struct SourceState {
     pub site: String,
     /// When it was last read completely.
     pub checked: Option<DateTime<Utc>>,
+    /// When it was read completely for the first time.
+    #[serde(default)]
+    pub first: Option<DateTime<Utc>>,
     pub problem: Option<Problem>,
+    /// You never signed in there.
+    #[serde(default)]
+    pub left_out: bool,
     /// What it doesn't let students see.
     pub missing: Vec<Part>,
 }
@@ -36,17 +42,20 @@ fn site_of(part: Part) -> &'static str {
     }
 }
 
-/// Each site after a check. `whole` is whether it read every course.
+/// Each site after a check. `used` is which you use, as far as that is known,
+/// and `whole` whether it read every course.
 pub fn sources(
     before: &[SourceState],
     reports: &[CourseReport],
     problems: &[Trouble],
-    crowdmark: bool,
+    used: &BTreeMap<String, bool>,
     whole: bool,
     now: DateTime<Utc>,
 ) -> Vec<SourceState> {
-    let sites = [LEARN, "Outline", "Odyssey", "Crowdmark"];
-    let sites = sites.into_iter().filter(|s| crowdmark || *s != "Crowdmark");
+    let sites = [LEARN, "Outline", "Odyssey", "Crowdmark"].into_iter();
+    let uses = |site: &str| site == LEARN || used.get(site) == Some(&true);
+    // Crowdmark is read only once you signed in to it.
+    let sites = sites.filter(|s| *s != "Crowdmark" || uses(s));
     let all = || problems.iter().chain(reports.iter().flat_map(|r| &r.problems));
     sites
         .map(|site| {
@@ -57,17 +66,18 @@ pub fn sources(
             missing.dedup();
             let old = before.iter().find(|s| s.site == site);
             let fixed = old.is_none_or(|s| s.problem.is_some());
+            let read = (problem.is_none() && (whole || fixed)).then_some(now);
+            let (checked, first) = old.map_or((None, None), |s| (s.checked, s.first));
             SourceState {
                 site: site.into(),
-                checked: if problem.is_none() && (whole || fixed) {
-                    Some(now)
-                } else {
-                    old.and_then(|s| s.checked)
-                },
+                checked: read.or(checked),
+                first: first.or(read.filter(|_| checked.is_none())),
                 problem,
+                left_out: problem == Some(Problem::SignedOut) && checked.is_none() && !uses(site),
                 missing,
             }
         })
+        .filter(|s| !s.left_out || used.get(&s.site) != Some(&false))
         .collect()
 }
 
@@ -101,17 +111,17 @@ pub fn unlisted(
     gone.map(|m| id_of(&m.deadline)).collect()
 }
 
-/// The changes to tell of. `known` are the courses that had been read before,
+/// The changes to tell of. `known` is whether its course had been read before,
 /// since everything about another one is new.
 pub fn happened(
     news: &[News],
     entries: &[Entry],
     marks_before: &Grades,
     marks: &[Grade],
-    known: impl Fn(&str) -> bool,
+    known: impl Fn(&Entry) -> bool,
 ) -> Vec<Happened> {
     let changes = news.iter().filter_map(|n| {
-        let e = entries.iter().find(|e| e.id == n.id).filter(|e| known(&e.course))?;
+        let e = entries.iter().find(|e| e.id == n.id).filter(|e| known(e))?;
         let (was, now) = match n.kind {
             Kind::Two => (
                 e.two.first().map(|s| s.when.clone()),

@@ -10,7 +10,7 @@ import { Money } from "./screens/Money.tsx";
 import { Relationship } from "./screens/Relationship.tsx";
 import { School } from "./screens/School.tsx";
 import { Settings } from "./screens/Settings.tsx";
-import { Setup } from "./screens/Setup.tsx";
+import { Setup, type From } from "./screens/Setup.tsx";
 import { sync } from "./sync.ts";
 import { Today } from "./screens/Today.tsx";
 import { Provider } from "./state.tsx";
@@ -19,7 +19,7 @@ const screens = { today: Today, school: School, money: Money, calendar: Calendar
 
 const App = () => {
   const [saved, setSaved] = useState<Saved | null>(null);
-  const [setup, setSetup] = useState<"accounts" | "courses" | null>(null);
+  const [setup, setSetup] = useState<From | null>(null);
   const [wrong, setWrong] = useState("");
   const load = () =>
     api.saved().then(
@@ -53,7 +53,7 @@ const App = () => {
       />
     );
   return (
-    <Provider first={saved} setup={() => setSetup("courses")}>
+    <Provider first={saved} setup={(next) => setSetup(next ? "next" : "courses")}>
       {({ screen }, toast) => {
         const Shown = screens[screen];
         return (

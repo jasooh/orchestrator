@@ -174,6 +174,31 @@ for (const [width, height] of [
     assert.deepEqual(wrong, []);
   });
 
+test("a small window shows every spending button, and the names of classes", async () => {
+  for (const [width, height] of [
+    [1120, 700],
+    [1280, 760],
+    [1360, 850],
+  ]) {
+    const { page } = await bench.open({ width, height, now: "2027-02-05T08:00:00-05:00" });
+    const spending = page.getByRole("complementary").getByRole("region", { name: "Spending" });
+    await spending.getByRole("button").nth(1).waitFor();
+    const box = (await spending.boundingBox())!;
+    assert.ok(box.y + box.height <= height, `${width} × ${height}: spending ends ${box.y + box.height} px down`);
+    // Of the updates there are as many as fit.
+    assert.ok((await page.getByRole("complementary").getByRole("listitem").count()) >= 3);
+    const rest = page.locator("section").first().getByRole("listitem");
+    const names = await rest
+      .locator("span:nth-child(3)")
+      .evaluateAll((all) => all.map((e) => [e.textContent, e.scrollWidth <= e.clientWidth]));
+    assert.deepEqual(names, [
+      ["MATH 239 lecture", true],
+      ["STAT 231 lecture", true],
+      ["A3 due", true],
+    ]);
+  }
+});
+
 test("everything can be reached with the keyboard", async () => {
   const { page } = await bench.open({ width: 1120, height: 700 });
   for (const name of names) {

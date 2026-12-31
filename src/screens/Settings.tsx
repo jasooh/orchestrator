@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, siteNames, type Before, type Prefs, type Site } from "../api.ts";
+import { api, problems, siteNames, type Before, type Prefs, type Site } from "../api.ts";
 import { Button } from "../components/ui/button.tsx";
 import { Dialog } from "../components/ui/dialog.tsx";
 import { Slider } from "../components/ui/slider.tsx";
@@ -7,6 +7,8 @@ import { Switch } from "../components/ui/switch.tsx";
 import { clock, inWaterloo, since } from "../dates.ts";
 import { money } from "../money.ts";
 import { Select } from "../parts/fields.tsx";
+import { times } from "../parts/Sections.tsx";
+import { SignIn } from "../parts/SignIn.tsx";
 import { phone } from "../phone.ts";
 import { Figure, Screen } from "../parts/Shell.tsx";
 import { usePlanner } from "../state.tsx";
@@ -164,7 +166,10 @@ export const Settings = () => {
           </Clock>
           <Toggle name="Date changes" on={now.changes} turn={(changes) => put({ changes })} />
           <Toggle name="Sign-in expired" on={now.signed_out} turn={(signed_out) => put({ signed_out })} />
-          <div className="sticky -bottom-6 -mb-6 flex h-[69px] shrink-0 items-center gap-3 border-t border-ink bg-white">
+          <div
+            data-bar="low"
+            className="sticky -bottom-6 -mb-6 phone:-bottom-16 flex h-[69px] shrink-0 items-center gap-3 border-t border-ink bg-white"
+          >
             <span className="flex-1 text-mid">{changed ? `${changed} unsaved ${changed === 1 ? "change" : "changes"}` : "No changes"}</span>
             {changed > 0 && <Button onClick={() => setNow(base)}>Discard</Button>}
             <Button variant="solid" disabled={!changed} onClick={() => void save()}>
@@ -217,7 +222,7 @@ const Times = ({ name, value, evening, set }: TimesProps) => {
             </Button>
           )}
         </div>
-        <div className="mt-[7px] flex min-h-7 flex-wrap items-center gap-1.5">
+        <div className="mt-[7px] flex min-h-7 flex-wrap items-center gap-1.5 phone:pb-2.5">
           {at.map((i) => (
             <span key={i} className="flex h-7 items-center rounded bg-panel pl-[9px] text-[14px] font-semibold whitespace-nowrap">
               {stops[i][0]}
@@ -277,7 +282,6 @@ const Toggle = ({ name, on, turn }: { name: string; on: boolean; turn: (on: bool
 export const Sections = ({ heading = "Sections" }: { heading?: string }) => {
   const { saved, attempt } = usePlanner();
   if (!saved.sections.length) return null;
-  const days = ["", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   return (
     <section aria-label="Sections" className="mt-10 shrink-0 pb-4">
       <h2 className="head mb-2">{heading}</h2>
@@ -297,7 +301,7 @@ export const Sections = ({ heading = "Sections" }: { heading?: string }) => {
             <option value="">Choose</option>
             {s.sections.map(([name, meetings]) => (
               <option key={name} value={name}>
-                {name}: {meetings.map((m) => `${m.days.map((d) => days[d]).join(" ")} ${clock(m.from)}`).join(", ")}
+                {name}: {times(meetings)}
               </option>
             ))}
           </Select>
@@ -308,13 +312,15 @@ export const Sections = ({ heading = "Sections" }: { heading?: string }) => {
 };
 
 const Panel = ({ login, setLogin }: { login: boolean; setLogin: (on: boolean) => void }) => {
-  const { saved, now, signIn, signingIn, setup, attempt } = usePlanner();
+  const { saved, now, setup, attempt } = usePlanner();
   const [sure, setSure] = useState(false);
   const [pin, setPin] = useState(false);
   const [changing, setChanging] = useState(false);
   useEffect(() => void money.lock().then((l) => setPin(l.pin)), []);
-  const checked = saved.last_checked;
-  const next = checked && inWaterloo(new Date(Date.parse(checked) + 4 * 3600_000));
+  // That of the site that waits the longest.
+  const checked = saved.sources.flatMap((s) => s.checked ?? []).sort()[0];
+  const last = saved.last_checked;
+  const next = last && inWaterloo(new Date(Date.parse(last) + 4 * 3600_000));
   const sites: Site[] = ["LEARN", "Outline", "Odyssey", "Crowdmark"];
   return (
     <>
@@ -328,21 +334,18 @@ const Panel = ({ login, setLogin }: { login: boolean; setLogin: (on: boolean) =>
         {sites.map((site) => {
           const s = saved.sources.find((x) => x.site === site);
           const out = s?.problem === "SignedOut" || !s;
+          const state = s?.problem ? (
+            <span className="text-alert">{problems[s.problem]}</span>
+          ) : (
+            <span className="font-semibold">Connected</span>
+          );
           return (
             <div key={site} className="flex min-h-[46px] items-center border-t border-rule">
               <span className="flex-1 font-semibold">
                 {siteNames[site]}
-                {s && out && <span className="block text-[14px] font-normal text-alert">Expired</span>}
+                {s && out && !s.left_out && <span className="block text-[14px] font-normal text-alert">Expired</span>}
               </span>
-              {phone ? (
-                !out && <span className="font-semibold">Connected</span>
-              ) : out ? (
-                <Button variant="solid" size="small" className="my-1.5" disabled={!!signingIn} onClick={() => void signIn(site)}>
-                  Sign in
-                </Button>
-              ) : (
-                <span className="font-semibold">Connected</span>
-              )}
+              {phone ? !out && state : out ? <SignIn site={site} solid className="my-1.5" /> : state}
             </div>
           );
         })}
@@ -352,10 +355,10 @@ const Panel = ({ login, setLogin }: { login: boolean; setLogin: (on: boolean) =>
         <div className="flex min-h-[46px] items-center gap-4 border-t border-rule">
           <div className="min-w-0 flex-1 py-1.5">
             <span className="block font-semibold">{saved.semester?.name}</span>
-            <span className="block text-[14px] text-mid">{saved.courses.join(", ")}</span>
+            <span className="block text-[14px] text-mid">{saved.courses.join(", ") || "No courses"}</span>
           </div>
           {!phone && (
-            <button type="button" className="link reach" onClick={setup}>
+            <button type="button" className="link reach" onClick={() => setup(false)}>
               Change
             </button>
           )}

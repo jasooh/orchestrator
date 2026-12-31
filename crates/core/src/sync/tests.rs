@@ -3,6 +3,7 @@ use rusqlite::Connection;
 use serde_json::json;
 
 use super::*;
+use crate::alerts::Prefs;
 use crate::merge::{merge, testing::*};
 use crate::own::{About, Facts, Mine};
 use crate::store::{self, Key};
@@ -217,6 +218,37 @@ fn a_target_set_on_each_device_stays() {
     set(&a, r#"{"Y":70.0}"#);
     both(&a, &b, at(3));
     assert_eq!(store::setting(&b, "targets 1271").unwrap().unwrap(), r#"{"Y":70.0}"#);
+}
+
+#[test]
+fn what_is_switched_off_is_off_on_every_device() {
+    let (a, b) = (db(), db());
+    let set = |db: &Connection, prefs: &Prefs| {
+        store::set_setting(db, "alerts", &serde_json::to_string(prefs).unwrap()).unwrap();
+    };
+    let read =
+        |db: &Connection| -> Prefs { serde_json::from_str(&store::setting(db, "alerts").unwrap().unwrap()).unwrap() };
+    let on = Prefs::default();
+    let off = Prefs {
+        summary: None,
+        quiet: None,
+        ..on.clone()
+    };
+    set(&a, &off);
+    both(&a, &b, at(1));
+    assert_eq!(read(&b), off);
+    set(&b, &on);
+    both(&a, &b, at(2));
+    assert_eq!(read(&a), on);
+    set(&a, &off);
+    both(&a, &b, at(3));
+    assert_eq!(read(&b), off);
+    // An older version left it out here. That is no edit.
+    store::set_setting(&b, "alerts", r#"{"changes":true}"#).unwrap();
+    note_down(&b, at(4)).unwrap();
+    let sent = outgoing(&b, 0).unwrap();
+    note_down(&b, at(5)).unwrap();
+    assert_eq!(outgoing(&b, 0).unwrap(), sent);
 }
 
 #[test]

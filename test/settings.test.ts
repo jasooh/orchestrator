@@ -145,6 +145,23 @@ test("accounts, sections and deleting everything", async () => {
   assert.equal((await bench.call("saved")).semester, null);
 });
 
+test("only a site that was read is connected", async () => {
+  const down = { ...semester(), problems: [{ part: "Odyssey", problem: "Down" }] };
+  await bench.seed(semester(), down, down);
+  for (const phone of [false, true]) {
+    const { page } = await bench.open({ phone });
+    if (phone) await page.getByRole("button", { name: "Settings" }).click();
+    else await page.getByRole("navigation").getByRole("button", { name: "Settings" }).click();
+    const row = page.getByRole("region", { name: "Accounts" }).locator("div.border-t", { hasText: "Odyssey" });
+    await row.getByText("Site down").waitFor();
+    assert.equal(await row.getByText("Connected").count(), 0);
+    assert.equal(await page.getByRole("region", { name: "Accounts" }).getByText("Connected").count(), 3);
+    // That of the oldest one.
+    await page.locator("section", { hasText: "Last checked" }).last().getByText("Tue 2").waitFor();
+    await page.context().close();
+  }
+});
+
 test("changing courses", async () => {
   const { page } = await settings();
   await page.getByRole("button", { name: "Change" }).click();

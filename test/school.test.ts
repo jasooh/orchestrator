@@ -63,6 +63,27 @@ test("what needs a date", async () => {
   await needs.waitFor({ state: "detached" });
 });
 
+test("a question stays until it is answered, and one with a day comes first", async () => {
+  const sites = semester();
+  // The first was over before the app read any of it.
+  sites.lines = {
+    "PHYS 121": ["Lab 0 report is due January 15", "Reading log is due the week of February 22", "The test is on February 12"],
+  };
+  await bench.seed(sites);
+  const asked = async (now?: string) => {
+    const { page } = await bench.open({ now });
+    await page.getByRole("navigation").getByRole("button", { name: "School" }).click();
+    const rows = page.getByRole("region", { name: "Needs a date" }).locator("div.border-t p");
+    await rows.first().waitFor();
+    const all = await rows.allInnerTexts();
+    await page.context().close();
+    return all;
+  };
+  const all = ["The test is on February 12", "Reading log is due the week of February 22", "Early in the term, with your group"];
+  assert.deepEqual(await asked(), all);
+  assert.deepEqual(await asked("2027-03-10T12:00:00-05:00"), all);
+});
+
 test("two dates", async () => {
   const sites = semester();
   sites.items.push({ source: "Outline", course: "STAT 231", title: "Quiz 4", when: on("02-17") });
@@ -119,6 +140,58 @@ test("unreadable PDFs and updates", async () => {
   await updates.getByText("A3 moved to Fri 5").waitFor();
   await updates.getByRole("button", { name: "View A3" }).click();
   await page.getByRole("dialog", { name: "CS 241" }).waitFor();
+});
+
+test("what you deleted can be put back", async () => {
+  await bench.seed(semester());
+  const events = ["Volleyball 7 pm weekly", "Dentist Feb 2"].map((text) => ({ id: null, day: "2027-02-04", text }));
+  for (const event of events) await bench.call("set_event", event);
+  const saved = await bench.call("saved");
+  await bench.call("bench_now", "2027-02-04T19:20:00Z");
+  for (const e of saved.events) await bench.call("set_event", { id: e.id, day: e.day, text: "" });
+  const lab = saved.entries.find((e) => e.title === "Lab 2")!,
+    line = saved.entries.find((e) => e.need?.line)!;
+  for (const e of [lab, line]) await bench.call("change", { id: e.id, mark: e.mark, action: "delete" });
+  // Another check doesn't bring it back.
+  await bench.call("check", { missing: false, only: null });
+  for (const phone of [false, true]) {
+    const { page, wrong } = await bench.open({ phone });
+    await page.getByRole("navigation").getByRole("button", { name: "School" }).click();
+    const gone = page.getByRole("region", { name: "Deleted" });
+    // The dentist would be over.
+    await gone.getByRole("button", { name: "Deleted: 3" }).click();
+    const rows = gone.getByRole("listitem");
+    assert.deepEqual(
+      (await rows.allInnerTexts()).map((t) => t.split("\n").filter(Boolean).join(" | ")),
+      [
+        "Lab 2 | PHYS 121, Tue 9, 5:00 pm | Put back",
+        "Reading log is due the week of February 22 | PHYS 121 | Put back",
+        "Volleyball 7 pm weekly | Event | Put back",
+      ],
+    );
+    if (!phone) {
+      await page.context().close();
+      continue;
+    }
+    const back = (name: string) => gone.getByRole("button", { name: `Put back ${name}` });
+    await back("Lab 2").click();
+    await page.getByRole("status").getByText("Lab 2 put back").waitFor();
+    await gone.getByRole("button", { name: "Deleted: 2" }).waitFor();
+    await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+    await gone.getByRole("button", { name: "Deleted: 3" }).waitFor();
+    await back("Lab 2").click();
+    await back("Volleyball 7 pm weekly").click();
+    await page.getByRole("status").getByText("Volleyball 7 pm weekly put back").waitFor();
+    await back("Reading log is due the week of February 22").click();
+    await gone.waitFor({ state: "detached" });
+    const now = await bench.call("saved");
+    assert.equal(now.entries.filter((e) => e.gone).length, 0);
+    assert.deepEqual(
+      now.events.map((e) => e.text),
+      ["Volleyball 7 pm weekly"],
+    );
+    assert.deepEqual(wrong, []);
+  }
 });
 
 test("refreshing", async () => {

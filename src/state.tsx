@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, siteNames, why, type Action, type Day, type Entry, type New, type Saved, type Site, type Term } from "./api.ts";
+import { api, siteNames, why, type Action, type Day, type Entry, type New, type Saved, type Site } from "./api.ts";
 import { inWaterloo, type When } from "./dates.ts";
+import { sync, type State } from "./sync.ts";
 
 export type Screen = "today" | "school" | "money" | "calendar" | "relationship" | "settings";
 type Toast = { text: string; undo?: () => Promise<Saved>; bad?: boolean };
@@ -11,8 +12,10 @@ type Planner = {
   setSaved: (s: Saved) => void;
   now: { day: string; time: string };
   screen: Screen;
-  /** Opens a screen, unless what is on this one has to be saved first. */
-  go: (to: Screen) => void;
+  /** Opens a screen, unless what is on this one has to be saved first. The
+   * Calendar opens on the day that is asked for, School at the part. */
+  go: (to: Screen, at?: string | null) => void;
+  at: string | null;
   /** Asked before leaving a screen. `false` stays. */
   guard: (ask: ((then: () => void) => boolean) | null) => void;
   /** The entry that is open for editing. */
@@ -28,10 +31,10 @@ type Planner = {
   check: () => Promise<void>;
   signIn: (site: Site) => Promise<void>;
   signingIn: Site | null;
-  /** The next term, once LEARN has it or this one is over. */
-  nextTerm: string | null;
-  /** Opens the semester and course choice. */
-  setup: () => void;
+  /** Where you signed in since the last check. */
+  signedIn: Site[];
+  /** Opens the choice of term and courses, at the next term if asked to. */
+  setup: (next: boolean) => void;
 };
 
 const Context = createContext<Planner | null>(null);
@@ -45,18 +48,18 @@ export function Provider({
   children,
 }: {
   first: Saved;
-  setup: () => void;
+  setup: (next: boolean) => void;
   children: (p: Planner, toast: ReactNode) => ReactNode;
 }) {
   const [saved, setSaved] = useState(first);
   const [now, setNow] = useState(clockNow);
-  const [screen, setScreen] = useState<Screen>("today");
+  const [{ screen, at }, setScreen] = useState<{ screen: Screen; at: string | null }>({ screen: "today", at: null });
   const [editing, setEditing] = useState<Planner["editing"]>(null);
   const edit: Planner["edit"] = (id, when) => setEditing(id === null ? null : { id, when });
   const [toast, say] = useState<Toast | null>(null);
   const [checking, setChecking] = useState<Checking | null>(null);
-  const [newer, setNewer] = useState<Term | null>(null);
   const [signingIn, setSigningIn] = useState<Site | null>(null);
+  const [signedIn, setSignedIn] = useState<Site[]>([]);
   const ask = useRef<((then: () => void) => boolean) | null>(null);
   const guard = useCallback((f: typeof ask.current) => void (ask.current = f), []);
 
@@ -117,30 +120,35 @@ export function Provider({
     };
   }, [toast]);
 
+  const checks = useRef(0);
   const check = async () => {
-    if (checking) return;
+    const mine = ++checks.current;
     setChecking({ all: [], read: [] });
     try {
-      const { saved, newer } = await api.check(false);
-      setSaved(saved);
-      setNewer(newer);
+      setSaved((await api.check(false)).saved);
     } catch (e) {
+      // Another check goes on instead.
+      if (mine !== checks.current) return;
+      // So does one after the sign-in that ended this one.
+      if ((e as { reason?: string })?.reason === "Stopped") return setChecking(null);
       say({ text: why(e), bad: true });
       await api.saved().then(setSaved, () => {});
-    } finally {
-      setChecking(null);
     }
+    setChecking(null);
+    setSignedIn([]);
   };
   const signIn = async (site: Site) => {
     if (signingIn) return;
     setSigningIn(site);
+    const ended = !!checking;
     let done = false;
     await attempt(async () => {
       done = await api.signIn(site);
       if (done && site === "Crowdmark") await api.crowdmark(true);
     });
     setSigningIn(null);
-    if (done) await check();
+    if (done) setSignedIn((s) => [...s, site]);
+    if (done || ended) await check();
   };
 
   const planner: Planner = {
@@ -148,11 +156,12 @@ export function Provider({
     setSaved,
     now,
     screen,
-    go: (to) => {
+    at,
+    go: (to, at = null) => {
       const leave = () => {
         ask.current = null;
         edit(null);
-        setScreen(to);
+        setScreen({ screen: to, at });
       };
       if (to === screen || !ask.current || ask.current(leave)) leave();
     },
@@ -177,13 +186,13 @@ export function Provider({
     check,
     signIn,
     signingIn,
-    nextTerm: newer?.name ?? (saved.span && now.day > saved.span.last ? "New term" : null),
+    signedIn,
     setup,
   };
   const shown = (
     <div
       role="status"
-      className="fixed bottom-6 left-32 z-40 phone:inset-x-4 phone:bottom-[80px] phone:in-[body:has([data-bar=low])]:bottom-[152px] phone:in-[body:has([data-bar=tall])]:bottom-[214px]"
+      className="fixed bottom-6 left-32 z-40 phone:inset-x-4 phone:bottom-[80px] phone:in-[body:has([data-bar=low])]:bottom-[152px] phone:in-[body:has([data-bar=tall])]:bottom-[214px] phone:low:in-[body:has([data-bar=tall])]:bottom-[152px]"
     >
       {signingIn && !toast ? (
         <Bubble text={`${siteNames[signingIn]} sign-in open`} button="Cancel" press={() => void api.cancelSignIn()} />
@@ -207,6 +216,37 @@ const Bubble = ({ text, bad, button, press }: { text: string; bad?: boolean; but
     )}
   </div>
 );
+
+/** How sync goes on this device. `null` until that is known. */
+export function useSync(): State | null {
+  const { saved } = usePlanner();
+  const [state, setState] = useState<State | null>(null);
+  useEffect(() => {
+    let current = true;
+    const look = () => void sync.state().then((s) => current && setState(s));
+    look();
+    const stop = sync.onSynced(look);
+    return () => {
+      current = false;
+      void stop.then((f) => f());
+    };
+  }, [saved]);
+  return state;
+}
+
+/** Whether the system shows no alerts, which only a phone can tell. Asked again
+ * when you come back from its settings. */
+export function useRefused(): boolean {
+  const { now } = usePlanner();
+  const [refused, setRefused] = useState(false);
+  useEffect(() => {
+    const look = () => void api.options().then((o) => setRefused(o.refused));
+    look();
+    addEventListener("focus", look);
+    return () => removeEventListener("focus", look);
+  }, [now.time]);
+  return refused;
+}
 
 /** What is on each day, kept up with every change. */
 export function useDays(from: string, to: string): Day[] | null {

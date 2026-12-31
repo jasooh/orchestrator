@@ -66,12 +66,12 @@ class MainActivity : TauriActivity() {
 
   override fun onResume() {
     super.onResume()
-    Native.seen(true)
+    Native.seen(true, Alerts.allowed(this))
     clock.post(look)
   }
 
   override fun onPause() {
-    Native.seen(false)
+    Native.seen(false, Alerts.allowed(this))
     clock.removeCallbacks(look)
     super.onPause()
   }

@@ -44,7 +44,15 @@ export type Part =
   | "Announcements"
   | "Files";
 export type Site = "LEARN" | "Outline" | "Odyssey" | "Crowdmark";
-export type Source = { site: Site; checked: string | null; problem: Problem | null; missing: Part[] };
+export type Source = {
+  site: Site;
+  checked: string | null;
+  first: string | null;
+  problem: Problem | null;
+  /** You never signed in there. */
+  left_out: boolean;
+  missing: Part[];
+};
 export type Update = {
   id: number;
   at: string;
@@ -65,8 +73,16 @@ export type Saved = {
   semester: Term | null;
   span: { first: string; last: string } | null;
   courses: string[];
+  /** You said that the term has none. */
+  no_courses: boolean;
+  /** A later one that a site has courses of. */
+  newer: Term | null;
   entries: Entry[];
+  /** Your classes, each with the first and last day of every stretch. */
+  lessons: { course: string; dates: [string, string][] }[];
   sections: Sections[];
+  /** What has no class times yet, such as "CS 136" or "CS 136 LEC/TUT". */
+  untimed: string[];
   last_checked: string | null;
   crowdmark: boolean | null;
   unread: string[];
@@ -75,7 +91,9 @@ export type Saved = {
   grades: Grade[];
   standings: Record<string, Aim>;
   unreadable: [string, string][];
-  events: { id: number; text: string; day: string; skips: string[] }[];
+  events: Event[];
+  /** Those you deleted, with the last day they were for. */
+  gone_events: { event: Event; last: string | null }[];
   watch: Line[];
   dates: Line[];
 };
@@ -91,7 +109,7 @@ export type Dated = {
   remind: boolean;
 };
 export type DayItem = {
-  kind: "class" | "due" | "exam" | "event" | "date" | "money" | "free";
+  kind: "class" | "due" | "exam" | "event" | "date" | "money" | "maybe" | "free";
   start: string | null;
   end: string | null;
   title: string;
@@ -99,13 +117,24 @@ export type DayItem = {
   place: string | null;
   id: string | null;
   done: boolean;
-  weekly: boolean;
+  /** Such as "Weekly", if it comes again. */
+  often: string | null;
 };
 export type Day = { day: string; items: DayItem[] };
 export type Done = { saved: Saved; id: string | null; undo: { id: number; rev: number } };
-export type Checked = { name: string; first: boolean; newer: Term | null; saved: Saved };
+type Event = { id: number; text: string; day: string; skips: string[] };
+/** What became of a line on the calendar. Without `when` it is gone. */
+export type Wrote = {
+  saved: Saved;
+  title: string;
+  when: When | null;
+  /** Such as "weekly until Apr 2". */
+  often: string | null;
+  undo: { events: [number, Event | null][]; items: Done["undo"][] };
+};
+export type Checked = { name: string; first: boolean; saved: Saved };
 export type Course = { id: string; code: string; name: string; checked: boolean };
-export type Semesters = { semesters: { term: Term; courses: Course[] }[]; suggested: Term; other: Course[] };
+export type Semesters = { semesters: { term: Term; none: boolean; courses: Course[] }[]; suggested: Term; other: Course[] };
 export type Progress =
   { step: "listed"; courses: string[] } | { step: "course"; report: { course: string } } | { step: "rest"; part: Part; ok: boolean };
 export type Before = "evening" | { minutes: number };
@@ -150,11 +179,18 @@ export const api = {
   crowdmark: (include: boolean) => invoke("include_crowdmark", { include }),
   knownSemesters: () => invoke<Semesters | null>("known_semesters"),
   semesters: (replace: boolean) => invoke<Semesters>("semesters", { replace }),
-  choose: (term: string, courses: Record<string, boolean>) => invoke<Saved>("choose_semester", { term, courses }),
+  choose: (term: string, courses: Record<string, boolean>, none: boolean) => invoke<Saved>("choose_semester", { term, courses, none }),
+  /** Chooses a term if there is none yet, without its courses. */
+  skipSetup: (term: string | null) => invoke<Saved>("skip_setup", { term }),
+  /** Says whether it opens at login now. */
+  finishSetup: () => invoke<boolean>("finish_setup"),
+  leaveOut: (site: Site, out: boolean) => invoke<Saved>("leave_out_site", { site, out }),
   check: (missing: boolean) => invoke<Checked>("check", { missing, only: null }),
   days: (from: string, to: string) => invoke<Day[]>("days", { from, to }),
-  event: (id: number | null, day: string, text: string) => invoke<Saved>("set_event", { id, day, text }),
+  event: (id: number | null, day: string, text: string) => invoke<Wrote>("set_event", { id, day, text }),
   skip: (id: number, day: string, skip: boolean) => invoke<Saved>("skip_event", { id, day, skip }),
+  moveEvent: (id: number, day: string, to: string) => invoke<Wrote>("move_event", { id, day, to }),
+  undoEvent: (before: Wrote["undo"]) => invoke<Saved>("undo_event", { before }),
   dates: (today: string) => invoke<Dated[]>("dates", { today }),
   line: (kind: "watch" | "date", id: number | null, text: string, today: string) => invoke<Saved>("write_line", { kind, id, text, today }),
   remind: (id: number, on: boolean) => invoke<Saved>("remind", { id, on }),
@@ -162,7 +198,7 @@ export const api = {
   oldNotes: () => invoke<{ at: string; text: string }[]>("note_versions"),
   setNote: (text: string) => invoke("set_note", { text }),
   target: (course: string, percent: number) => invoke<Saved>("target", { course, percent }),
-  options: () => invoke<{ alerts: Prefs; open_at_login: boolean }>("options"),
+  options: () => invoke<{ alerts: Prefs; open_at_login: boolean; refused: boolean }>("options"),
   setAlerts: (alerts: Prefs) => invoke("set_alerts", { alerts }),
   openAtLogin: (on: boolean) => invoke("open_at_login", { on }),
   forget: () => invoke("forget_everything"),
@@ -211,7 +247,7 @@ export function why(error: unknown): string {
     case "NoSemester":
       return "No semester chosen";
     default:
-      return "Couldn't be saved";
+      return "Didn't work";
   }
 }
 export const problems: Record<Problem, string> = {

@@ -94,7 +94,8 @@ type Props = {
 export const Screen = ({ title, actions, panel, nav = true, children, below = panel, bar, close }: Props) =>
   phone ? (
     <div className="flex h-full flex-col">
-      <main className="flex min-h-0 flex-1 flex-col scrolls px-5 pt-3 pb-6">
+      {/* The last row can be moved above a message. */}
+      <main className="flex min-h-0 flex-1 flex-col scrolls px-5 pt-3 pb-16">
         <div className="mb-3 flex h-11 shrink-0 items-center justify-between gap-3">
           <h1 className="truncate font-head text-[19px] leading-[1.2] font-bold tracking-[-0.03em] uppercase">{title}</h1>
           <div className="flex shrink-0 items-center gap-1">
@@ -163,7 +164,7 @@ export const SlantBar = ({ big, children, action, press }: { big: ReactNode; chi
 
 /** The large figure at the top of the panel, always as high. */
 export const Figure = ({ label, big, children }: { label: string; big: ReactNode; children?: ReactNode }) => (
-  <section className="min-h-[200px] phone:mb-6 phone:min-h-0">
+  <section className="min-h-[200px] low:min-h-[184px] phone:mb-6 phone:min-h-0">
     <h2 className="head">{label}</h2>
     <div className="big mt-[7px] text-[84px] whitespace-nowrap phone:text-[60px]">{big}</div>
     <div className="mt-3.5 leading-[1.45]">{children}</div>
@@ -177,10 +178,11 @@ export const Heading = ({ children, side, className = "" }: { children: ReactNod
   </div>
 );
 
-export const ToCalendar = () => {
+/** On the day of what stands below it. */
+export const ToCalendar = ({ day }: { day?: string | null }) => {
   const { go } = usePlanner();
   return (
-    <button type="button" className="link reach text-[14px]" onClick={() => go("calendar")}>
+    <button type="button" className="link reach text-[14px]" onClick={() => go("calendar", day)}>
       Calendar
     </button>
   );

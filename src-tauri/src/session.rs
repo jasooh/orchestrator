@@ -29,6 +29,20 @@ pub enum Problem {
     Blocked,
 }
 
+impl Problem {
+    /// As the screens put it, in `api.ts`.
+    pub fn words(self) -> &'static str {
+        match self {
+            Problem::SignedOut => "Signed out",
+            Problem::Offline => "No connection",
+            Problem::Down => "Site down",
+            Problem::Refused => "Not available",
+            Problem::Unreadable => "Couldn't be read",
+            Problem::Blocked => "Blocked by the site",
+        }
+    }
+}
+
 /// The student whose session this is.
 #[derive(Debug, Clone, PartialEq)]
 pub struct User {

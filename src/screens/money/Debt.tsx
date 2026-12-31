@@ -246,10 +246,10 @@ const Pay = ({ name, cents, least, most: can, chosen, save }: PayProps) => {
   const say = (n: number) => `${about(Math.max(n, least))} a month`;
   return (
     <div>
-      <div className="flex items-baseline gap-3">
+      <div className="flex items-baseline gap-3 phone:mb-2">
         <span className="flex-1">{name}</span>
         {chosen ? (
-          <button type="button" className="link reach text-[14px]" aria-label={`${name}: Automatic`} onClick={() => save(null)}>
+          <button type="button" className="link reach z-10 text-[14px]" aria-label={`${name}: Automatic`} onClick={() => save(null)}>
             Automatic
           </button>
         ) : (

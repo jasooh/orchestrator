@@ -21,7 +21,8 @@ const Form = ({ close }: { close: () => void }) => {
   const { saved, add, now } = usePlanner();
   const [title, setTitle] = useState("");
   const [course, setCourse] = useState(OTHER);
-  const [day, setDay] = useState(now.day);
+  const first = saved.span?.first;
+  const [day, setDay] = useState(first && first > now.day ? first : now.day);
   const [time, setTime] = useState("");
   return (
     <form
@@ -46,7 +47,7 @@ const Form = ({ close }: { close: () => void }) => {
           </Field>
         </div>
         <Field label="Date">
-          <Input type="date" value={day} min={saved.span?.first} max={saved.span?.last} onChange={(e) => setDay(e.target.value)} />
+          <Input type="date" value={day} min={first} max={saved.span?.last} onChange={(e) => setDay(e.target.value)} />
         </Field>
         <Field label="Time">
           <Input type="time" value={time} onChange={(e) => setTime(e.target.value)} />

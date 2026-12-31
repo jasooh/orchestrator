@@ -64,7 +64,7 @@ const NextBar = () => {
   const { go } = usePlanner();
   const { next, big } = useDates();
   return (
-    <SlantBar big={big} action="Calendar" press={() => go("calendar")}>
+    <SlantBar big={big} action="Calendar" press={() => go("calendar", next?.next)}>
       <strong className="line-clamp-2 font-semibold">{next ? next.title : "Dates"}</strong>
     </SlantBar>
   );
@@ -84,7 +84,7 @@ const Panel = () => {
         </section>
       )}
       <section aria-label="Dates">
-        <Heading className="mb-2" side={<ToCalendar />}>
+        <Heading className="mb-2" side={<ToCalendar day={next?.next} />}>
           Dates
         </Heading>
         {dates.map((d) => (

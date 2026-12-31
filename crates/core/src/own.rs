@@ -57,6 +57,17 @@ impl At {
         day_of(self.due_at)
     }
 
+    /// As you see it: what is due on Friday at 12:00 am is due on Thursday
+    /// night. A test does start then, and so does what has an end.
+    fn seen(self, test: bool) -> At {
+        let midnight = self.due_at.with_timezone(&Toronto).time() == NaiveTime::MIN;
+        let night = midnight && !self.all_day && self.ends_at.is_none() && !test;
+        At {
+            due_at: self.due_at - TimeDelta::minutes(i64::from(night)),
+            ..self
+        }
+    }
+
     /// The same clock times on another day, also when the clocks have changed
     /// in between.
     fn on(&self, day: NaiveDate) -> Option<At> {
@@ -106,7 +117,7 @@ impl At {
     }
 
     fn agrees(&self, said: &SourceDate) -> bool {
-        agree(
+        same_date(
             &SourceDate {
                 source: said.source,
                 due_at: self.due_at,
@@ -115,6 +126,16 @@ impl At {
             said,
         )
     }
+}
+
+/// Whether two dates are the same to you: Friday at 12:00 am is Thursday at
+/// 11:59 pm, and goes with either day.
+fn same_date(a: &SourceDate, b: &SourceDate) -> bool {
+    let seen = |d: &SourceDate| SourceDate {
+        due_at: at_of(None, d).due_at,
+        ..d.clone()
+    };
+    agree(a, b) || agree(&seen(a), &seen(b))
 }
 
 /// What a change is about.
@@ -355,7 +376,7 @@ impl Entry {
 fn different(dates: &[SourceDate]) -> Vec<SourceDate> {
     let mut found: Vec<SourceDate> = vec![];
     for d in dates {
-        match found.iter_mut().find(|f| agree(f, d)) {
+        match found.iter_mut().find(|f| same_date(f, d)) {
             Some(f) if f.all_day && !d.all_day => *f = d.clone(),
             Some(_) => {}
             None => found.push(d.clone()),
@@ -369,8 +390,9 @@ fn different(dates: &[SourceDate]) -> Vec<SourceDate> {
 /// "Monday", that is news, even if another said "Monday" all along.
 fn unseen(dates: &[SourceDate], seen: &[SourceDate], yours: &At) -> Vec<SourceDate> {
     // "Friday" was not yet the whole story if it now says "Friday at 5".
-    let known =
-        |s: &SourceDate, d: &SourceDate| agree(s, d) && !(s.all_day && !d.all_day && day_of(d.due_at) == yours.day());
+    let known = |s: &SourceDate, d: &SourceDate| {
+        same_date(s, d) && !(s.all_day && !d.all_day && day_of(d.due_at) == yours.day())
+    };
     let new = |d: &&SourceDate| match seen.iter().find(|s| s.source == d.source) {
         Some(before) => !known(before, d),
         None => !seen.iter().any(|s| known(s, d)),
@@ -379,7 +401,8 @@ fn unseen(dates: &[SourceDate], seen: &[SourceDate], yours: &At) -> Vec<SourceDa
     different(&new)
 }
 
-/// A site's date, with the end if it is a test that ends that day.
+/// A site's date as you see it, with the end if it is a test that ends that
+/// day.
 fn at_of(m: Option<&Merged>, d: &SourceDate) -> At {
     let ends_at = m.and_then(|m| m.deadline.sitting.as_ref()?.ends_at);
     let ends_at = ends_at.filter(|e| !d.all_day && *e > d.due_at && day_of(*e) == day_of(d.due_at));
@@ -387,6 +410,15 @@ fn at_of(m: Option<&Merged>, d: &SourceDate) -> At {
         due_at: d.due_at,
         all_day: d.all_day,
         ends_at,
+    }
+    .seen(m.is_some_and(is_test))
+}
+
+/// What a site says, as it is shown and picked: only when it begins.
+fn shown(m: Option<&Merged>, d: &SourceDate) -> When {
+    When {
+        until: None,
+        ..at_of(m, d).show()
     }
 }
 
@@ -408,6 +440,7 @@ struct Dates {
 
 fn dates(m: Option<&Merged>, mine: Option<&Mine>) -> Dates {
     let said: &[SourceDate] = m.map_or(&[], |m| &m.dates);
+    let test = m.map_or_else(|| mine.is_some_and(|r| r.facts.test), is_test);
     let at = |d: &SourceDate| at_of(m, d);
     let sites = different(said);
     let published = sites.iter().min_by_key(|d| d.due_at).map(at);
@@ -427,10 +460,11 @@ fn dates(m: Option<&Merged>, mine: Option<&Mine>) -> Dates {
     };
 
     let own = mine.filter(|r| !r.is_item()).and_then(|r| r.facts.at);
+    let own = own.map(|a| a.seen(test));
     let date = mine.and_then(|r| r.date.as_ref());
     let ext = mine.and_then(|r| r.ext.as_ref());
-    let base = date.map(|d| complete(d.at, &d.seen)).or(own).or(published);
-    let now = ext.map(|e| complete(e.at, &e.seen)).or(base);
+    let base = date.map(|d| complete(d.at.seen(test), &d.seen)).or(own).or(published);
+    let now = ext.map(|e| complete(e.at.seen(test), &e.seen)).or(base);
     let clash = match (ext, date) {
         (Some(e), _) => unseen(said, &e.seen, &now.unwrap_or(e.at)),
         (None, Some(d)) => unseen(said, &d.seen, &now.unwrap_or(d.at)),
@@ -528,12 +562,7 @@ fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
 
     let said = |d: &SourceDate| Said {
         from: d.source.site().into(),
-        when: At {
-            due_at: d.due_at,
-            all_day: d.all_day,
-            ends_at: None,
-        }
-        .show(),
+        when: shown(m, d),
     };
     let clash: Vec<Said> = d.clash.iter().map(said).collect();
     let two: Vec<Said> = if d.sites.len() > 1 {
@@ -571,7 +600,9 @@ fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
         .collect();
 
     let when = d.now.map(|a| a.show());
-    let ext = mine.and_then(|r| r.ext.as_ref()).map(|e| e.from.show());
+    let ext = mine
+        .and_then(|r| r.ext.as_ref())
+        .map(|e| e.from.seen(published.test).show());
     let ask = d.ask.map(|a| a.show());
     let need = when.is_none().then(|| {
         let text = deadline.and_then(|d| d.date_text.as_deref());
@@ -621,6 +652,7 @@ fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
                 all_day: false,
                 ends_at: None,
             }
+            .seen(false)
             .show()
         }),
         need,
@@ -691,7 +723,7 @@ pub fn view(saved: &[Merged], mine: &[Mine], lines: &Lines, term: Term) -> Vec<E
         // answered then.
         let same = |e: &Entry| {
             let same_name = merge::key_of(&e.course, &e.title) == merge::key_of(&r.course, &r.facts.title);
-            let same_day = e.when.as_ref().map(|w| w.day) == r.facts.at.map(|a| a.day());
+            let same_day = e.when.as_ref().map(|w| w.day) == r.facts.at.map(|a| a.seen(r.facts.test).day());
             e.record.is_none()
                 && !e.sources.is_empty()
                 && e.course == r.course
@@ -908,7 +940,7 @@ pub fn change(
     match action {
         Action::Write { what, value } => write(&mut r, m, *what, value)?,
         Action::Date { when, settle, .. } => {
-            let at = At::read(when, term).ok_or(Refused::BadDate)?;
+            let at = At::read(when, term).ok_or(Refused::BadDate)?.seen(e.test);
             r.later = None;
             match (&r.ext, d.base) {
                 // Back on the day it was due: no longer an extension.
@@ -988,18 +1020,11 @@ pub fn change(
             keep(&mut r, m, &d, said);
         }
         Action::Use(when) => {
-            let picked = d.clash.iter().chain(&d.sites).find(|s| {
-                At {
-                    due_at: s.due_at,
-                    all_day: s.all_day,
-                    ends_at: None,
-                }
-                .show()
-                    == When {
-                        until: None,
-                        ..when.clone()
-                    }
-            });
+            let when = When {
+                until: None,
+                ..when.clone()
+            };
+            let picked = d.clash.iter().chain(&d.sites).find(|s| shown(m, s) == when);
             let picked = picked.ok_or(Refused::Changed)?;
             let at = at_of(m, picked);
             r.ext = None;
@@ -1219,8 +1244,10 @@ pub fn follow(before: &[Merged], saved: &[Merged], mine: &mut [Mine]) {
         if added {
             // What you wrote yourself has been published, for the same day. On
             // another day it may be something else, so both stay.
-            let Some(at) = r.facts.at else { continue };
-            if !m.dates.iter().any(|d| day_of(d.due_at) == at.day()) {
+            let Some(at) = r.facts.at.map(|a| a.seen(r.facts.test)) else {
+                continue;
+            };
+            if !m.dates.iter().any(|d| at_of(Some(m), d).day() == at.day()) {
                 continue;
             }
             let published = facts(m);
