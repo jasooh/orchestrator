@@ -114,10 +114,11 @@ pub fn reconcile(saved: &[Merged], fresh: &[Merged]) -> Vec<Update> {
             continue;
         }
         let f = fresh.iter().position(|m| key(&m.deadline) == k).unwrap();
+        // The outline's IDs are its names, so there it is only written in another way.
         let shares_source = fresh[f]
             .sources
             .iter()
-            .any(|(a, _)| saved[i].sources.iter().any(|(b, _)| a == b));
+            .any(|(a, _)| *a != Source::Outline && saved[i].sources.iter().any(|(b, _)| a == b));
         if before[f].is_empty() && !shares_source {
             before[f].push(i);
         }

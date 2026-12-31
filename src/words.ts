@@ -75,6 +75,9 @@ export const changes = (e: Entry, now: Now) => !!e.when && !twoDates(e, now) && 
 export const doubt = (e: Entry, now: Now) =>
   !e.when ? "" : told(e, now).some((t) => t.cancelled) ? "Cancelled?" : twoDates(e, now) ? "Two dates" : changes(e, now) ? "Changed?" : "";
 
+/** For what its site has dropped. */
+export const NOT_LISTED = "Not listed";
+
 export type Choice = { from: string; text: string; action: Action };
 /** The dates to choose between. */
 export const choices = (e: Entry, now: Now): Choice[] => {

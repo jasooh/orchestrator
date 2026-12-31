@@ -654,10 +654,6 @@ mod random {
                     .filter(|((_, s), _)| Some(*s) != failed)
                     .map(|(k, v)| (*k, v.clone()))
                     .collect();
-                // An outline is one page, so what it no longer has is gone.
-                if failed != Some(1) {
-                    got.retain(|(_, s), _| *s != 1);
-                }
                 got.extend(fresh.clone());
                 let after = entries(&mut bench);
                 for (t, title) in TITLES.iter().enumerate() {
@@ -670,6 +666,19 @@ mod random {
                             brief(&now)
                         )
                     };
+                    // Nothing disappears without a word.
+                    let was = of(&before, title);
+                    assert!(was.is_empty() || !now.is_empty(), "{}", say("it is gone"));
+                    let left = |e: &&Value| e["unlisted"] == true && e["done"] == false;
+                    if was.iter().any(|e| e["unlisted"] == false) && now.iter().all(left) {
+                        let updates = checked["checked"]["saved"]["updates"].as_array().unwrap();
+                        let gone = |u: &Value| u["title"] == *title && u["detail"] == "Not listed";
+                        assert!(
+                            updates.iter().any(gone),
+                            "{}",
+                            say("its site dropped it, and nothing says so")
+                        );
+                    }
                     // Whatever is another date than before is told.
                     for e in &now {
                         let was = of(&before, title);

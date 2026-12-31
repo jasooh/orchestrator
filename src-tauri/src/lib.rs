@@ -1034,19 +1034,29 @@ fn keep(
 
         let fresh = merge::merge(result.deadlines, result.outlines);
         store::save(db, &code, &fresh)?;
-        let with_outline = result.courses.iter().filter(|c| {
-            matches!(c.outline, OutlineState::Read { .. }) && !c.problems.iter().any(|t| t.part == Part::Outline)
+        let reports_before: Vec<CourseReport> = json_setting(db, &of(term, REPORTS))?;
+        let with_outline = || {
+            result.courses.iter().filter(|c| {
+                matches!(c.outline, OutlineState::Read { .. } | OutlineState::NoDates)
+                    && !c.problems.iter().any(|t| t.part == Part::Outline)
+            })
+        };
+        let other = with_outline().filter(|c| {
+            let was = reports_before.iter().find(|b| b.course == c.course);
+            was.is_some_and(|b| b.yours.is_some() && b.yours != c.yours)
         });
-        let with_outline: Vec<&str> = with_outline.map(|c| c.course.as_str()).collect();
-        store::forget_gone(db, &code, &with_outline, &fresh)?;
+        let other: Vec<&str> = other.map(|c| c.course.as_str()).collect();
+        store::forget_gone(db, &code, &other, &fresh)?;
         store::follow(db, &code, &before.items, &store::load(db, &code)?)?;
         save_lines(db, term, &result.courses)?;
         let items = store::load(db, &code)?;
+        let with_outline: Vec<&str> = with_outline().map(|c| c.course.as_str()).collect();
         let gone = found::unlisted(
-            before.unlisted.clone(),
+            &before.unlisted,
             &items,
             &fresh,
             &complete,
+            &with_outline,
             &result.problems,
             now,
         );
@@ -1065,7 +1075,6 @@ fn keep(
         let mut meetings: BTreeMap<String, Vec<Meeting>> = json_setting(db, &of(term, MEETINGS))?;
         meetings.extend(result.meetings);
         set_json(db, &of(term, MEETINGS), &meetings)?;
-        let reports_before: Vec<CourseReport> = json_setting(db, &of(term, REPORTS))?;
         let mut reports = if whole { vec![] } else { reports_before.clone() };
         reports.retain(|r| !result.courses.iter().any(|c| c.course == r.course));
         reports.extend(result.courses.iter().cloned());
@@ -1091,7 +1100,8 @@ fn keep(
         let saved = read_saved(db)?;
         let mut news = own::news(&before.entries(), &Shelf::read(db, term)?.entries());
         news.retain(|n| saved.entries.iter().any(|e| e.id == n.id));
-        let told = found::happened(&news, &saved.entries, &marks_before, &saved.grades, had);
+        let mut told = found::happened(&news, &saved.entries, &marks_before, &saved.grades, had);
+        told.extend(found::left(&before.unlisted, &saved.entries));
         updates::add(db, &code, now, &told)?;
         save_agreed(db, term)?;
         let saved = read_saved(db)?;
@@ -2340,6 +2350,125 @@ mod tests {
         assert_eq!(unlisted(&db), ["A3"], "what is over leaves by itself");
         check_at(&db, "03", result(vec![learn("1", "A3", FEB5_LATE)]));
         assert_eq!(unlisted(&db), Vec::<String>::new());
+    }
+
+    /// A check of CS 136 whose outline has these, with a day of February each.
+    fn outlined_at(db: &Connection, day: &str, state: OutlineState, items: &[(&str, &str)]) -> Saved {
+        let items = items.iter().map(|(title, day)| {
+            let at = format!("2027-02-{day}T05:00:00Z");
+            merge::testing::outline(&format!("1271/{title}"), title, Some(&at))
+        });
+        let found = Check {
+            outlines: items.collect(),
+            courses: vec![report("CS 136", state, &[])],
+            ..result(vec![learn("1", "A3", FEB5_LATE)])
+        };
+        check_at(db, day, found).saved
+    }
+
+    #[test]
+    fn what_an_outline_stops_listing_stays_and_is_told_once() {
+        let db = winter();
+        let read = |day, items: &[(&str, &str)]| outlined_at(&db, day, read_outline(), items);
+        let all = |saved: &Saved| {
+            let mut all: Vec<_> = saved.entries.iter().map(|e| (e.title.clone(), e.unlisted)).collect();
+            all.sort();
+            all
+        };
+        let gone = |saved: &Saved| {
+            let told = saved
+                .updates
+                .iter()
+                .filter(|u| u.what.detail.as_deref() == Some("Not listed"));
+            told.map(|u| u.what.title.clone()).collect::<Vec<_>>()
+        };
+        let is = |list: &[(&str, bool)]| list.iter().map(|(t, u)| (t.to_string(), *u)).collect::<Vec<_>>();
+        read("01", &[("Essay", "20"), ("Poster", "22"), ("Assignment 4", "24")]);
+
+        // Nobody looked, so nothing is known.
+        for state in [OutlineState::Unknown, OutlineState::Missing, OutlineState::Several(2)] {
+            let saved = outlined_at(&db, "02", state, &[]);
+            assert_eq!(
+                all(&saved).iter().filter(|(_, unlisted)| *unlisted).count(),
+                0,
+                "{state:?}"
+            );
+        }
+        // One left it, and one is written in another way.
+        let saved = read("03", &[("Poster", "22"), ("Assignment #4", "24")]);
+        let left = [
+            ("A3", false),
+            ("Assignment #4", false),
+            ("Essay", true),
+            ("Poster", false),
+        ];
+        assert_eq!((all(&saved), gone(&saved)), (is(&left), vec!["Essay".to_owned()]));
+        let essay = saved.entries.iter().find(|e| e.title == "Essay").unwrap();
+        assert!(essay.when.is_some());
+        let saved = read("04", &[("Poster", "22"), ("Assignment #4", "24")]);
+        assert_eq!((all(&saved), gone(&saved).len()), (is(&left), 1), "told once");
+        let saved = read("05", &[("Essay", "20"), ("Poster", "22"), ("Assignment #4", "24")]);
+        assert!(all(&saved).iter().all(|(_, unlisted)| !unlisted));
+
+        // What is done or deleted needs no word.
+        let act = |title: &str, action| {
+            let entries = read_saved(&db).unwrap().entries;
+            let e = entries.iter().find(|e| e.title == title).unwrap();
+            change_one(&db, &e.id, &e.mark, &action).unwrap();
+        };
+        act("Essay", Action::Done(true));
+        act("Poster", Action::Delete);
+        assert_eq!(gone(&read("06", &[("Assignment #4", "24")])).len(), 1);
+    }
+
+    #[test]
+    fn what_only_the_other_outline_had_goes_with_it() {
+        let db = winter();
+        let page = |n: u32| outline_site::Choice {
+            id: format!("/viewer/view/a{n}"),
+            label: format!("Section 00{n}, Made Up"),
+        };
+        let read = |yours: u32, title: &str| {
+            let course = CourseReport {
+                outlines: vec![page(1), page(2)],
+                yours: Some(page(yours).id),
+                ..report("CS 136", read_outline(), &[])
+            };
+            let found = Check {
+                outlines: vec![
+                    merge::testing::outline("1271/Essay", "Essay", Some(FEB5_DAY)),
+                    merge::testing::outline(&format!("1271/{title}"), title, Some(FEB5_DAY)),
+                ],
+                courses: vec![course],
+                ..result(vec![])
+            };
+            let saved = keep(
+                &db,
+                term("1271"),
+                &user("1"),
+                found,
+                "2027-02-01T12:00:00Z".parse().unwrap(),
+                false,
+            );
+            let mut titles: Vec<_> = saved
+                .unwrap()
+                .saved
+                .entries
+                .into_iter()
+                .map(|e| (e.title, e.unlisted))
+                .collect();
+            titles.sort();
+            titles
+        };
+        let is = |list: &[(&str, bool)]| list.iter().map(|(t, u)| (t.to_string(), *u)).collect::<Vec<_>>();
+        assert_eq!(read(1, "Poster"), is(&[("Essay", false), ("Poster", false)]));
+        // Another section's, so it was never yours.
+        assert_eq!(read(2, "Speech"), is(&[("Essay", false), ("Speech", false)]));
+        // The same outline without it is another matter.
+        assert_eq!(
+            read(2, "Debate"),
+            is(&[("Debate", false), ("Essay", false), ("Speech", true)])
+        );
     }
 
     #[test]

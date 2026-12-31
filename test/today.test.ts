@@ -141,6 +141,25 @@ test("a missing outline is told, and one of two asked for", async () => {
   }
 });
 
+test("what its site has dropped stays, and is marked", async () => {
+  const without = semester();
+  without.items = without.items.filter((i) => !["A3", "Project proposal", "Final", "Group contract"].includes(i.title));
+  await bench.seed(semester(), without);
+  for (const phone of [false, true]) {
+    const { page, wrong } = await bench.open({ phone });
+    const region = (name: string) => page.getByRole("region", { name });
+    await region("To do").locator("div.bg-row", { hasText: "A3" }).getByText("Not listed").waitFor();
+    for (const name of ["Project proposal", "Final"])
+      await region("Later").getByRole("listitem").filter({ hasText: name }).getByText("Not listed").waitFor();
+    await page.getByRole("navigation").getByRole("button", { name: "School" }).click();
+    for (const name of ["A3", "Project proposal", "Final", "Group contract"])
+      await region("Updates").getByText(`${name}: not listed`).waitFor();
+    await region("Needs a date").locator("div.border-t", { hasText: "Group contract" }).getByText("Not listed").waitFor();
+    assert.deepEqual(wrong, []);
+    await page.context().close();
+  }
+});
+
 test("updates since the last check", async () => {
   await bench.seed(dayBefore(), semester());
   const { page } = await bench.open();

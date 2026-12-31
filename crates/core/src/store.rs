@@ -205,8 +205,8 @@ fn save_items(tx: &Connection, term: &str, approved: &[Merged]) -> Result<()> {
     Ok(())
 }
 
-/// Removes what only an outline had and no longer has. Call it only for
-/// courses whose outline was just read.
+/// Removes what only the outline had and `fresh` doesn't. Only for courses that
+/// have another outline now. What an outline drops itself stays, and is marked.
 pub fn forget_gone(db: &Connection, term: &str, read: &[&str], fresh: &[Merged]) -> Result<()> {
     for (id, m) in rows(db, term)? {
         let only_outline = m.sources.iter().all(|(s, _)| *s == Source::Outline);
@@ -383,7 +383,7 @@ mod tests {
     }
 
     #[test]
-    fn what_an_outline_no_longer_has_is_removed() {
+    fn what_only_another_outline_had_is_removed() {
         let db = db();
         let both = |titles: &[&str]| {
             let items = titles.iter().map(|t| outline(t, t, None)).collect();
@@ -397,7 +397,7 @@ mod tests {
             all.into_iter().map(|m| m.deadline.title).collect::<Vec<_>>()
         };
         forget_gone(&db, T, &["STAT 230"], &fresh).unwrap();
-        assert_eq!(titles(T).len(), 3, "its outline was not read");
+        assert_eq!(titles(T).len(), 3, "it still has the same");
         forget_gone(&db, T, &["CS 136"], &fresh).unwrap();
         assert_eq!(titles(T), ["A3", "Quizzes"], "LEARN's own items stay");
         assert_eq!(titles("1269").len(), 2, "other semesters stay");

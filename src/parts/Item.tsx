@@ -5,7 +5,7 @@ import { Checkbox } from "../components/ui/checkbox.tsx";
 import { Dialog } from "../components/ui/dialog.tsx";
 import { full, type When } from "../dates.ts";
 import { usePlanner } from "../state.tsx";
-import { choices, siteName, told } from "../words.ts";
+import { choices, NOT_LISTED, siteName, told } from "../words.ts";
 import { Field, Input } from "./fields.tsx";
 
 /** Everything about one thing, to read or change. */
@@ -57,7 +57,7 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
     e.worth && ["Worth", e.worth],
     e.from && ["Source", siteName(e.from)],
     e.submitted && ["LEARN", "Submitted"],
-    e.unlisted && ["Status", "No longer listed"],
+    e.unlisted && ["Status", NOT_LISTED],
     e.ext && ["Before extension", full(e.ext, now.day)],
     e.was?.when && ["Original", full(e.was.when, now.day)],
     ...e.words.filter((w) => !says.some((t) => t.says === w.text)).map((w) => [siteName(w.from), w.text]),
@@ -96,10 +96,13 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
             <Input autoFocus={line && !e.title} value={title} onChange={(x) => setTitle(x.target.value)} maxLength={200} />
           </Field>
         </div>
-        <Field label="Date">
-          <Input type="date" value={day} {...range} onChange={(x) => setDay(x.target.value)} />
-        </Field>
-        <div className={e.test ? "grid grid-cols-2 gap-2" : ""}>
+        {/* Two times beside a date are too narrow to read on a phone. */}
+        <div className={e.test ? "phone:col-span-2" : ""}>
+          <Field label="Date">
+            <Input type="date" value={day} {...range} onChange={(x) => setDay(x.target.value)} />
+          </Field>
+        </div>
+        <div className={e.test ? "grid grid-cols-2 gap-2 phone:col-span-2 phone:gap-4" : ""}>
           <Field label={e.test ? "From" : "Time"}>
             <Input type="time" value={time} onChange={(x) => setTime(x.target.value)} className={e.test ? "px-1.5" : ""} />
           </Field>
@@ -129,7 +132,7 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
       {details.length > 0 && (
         <dl className="mt-4 border-b border-line">
           {details.map(([k, v]) => (
-            <div key={k} className="flex min-h-10 items-center border-t border-line">
+            <div key={`${k} ${v}`} className="flex min-h-10 items-center border-t border-line">
               <dt className="w-40 text-mid">{k}</dt>
               <dd className="words flex-1">{v}</dd>
             </div>

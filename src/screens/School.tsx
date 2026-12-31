@@ -14,6 +14,7 @@ import {
   changes,
   choices,
   needsDate,
+  NOT_LISTED,
   outlineNotes,
   percent,
   siteName,
@@ -168,7 +169,9 @@ const Questions = () => {
             >
               <div className="min-w-0 flex-1 leading-[1.4]">
                 <span className="font-semibold">{e.title || e.course}</span>{" "}
-                <span className="text-mid">{[e.title && e.course, siteName(e.from ?? "Outline")].filter(Boolean).join(", ")}</span>
+                <span className="text-mid">
+                  {[e.title && e.course, siteName(e.from ?? "Outline"), e.unlisted && NOT_LISTED].filter(Boolean).join(", ")}
+                </span>
                 {e.need!.says && <p className="words text-[14px] text-mid">{e.need!.says}</p>}
                 <Announced entry={e} />
                 <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -425,7 +428,7 @@ const Course = ({ course }: { course: string }) => {
                 <div className="min-w-0 flex-1 [&>button]:font-normal">
                   <Name entry={e} className="block" />
                 </div>
-                {e.unlisted && <span className="ml-3 text-mid">Not listed</span>}
+                {e.unlisted && <span className="ml-3 text-mid">{NOT_LISTED}</span>}
                 <span className={`ml-3 shrink-0 ${e.when && e.when.day <= now.day ? "text-alert" : "text-mid"}`}>
                   {e.when ? (e.when.day <= now.day ? near({ day: e.when.day }, now.day) : monthDay(e.when.day)) : "No date"}
                 </span>

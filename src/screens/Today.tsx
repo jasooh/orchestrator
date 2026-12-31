@@ -12,7 +12,7 @@ import { Name, Tick } from "../parts/Tick.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { phone } from "../phone.ts";
 import { useDays, useEntries, usePlanner } from "../state.tsx";
-import { doubt, examName, needsDate, outlineNotes, place, told, updateText, worth } from "../words.ts";
+import { doubt, examName, needsDate, NOT_LISTED, outlineNotes, place, told, updateText, worth } from "../words.ts";
 
 const FEW = 5;
 
@@ -107,8 +107,7 @@ export const Today = () => {
                 <div className="ml-[5px] min-w-0 flex-1">
                   <Name entry={e} className="block" />
                   <span className="block truncate text-[14px] text-mid">
-                    <Doubt entry={e} />
-                    {[e.course, worth(e), place(e)].filter(Boolean).join(", ")}
+                    <Marks entry={e} more={[e.course, worth(e), place(e)]} />
                   </span>
                 </div>
                 <span className={`ml-4 whitespace-nowrap ${red ? "font-semibold text-alert" : "text-mid"}`}>{near(e.when!, now.day)}</span>
@@ -164,13 +163,20 @@ export const Today = () => {
       <ChooseOutline course={choosing} close={() => choose(null)} />
 
       {phone && exam && (
-        <section aria-label="Next exam" className="mt-5 flex min-h-[50px] shrink-0 items-center justify-between gap-4 border-y border-line">
+        <section
+          aria-label="Next exam"
+          className="mt-5 flex min-h-[50px] shrink-0 items-center justify-between gap-4 border-y border-line py-1"
+        >
           <div className="min-w-0">
             <Name entry={exam} className="block" text={examName(exam)} />
             <span className="block truncate text-[14px] text-mid">
               {[full(exam.when!, now.day), place(exam)].filter(Boolean).join(", ")}
             </span>
-            {doubt(exam, now) && <span className="mb-1.5 block text-[14px] font-semibold text-alert">{doubt(exam, now)}</span>}
+            {(doubt(exam, now) || exam.unlisted) && (
+              <span className="block text-[14px] text-mid">
+                <Marks entry={exam} />
+              </span>
+            )}
           </div>
           <span className="shrink-0 font-semibold">{examIn(exam, now.day)}</span>
         </section>
@@ -209,16 +215,17 @@ const examIn = (e: Entry, today: string) => {
   return days === 0 ? "Today" : days === 1 ? "1 day" : `${days} days`;
 };
 
-/** That its date may be wrong, before the rest of the line. */
-const Doubt = ({ entry: e }: { entry: Entry }) => {
+/** That its date may be wrong or that its site has dropped it, before the rest of the line. */
+const Marks = ({ entry: e, more = [] }: { entry: Entry; more?: (string | null)[] }) => {
   const { now } = usePlanner();
   const text = doubt(e, now);
+  const rest = [e.unlisted && NOT_LISTED, ...more].filter(Boolean).join(", ");
   return (
-    text && (
-      <>
-        <span className="font-semibold text-alert">{text}</span>,{" "}
-      </>
-    )
+    <>
+      {text && <span className="font-semibold text-alert">{text}</span>}
+      {text && rest && ", "}
+      {rest}
+    </>
   );
 };
 
@@ -236,8 +243,7 @@ const Rows = ({ entries, keep }: { entries: Entry[]; keep: (id: string) => () =>
             <div className="ml-0.5 min-w-0 flex-1">
               <Name entry={e} className="block" />
               <span className="block truncate text-[14px] text-mid">
-                <Doubt entry={e} />
-                {[e.course, worth(e)].filter(Boolean).join(", ")}
+                <Marks entry={e} more={[e.course, worth(e)]} />
               </span>
             </div>
             <span className="ml-4 whitespace-nowrap text-mid">{short(e.when!.day, now.day)}</span>
@@ -245,16 +251,21 @@ const Rows = ({ entries, keep }: { entries: Entry[]; keep: (id: string) => () =>
         ))}
       </ul>
     );
+  const marked = (e: Entry) => !!doubt(e, now) || e.unlisted;
   return (
     <ul>
       {entries.map((e) => (
-        <li key={`${e.id} ${e.when!.day}`} className={`flex ${doubt(e, now) ? "h-[52px]" : "h-[41px]"} items-center border-t border-line`}>
+        <li key={`${e.id} ${e.when!.day}`} className={`flex ${marked(e) ? "h-[52px]" : "h-[41px]"} items-center border-t border-line`}>
           <div className="-ml-[11px] shrink-0">
             <Tick entry={e} onTick={keep(e.id)} />
           </div>
           <div className="ml-[3px] flex w-[156px] min-w-[90px] shrink flex-col items-start pr-3">
             <Name entry={e} />
-            {doubt(e, now) && <span className="text-[14px] font-semibold text-alert">{doubt(e, now)}</span>}
+            {marked(e) && (
+              <span className="text-[14px] text-mid">
+                <Marks entry={e} />
+              </span>
+            )}
           </div>
           <span className="w-[106px] shrink-0 truncate pr-2">{e.course}</span>
           <span className="w-[60px] shrink-0">{worth(e)}</span>
@@ -294,6 +305,7 @@ const Panel = () => {
               {doubt(exam, now)}
             </button>
           )}
+          {exam.unlisted && <span className="block text-mid">{NOT_LISTED}</span>}
         </Figure>
       )}
       <h2 className="head">Updates</h2>

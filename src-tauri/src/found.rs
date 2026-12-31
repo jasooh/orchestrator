@@ -72,17 +72,19 @@ pub fn sources(
 }
 
 /// IDs of what is still ahead, but not on its sites any more. `read` holds the
-/// courses that were read completely.
+/// courses that were read completely, and `outlines` those whose outline was.
 pub fn unlisted(
-    before: Vec<String>,
+    before: &[String],
     saved: &[Merged],
     fresh: &[Merged],
     read: &[&str],
+    outlines: &[&str],
     problems: &[Trouble],
     now: DateTime<Utc>,
 ) -> Vec<String> {
-    let failed = |s: Source| {
+    let failed = |s: Source, course: &str| {
         let part = match s {
+            Source::Outline => return !outlines.contains(&course),
             Source::Crowdmark => Part::Crowdmark,
             Source::Odyssey => Part::Odyssey,
             _ => return false,
@@ -94,11 +96,28 @@ pub fn unlisted(
         let listed = fresh
             .iter()
             .any(|f| f.deadline.course == d.course && f.sources.iter().any(|s| m.sources.contains(s)));
-        let known = read.contains(&d.course.as_str()) && !m.sources.iter().any(|(s, _)| failed(*s));
+        let course = d.course.as_str();
+        let known = read.contains(&course) && !m.sources.iter().any(|(s, _)| failed(*s, course));
         let ahead = d.due_at.is_none_or(|due| due > now);
         !listed && ahead && (known || before.contains(&id_of(d)))
     });
     gone.map(|m| id_of(&m.deadline)).collect()
+}
+
+/// What has just left its sites, unless it is finished or deleted.
+pub fn left(before: &[String], entries: &[Entry]) -> Vec<Happened> {
+    let new = |e: &&Entry| e.unlisted && !e.done && !e.gone && !before.contains(&e.id);
+    let left = entries.iter().filter(new).map(|e| Happened {
+        entry: Some(e.id.clone()),
+        course: e.course.clone(),
+        title: e.title.clone(),
+        // Not a kind of its own, which an older app could not read.
+        kind: Kind::Place,
+        was: None,
+        now: e.when.clone(),
+        detail: Some("Not listed".into()),
+    });
+    left.collect()
 }
 
 /// The changes to tell of. `known` are the courses that had been read before,
