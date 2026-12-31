@@ -174,6 +174,37 @@ pub fn happened(
     changes.chain(graded).collect()
 }
 
+/// Puts your marks and weights into those of a course, and theirs into the
+/// entries, where you have written none.
+pub fn with_yours(course: &str, marks: &mut Vec<Grade>, entries: &mut [Entry]) {
+    for g in marks.iter_mut() {
+        let Some(e) = same_work(g, entries) else {
+            continue;
+        };
+        g.weight = g.weight.filter(|_| !e.weighed).or(e.weight);
+        if let Some(yours) = e.score {
+            (g.percent, g.shown) = (Some(yours), format!("{yours}%"));
+        }
+        g.entry = (!e.gone).then(|| e.id.clone());
+    }
+    for e in entries.iter_mut().filter(|e| e.course == course && !e.gone) {
+        if let Some(g) = marks.iter().find(|g| g.entry.as_ref() == Some(&e.id)) {
+            (e.weight, e.score) = (g.weight, g.percent);
+        } else if let Some(yours) = e.score {
+            marks.push(Grade {
+                id: e.id.clone(),
+                course: course.into(),
+                title: e.title.clone(),
+                shown: format!("{yours}%"),
+                percent: Some(yours),
+                weight: e.weight,
+                released: None,
+                entry: Some(e.id.clone()),
+            });
+        }
+    }
+}
+
 /// What a mark is for, if it goes by the same name.
 pub fn same_work<'a>(mark: &Grade, entries: &'a [Entry]) -> Option<&'a Entry> {
     let key = key_of(&mark.course, &mark.title);

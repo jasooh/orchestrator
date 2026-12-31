@@ -8,7 +8,6 @@ use chrono_tz::America::Toronto;
 use serde::{Deserialize, Serialize};
 
 use crate::budget::Say;
-use crate::grades;
 use crate::lines::Line;
 use crate::own::{Entry, When};
 
@@ -82,7 +81,7 @@ pub fn plan(entries: &[Entry], dates: &[Line], prefs: &Prefs, now: DateTime<Utc>
         let Some((when, due, until)) = e.by().cloned().and_then(ahead(now)) else {
             continue;
         };
-        let heavy = e.worth.as_deref().and_then(grades::weight).is_some_and(|w| w >= HEAVY);
+        let heavy = e.weight.is_some_and(|w| w >= HEAVY);
         let before: Vec<Before> = if e.test {
             prefs.exam.clone()
         } else {
@@ -451,9 +450,12 @@ mod tests {
     #[test]
     fn heavy_work_and_exams_have_more() {
         let mut e = entry("Project", "02-12 17:00");
-        e.worth = Some("20%".into());
+        e.weight = Some(20.0);
         assert_eq!(times(e.clone())[0], "Fri Feb 5 17:00");
-        e.worth = Some("14%".into());
+        // Several share 20%, so nobody knows about one of them.
+        (e.weight, e.worth) = (None, Some("20%, shared by Projects 1-4".into()));
+        assert_eq!(times(e.clone()).len(), 2);
+        e.weight = Some(14.0);
         assert_eq!(times(e).len(), 2);
         let mut e = entry("Midterm", "02-10 19:00");
         e.test = true;

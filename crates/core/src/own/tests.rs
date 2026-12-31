@@ -1152,6 +1152,39 @@ fn deleting_and_putting_back_keeps_it_done() {
     assert_eq!(ticked(&app), ["A3"]);
 }
 
+// What it counts
+
+#[test]
+fn what_it_is_worth_and_its_mark_can_be_yours() {
+    let item = |weight: &str| Deadline {
+        weight: Some(weight.into()),
+        ..outline("02-05")
+    };
+    let shared = "20%, shared by Assignments 1-5";
+    let mut app = App::new(vec![item(shared)]);
+    let now = |app: &App| {
+        let e = app.entry("A3");
+        (e.weight, e.score, e.worth.unwrap())
+    };
+    assert_eq!(now(&app), (None, None, shared.to_owned()));
+    app.act("A3", Action::Worth(Some(4.0)))
+        .act("A3", Action::Mark(Some(85.5)));
+    for text in [shared, "25%"] {
+        assert_eq!(app.check(vec![item(text)]), Vec::<String>::new());
+        assert_eq!(now(&app), (Some(4.0), Some(85.5), text.to_owned()));
+    }
+    app.act("A3", Action::Worth(None));
+    assert_eq!(now(&app).0, Some(25.0));
+    // It doesn't count.
+    app.act("A3", Action::Worth(Some(0.0)));
+    assert_eq!(now(&app).0, Some(0.0));
+    for wrong in [101.0, -1.0, f64::NAN] {
+        assert!(app.try_to(&app.entry("A3"), Action::Worth(Some(wrong))).is_err());
+    }
+    app.act("A3", Action::Worth(None)).act("A3", Action::Mark(None));
+    assert_eq!(app.mine, []);
+}
+
 // Deleting
 
 #[test]

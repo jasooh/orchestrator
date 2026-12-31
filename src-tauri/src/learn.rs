@@ -248,6 +248,7 @@ impl Learn {
                 percent,
                 weight: v.weighted_denominator.filter(|w| *w > 0.0),
                 released: v.released_date,
+                entry: None,
             })
         });
         Ok(grades.collect())

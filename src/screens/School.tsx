@@ -15,6 +15,7 @@ import {
   choices,
   needsDate,
   closes,
+  exact,
   NOT_LISTED,
   offered,
   oldNotes,
@@ -24,7 +25,6 @@ import {
   told,
   twoDates,
   updateText,
-  weight,
   whole,
   worth,
 } from "../words.ts";
@@ -396,7 +396,7 @@ const Outlines = () => {
 };
 
 const Course = ({ course }: { course: string }) => {
-  const { saved, now, attempt } = usePlanner();
+  const { saved, now, attempt, edit } = usePlanner();
   const { timed, undated } = useEntries();
   const aim = saved.standings[course];
   const [target, setTarget] = useState(aim?.target ?? 80);
@@ -410,7 +410,7 @@ const Course = ({ course }: { course: string }) => {
   // As the Rust side works it out, to follow the handle while it moves.
   const share = aim ? 100 - aim.now.graded : 0;
   const needed = aim && share > 0 ? Math.max(0, (target * 100 - aim.now.average * aim.now.graded) / share) : null;
-  const longest = Math.max(50, ...left.map((e) => weight(e) ?? 0));
+  const longest = Math.max(50, ...left.map((e) => e.weight ?? 0));
   return (
     <>
       <Figure label={phone ? "Average" : course} big={aim ? percent(aim.now.average) : "–"}>
@@ -457,8 +457,8 @@ const Course = ({ course }: { course: string }) => {
                 </span>
                 <strong className="w-12 shrink-0 text-right font-semibold">{worth(e)}</strong>
               </div>
-              {weight(e) !== null && (
-                <div aria-hidden className="mt-1.5 h-1.5 rounded-r-[3px] bg-ink" style={{ width: `${(weight(e)! / longest) * 96}%` }} />
+              {e.weight !== null && (
+                <div aria-hidden className="mt-1.5 h-1.5 rounded-r-[3px] bg-ink" style={{ width: `${(e.weight / longest) * 96}%` }} />
               )}
             </li>
           ))}
@@ -470,9 +470,20 @@ const Course = ({ course }: { course: string }) => {
           <h2 className="head mb-2">Graded</h2>
           <ul>
             {marks.map((g) => (
-              <li key={g.id} className="flex min-h-[38px] items-center gap-3 border-t border-rule">
-                <span className="min-w-0 flex-1 truncate">{g.title}</span>
-                <strong className="font-semibold">{g.percent === null ? g.shown : percent(g.percent)}</strong>
+              <li key={g.id} className="flex min-h-[38px] items-center border-t border-rule phone:min-h-11">
+                {g.entry ? (
+                  <button type="button" className="reach min-w-0 flex-1 truncate text-left hover:underline" onClick={() => edit(g.entry!)}>
+                    {g.title}
+                  </button>
+                ) : (
+                  <span className="min-w-0 flex-1 truncate">{g.title}</span>
+                )}
+                <span className="ml-3 shrink-0 text-mid">
+                  {g.percent !== null && g.weight ? `Worth ${exact(g.weight)}` : "Not counted"}
+                </span>
+                <strong className="ml-3 min-w-12 shrink-0 text-right font-semibold">
+                  {g.percent === null ? g.shown : percent(g.percent)}
+                </strong>
               </li>
             ))}
           </ul>

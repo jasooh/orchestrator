@@ -17,7 +17,12 @@ export type Entry = {
   when: When | null;
   room: string | null;
   seat: string | null;
+  /** In its outline's words. */
   worth: string | null;
+  /** What it counts, in percent, if that is known of it alone. */
+  weight: number | null;
+  /** Its mark in percent. */
+  score: number | null;
   from: string | null;
   two: Said[];
   open: boolean;
@@ -65,7 +70,15 @@ export type Update = {
   now: When | null;
   detail: string | null;
 };
-export type Grade = { id: string; course: string; title: string; shown: string; percent: number | null; weight: number | null };
+export type Grade = {
+  id: string;
+  course: string;
+  title: string;
+  shown: string;
+  percent: number | null;
+  weight: number | null;
+  entry?: string;
+};
 export type Aim = { now: { average: number; graded: number }; target: number; needed: number | null };
 export type Meeting = { section: string; kind: string; days: number[]; from: string; until: string; room: string | null };
 export type Sections = { course: string; kind: string; sections: [string, Meeting[]][]; chosen: string | null };
@@ -146,6 +159,8 @@ export type Action =
   | "keep"
   | { use_written: Fact }
   | { keep_written: Fact }
+  | { worth: number | null }
+  | { mark: number | null }
   | { later: boolean }
   | "delete"
   | "put_back"

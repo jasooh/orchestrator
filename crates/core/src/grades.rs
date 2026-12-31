@@ -18,6 +18,9 @@ pub struct Grade {
     /// How much of the course it is worth, in percent.
     pub weight: Option<f64>,
     pub released: Option<DateTime<Utc>>,
+    /// The ID of what it is for. Found anew each time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry: Option<String>,
 }
 
 /// In percent.
@@ -50,11 +53,31 @@ pub fn needed(now: &Standing, target: f64) -> Option<f64> {
     (left > 0.0).then(|| ((target * 100.0 - now.average * now.graded) / left).max(0.0))
 }
 
-/// "20%" or "20 %, best 4 of 5" as 20.
+/// What one thing counts by these words of an outline, in percent: "20%" or
+/// "14%, shared by Assignments 1-2, 7% each". `None` if several share it or if
+/// it depends on something.
 pub fn weight(text: &str) -> Option<f64> {
-    static PERCENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d{1,3}(?:\.\d+)?)\s*%").unwrap());
-    let found: f64 = PERCENT.captures(text)?[1].parse().ok()?;
-    Some(found).filter(|w| *w <= 100.0)
+    static PERCENT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)(?P<each>\beach )?\b(?P<n>\d{1,3}(?:\.\d+)?)\s*%(?P<also>\s*(?:each|apiece|per)\b)?").unwrap()
+    });
+    static DEPENDS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)\b(?:or|if|best|better|whichever|lowest|highest|up to|at (?:least|most)|bonus|optional)\b",
+            r"|\bdrop|\bmin(?:imum)?\b|\bmax(?:imum)?\b|\d\s*%?\s*[-–+]\s*\d[\d.]*\s*%",
+        ))
+        .unwrap()
+    });
+    let found = PERCENT.captures_iter(text).filter_map(|c| {
+        let each = c.name("each").or(c.name("also")).is_some();
+        Some((c["n"].parse::<f64>().ok()?, each))
+    });
+    let found: Vec<(f64, bool)> = found.collect();
+    let one = match (found.iter().find(|(_, each)| *each), found.as_slice()) {
+        (Some((each, _)), _) => *each,
+        (None, [(one, _)]) if !text.contains("shared by") => *one,
+        _ => return None,
+    };
+    (one <= 100.0 && !DEPENDS.is_match(text)).then_some(one)
 }
 
 #[cfg(test)]
@@ -70,6 +93,7 @@ mod tests {
             percent: percent.into(),
             weight: weight.into(),
             released: None,
+            entry: None,
         }
     }
 
@@ -145,9 +169,26 @@ mod tests {
 
     #[test]
     fn weights_are_read_from_the_outline() {
-        assert_eq!(weight("20%"), Some(20.0));
-        assert_eq!(weight("Quizzes: 12.5 % (best 4 of 5)"), Some(12.5));
-        assert_eq!(weight("Pass/fail"), None);
-        assert_eq!(weight("150%"), None);
+        for (text, one) in [
+            ("20%", Some(20.0)),
+            ("12.5 %", Some(12.5)),
+            ("0%", Some(0.0)),
+            ("14%, shared by Assignments 1-2, 7% each", Some(7.0)),
+            ("5% each (10% total)", Some(5.0)),
+            ("20%, shared by Assignments 1-5", None),
+            ("10%, shared by Quizzes (best 5 of 6)", None),
+            ("Quizzes: 12.5 % (best 4 of 5)", None),
+            ("2% each, best 5 of 6", None),
+            ("20% or 30% if better", None),
+            ("50% (or 40%)", None),
+            ("up to 2% bonus", None),
+            ("10% + 5%", None),
+            ("20-30%", None),
+            ("15 marks", None),
+            ("Pass/fail", None),
+            ("150%", None),
+        ] {
+            assert_eq!(weight(text), one, "{text}");
+        }
     }
 }

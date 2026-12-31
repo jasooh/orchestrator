@@ -126,6 +126,47 @@ test("what only closes, and until when late work is taken", async () => {
   assert.deepEqual(wrong, []);
 });
 
+test("what a mark counts, and your own", async () => {
+  const sites = semester();
+  // The outline has one weight for all quizzes, and LEARN gives none.
+  const words = "10%, shared by Quizzes 1-5";
+  sites.items.push({ source: "Outline", course: "CS 241", title: "Quiz 1", when: on("02-01 23:59"), worth: words });
+  sites.items.push({ source: "Outline", course: "CS 241", title: "Quiz 2", when: on("02-20 23:59"), worth: words });
+  sites.grades!.push({ id: "q", course: "CS 241", title: "Quiz 1", shown: "6 / 10", percent: 60, weight: null });
+  const { page, wrong } = await school(sites);
+  await page
+    .getByRole("region", { name: "Grades" })
+    .getByRole("button", { name: /^CS 241/ })
+    .click();
+  const panel = page.getByRole("complementary");
+  const rows = async (region: string) =>
+    (await panel.getByRole("region", { name: region }).getByRole("listitem").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
+  assert.deepEqual(await rows("Graded"), ["A1 Worth 8% 84%", "Quiz 1 Not counted 60%"]);
+  assert.ok((await rows("Remaining")).includes("Quiz 2 Feb 20"));
+
+  const dialog = page.getByRole("dialog");
+  await panel.getByRole("region", { name: "Graded" }).getByRole("button", { name: "Quiz 1" }).click();
+  await dialog.getByText(words).waitFor();
+  const [worth, mark] = [dialog.getByLabel("Worth (%)"), dialog.getByLabel("Mark (%)")];
+  assert.deepEqual([await worth.inputValue(), await mark.inputValue()], ["", "60"]);
+  const save = dialog.getByRole("button", { name: "Save" });
+  await worth.fill("120");
+  assert.equal(await save.isDisabled(), true);
+  await worth.fill("2");
+  await mark.fill("70");
+  await save.click();
+  await page.getByText("Quiz 1 saved").waitFor();
+  assert.deepEqual(await rows("Graded"), ["A1 Worth 8% 84%", "Quiz 1 Worth 2% 70%"]);
+  await panel.getByText("81%", { exact: true }).waitFor();
+  // Without yours it is LEARN's again.
+  await panel.getByRole("region", { name: "Graded" }).getByRole("button", { name: "Quiz 1" }).click();
+  await mark.fill("");
+  await save.click();
+  await panel.getByText("Worth 2%").waitFor();
+  await panel.getByText("60%", { exact: true }).waitFor();
+  assert.deepEqual(wrong, []);
+});
+
 test("two dates", async () => {
   const sites = semester();
   sites.items.push({ source: "Outline", course: "STAT 231", title: "Quiz 4", when: on("02-17") });

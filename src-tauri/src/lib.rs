@@ -462,12 +462,13 @@ fn read_saved(db: &Connection) -> Result<Saved, Failure> {
         saved.unreadable.extend(bad.map(|f| (course.clone(), f.title)));
     }
     let targets: BTreeMap<String, f64> = json_setting(db, &of(term, TARGETS))?;
-    let marks: Grades = json_setting(db, &of(term, GRADES))?;
+    let mut marks: Grades = json_setting(db, &of(term, GRADES))?;
+    // A course may have none but yours.
+    for e in saved.entries.iter().filter(|e| !e.gone && e.score.is_some()) {
+        marks.entry(e.course.clone()).or_default();
+    }
     for (course, mut marks) in marks.into_iter().filter(|(c, _)| shown(c)) {
-        for g in marks.iter_mut().filter(|g| g.weight.is_none()) {
-            let worth = found::same_work(g, &saved.entries).and_then(|e| e.worth.as_deref());
-            g.weight = worth.and_then(grades::weight);
-        }
+        found::with_yours(&course, &mut marks, &mut saved.entries);
         if let Some(now) = grades::standing(&marks) {
             let target = targets.get(&course).copied().unwrap_or(TARGET);
             let needed = grades::needed(&now, target);
@@ -2169,6 +2170,7 @@ mod tests {
             percent: Some(percent),
             weight,
             released: None,
+            entry: None,
         }
     }
 
@@ -2231,6 +2233,56 @@ mod tests {
             (s.now.average, s.now.graded, s.target, s.needed),
             (80.0, 20.0, 90.0, Some(92.5))
         );
+    }
+
+    #[test]
+    fn your_marks_and_what_they_count_come_first() {
+        let db = winter();
+        let quiz = |n: u8| types::Deadline {
+            weight: Some("10%, shared by Quizzes 1-5".into()),
+            ..learn(&n.to_string(), &format!("Quiz {n}"), FEB3_LATE)
+        };
+        let found = Check {
+            grades: BTreeMap::from([("CS 136".into(), vec![mark("Quiz 1", 80.0, None)])]),
+            ..result(vec![quiz(1), quiz(2)])
+        };
+        let saved = check_at(&db, "01", found).saved;
+        assert!(saved.standings.is_empty(), "nobody knows what one quiz is worth");
+        let write = |title: &str, action: Action| {
+            let e = read_saved(&db).unwrap().entries.into_iter().find(|e| e.title == title);
+            let e = e.unwrap();
+            change_one(&db, &e.id, &e.mark, &action).unwrap();
+        };
+        for title in ["Quiz 1", "Quiz 2"] {
+            write(title, Action::Worth(Some(2.0)));
+        }
+        write("Quiz 2", Action::Mark(Some(60.0)));
+        let list = || {
+            let grades = read_saved(&db).unwrap().grades;
+            let one = |g: Grade| (g.title, g.shown, g.percent, g.weight, g.entry.is_some());
+            grades.into_iter().map(one).collect::<Vec<_>>()
+        };
+        let quiz_2 = ("Quiz 2".to_owned(), "60%".to_owned(), Some(60.0), Some(2.0), true);
+        assert_eq!(
+            list(),
+            [
+                ("Quiz 1".to_owned(), "80 %".to_owned(), Some(80.0), Some(2.0), true),
+                quiz_2.clone()
+            ]
+        );
+        let s = read_saved(&db).unwrap().standings["CS 136"];
+        assert_eq!((s.now.average, s.now.graded), (70.0, 4.0));
+        // The site's mark is wrong, and it doesn't count.
+        write("Quiz 1", Action::Mark(Some(90.0)));
+        write("Quiz 1", Action::Worth(Some(0.0)));
+        assert_eq!(
+            list(),
+            [
+                ("Quiz 1".to_owned(), "90%".to_owned(), Some(90.0), Some(0.0), true),
+                quiz_2
+            ]
+        );
+        assert_eq!(read_saved(&db).unwrap().standings["CS 136"].now.average, 60.0);
     }
 
     #[test]

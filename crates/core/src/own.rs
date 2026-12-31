@@ -13,6 +13,7 @@ use chrono_tz::America::Toronto;
 use serde::{Deserialize, Serialize};
 
 use crate::exam::alike;
+use crate::grades;
 use crate::heard;
 use crate::merge::{self, agree, Merged, SourceDate};
 use crate::noted;
@@ -208,6 +209,11 @@ pub struct Mine {
     /// You don't know the date yet. Holds what the outline said then.
     #[serde(default)]
     pub later: Option<String>,
+    /// What it counts and its mark, in percent. No site changes them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worth: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<f64>,
     /// What announcements and PDFs said about it that you have answered.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub heard: Vec<String>,
@@ -229,6 +235,8 @@ impl Mine {
             gone: false,
             done: None,
             later: None,
+            worth: None,
+            mark: None,
             heard: vec![],
         }
     }
@@ -390,7 +398,15 @@ pub struct Entry {
     pub seat: Option<String>,
     pub sequence: Option<String>,
     pub directions: Vec<String>,
+    /// In the words of its outline.
     pub worth: Option<String>,
+    /// What it counts, in percent. `None` if that isn't known of it alone.
+    pub weight: Option<f64>,
+    /// Its mark in percent, if you wrote one.
+    pub score: Option<f64>,
+    /// You wrote what it counts.
+    #[serde(skip)]
+    pub weighed: bool,
     /// The site that has it. `None` for your own.
     pub from: Option<String>,
     /// Every different date, if the sites disagree.
@@ -797,6 +813,11 @@ fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
             .and_then(|d| Some(d.sitting.as_ref()?.directions.clone()))
             .unwrap_or_default(),
         worth: deadline.and_then(|d| d.weight.clone()),
+        weight: mine
+            .and_then(|r| r.worth)
+            .or_else(|| grades::weight(deadline?.weight.as_deref()?)),
+        score: mine.and_then(|r| r.mark),
+        weighed: mine.is_some_and(|r| r.worth.is_some()),
         from: m.map(|m| m.dates.first().map_or(m.deadline.source, |d| d.source).site().into()),
         two,
         open: d.open,
@@ -1241,6 +1262,9 @@ pub enum Action {
     PutBack,
     /// You have finished it, or not after all.
     Done(bool),
+    /// What it counts and its mark, in percent. `None` for what the sites say.
+    Worth(Option<f64>),
+    Mark(Option<f64>),
     /// Back to what the sites say. An extension stays.
     Restore,
     /// Asks for the date again.
@@ -1318,6 +1342,8 @@ pub fn change(
             | Action::Delete
             | Action::PutBack
             | Action::Done(_)
+            | Action::Worth(_)
+            | Action::Mark(_)
             | Action::KeepWritten(_)
             | Action::UseWritten(_)
     );
@@ -1501,6 +1527,17 @@ pub fn change(
             }
             // Going back to what LEARN says leaves nothing of yours.
             r.done = (*yes != e.submitted).then_some(*yes);
+        }
+        Action::Worth(n) | Action::Mark(n) => {
+            // A mark may be over 100.
+            let (slot, most) = match action {
+                Action::Worth(_) => (&mut r.worth, 100.0),
+                _ => (&mut r.mark, 200.0),
+            };
+            if n.is_some_and(|n| !(0.0..=most).contains(&n)) {
+                return Err(Refused::Changed);
+            }
+            *slot = *n;
         }
         Action::Restore => {
             if !item {

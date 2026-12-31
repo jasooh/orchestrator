@@ -11,12 +11,10 @@ export const place = (e: { room: string | null; seat: string | null }) => [e.roo
 
 export const percent = (n: number) => `${Math.round(n)}%`;
 
-/** How much of the course, if its site says: "20%, best 4 of 5" is 20. */
-export const weight = (e: Entry) => {
-  const found = /(\d{1,3}(?:\.\d+)?)\s*%/.exec(e.worth ?? "");
-  return found && +found[1] <= 100 ? +found[1] : null;
-};
-export const worth = (e: Entry) => (weight(e) === null ? "" : `${weight(e)}%`);
+/** "12.5%" */
+export const exact = (n: number) => `${+n.toFixed(1)}%`;
+/** How much of the course, if that is known. */
+export const worth = (e: Entry) => (e.weight === null ? "" : exact(e.weight));
 
 export function updateText(u: Update, today: string): string {
   const day = u.now && short(u.now.day, today);

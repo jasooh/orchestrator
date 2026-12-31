@@ -19,6 +19,11 @@ export const Item = () => {
   );
 };
 
+const shown = (n: number | null) => (n === null ? "" : String(+n.toFixed(1)));
+/** Empty for what the sites say. */
+const typed = (text: string) => (text.trim() ? +text.replace(/%\s*$/, "") : null);
+const fits = (text: string, most: number) => (typed(text) ?? 0) >= 0 && (typed(text) ?? 0) <= most;
+
 const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; close: () => void }) => {
   const { saved, now, change, attempt, say, edit } = usePlanner();
   const [title, setTitle] = useState(e.title);
@@ -27,6 +32,8 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
   const [until, setUntil] = useState(e.when?.until ?? "");
   const [room, setRoom] = useState(e.room ?? "");
   const [seat, setSeat] = useState(e.seat ?? "");
+  const [worth, setWorth] = useState(shown(e.weight));
+  const [mark, setMark] = useState(shown(e.score));
   const line = !!e.need?.line;
 
   const actions: Action[] = [];
@@ -36,6 +43,9 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
   if (!line && title !== e.title) actions.push({ write: { what: "title", value: title } });
   if (room !== (e.room ?? "")) actions.push({ write: { what: "room", value: room } });
   if (seat !== (e.seat ?? "")) actions.push({ write: { what: "seat", value: seat } });
+  if (worth !== shown(e.weight)) actions.push({ worth: typed(worth) });
+  if (mark !== shown(e.score)) actions.push({ mark: typed(mark) });
+  const wrong = !fits(worth, 100) || !fits(mark, 200);
 
   const save = () =>
     attempt(async () => {
@@ -55,7 +65,7 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
     offers.push({ from: siteName(e.from ?? "Yours"), text: full(e.when, now.day), action: "keep" });
   offers.push(...places(e));
   const details = [
-    e.worth && ["Worth", e.worth],
+    e.worth && e.worth !== `${e.weight}%` && [siteName("Outline"), e.worth],
     e.closes && [over(e.closes, now) ? "Closed" : "Closes", full(e.closes, now.day)],
     e.from && ["Source", siteName(e.from)],
     e.submitted && ["LEARN", "Submitted"],
@@ -124,6 +134,16 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
             </Field>
           </>
         )}
+        {!line && (
+          <>
+            <Field label="Worth (%)">
+              <Input inputMode="decimal" value={worth} onChange={(x) => setWorth(x.target.value)} />
+            </Field>
+            <Field label="Mark (%)">
+              <Input inputMode="decimal" value={mark} onChange={(x) => setMark(x.target.value)} />
+            </Field>
+          </>
+        )}
       </div>
       {!e.test && (!e.need || e.closing) && (
         <label className="mt-3 -ml-[11px] flex w-fit items-center">
@@ -163,7 +183,7 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
           </button>
         )}
         <span className="flex-1" />
-        <Button type="submit" variant="solid" disabled={!actions.length || (line ? !day || !title.trim() : !title.trim())}>
+        <Button type="submit" variant="solid" disabled={!actions.length || wrong || (line ? !day || !title.trim() : !title.trim())}>
           Save
         </Button>
       </div>
