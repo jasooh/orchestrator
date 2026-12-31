@@ -660,10 +660,9 @@ impl Books {
         let mut kept = 0;
         if ticked(SAVE) || ticked(USE) || as_planned(all_moved, planned) {
             if planned < 0 {
-                // If more came out of savings than that, what this pay has for
-                // goals is still here.
+                // What this pay has for goals is still here, unless they got it.
                 let share: Cents = goals.iter().map(|g| g.1).sum();
-                kept = share.min(planned - all_moved).max(0);
+                kept = (share - to_goals).max(0);
             }
             open.save = false;
             (from, step, goals) = plan(open);
@@ -717,7 +716,8 @@ impl Books {
                 cards.owe(*id, *cents);
             }
         }
-        let later = step.later + kept;
+        // Savings could help out if there is too little here, but nobody said so.
+        let later = (step.later + kept).max(0);
         let on_cards = (bought.iter().map(|b| b.1).sum::<Cents>() - in_due - over.max(0)).max(0);
         for (name, cents) in [("On cards", on_cards), ("For later", later), ("Goals", missing)] {
             if cents != 0 {
@@ -772,9 +772,32 @@ impl Books {
         }
     }
 
-    /// Money goes to or from savings: gives what of it is for goals and for
-    /// emergencies to be saved with it.
-    pub fn shared_out(
+    /// Money went to or from savings, by all moves but the ones that are `known`:
+    /// gives what of it is for goals and for emergencies to be saved with it.
+    pub fn share_new(
+        mut self,
+        known: &BTreeSet<i64>,
+        today: NaiveDate,
+        goal: impl FnMut(&Goal) -> Result<()>,
+        basics: impl FnOnce(&Basics) -> Result<()>,
+    ) -> Result<()> {
+        let to_savings = |of: &Books| {
+            let slots = of.slots(today, &of.plans(today, TERMS));
+            let moved = of.moved(slots.came.min(today), NaiveDate::MAX, belongs);
+            moved.saved() + moved.fees
+        };
+        let all = to_savings(&self);
+        // How it was before.
+        self.entries.retain(|e| !is_transfer(e) || known.contains(&e.id));
+        match all - to_savings(&self) {
+            0 => Ok(()),
+            cents => self.share_out(today, cents, goal, basics),
+        }
+    }
+
+    /// The same for `cents` that aren't written down yet. With none, it is as if
+    /// that hadn't been done before.
+    pub fn share_out(
         &self,
         today: NaiveDate,
         cents: Cents,
@@ -789,7 +812,10 @@ impl Books {
         let Some(moved) = now.moved else {
             return Ok(());
         };
-        let mut rest = (moved + cents + now.from_savings - now.next_term).max(0);
+        let mut rest = match moved + cents {
+            0 => 0,
+            moved => (moved + now.from_savings - now.next_term).max(0),
+        };
         let mut part = |cents: Cents| {
             let part = cents.min(rest);
             rest -= part;

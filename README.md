@@ -149,10 +149,11 @@ Good first files, shortest first: `grades.rs`, `events.rs`, `day.rs`, then `Toda
    - **Notifications**: Allow. Later on under System Settings, Notifications, Planner.
    - **Keychain** ("Planner wants to use your confidential information"): Always Allow. It is the key of the database. After each new build it asks again.
 5. Sign in to LEARN, then to the other sites. The windows are the real sites. The app never sees a password.
+6. Check what LEARN lets a student read. This comes before you rely on any date.
 
 Closing the window leaves Planner running in the menu bar, where it checks every 4 hours. Quit it from the menu bar.
 
-### Check LEARN first
+### Step 6: check LEARN
 
 Some parts of LEARN may be closed to students. This tells which, without telling what is in them:
 
@@ -168,6 +169,28 @@ await __TAURI_INTERNALS__.invoke("probe")
 
 Every part should say `status: 200`. What to write down: [docs/week-check.md](docs/week-check.md).
 
+## Money, the first time
+
+About half an hour, with the bank's app or a statement beside you. The plan is only as good as these:
+
+1. **Accounts.** Chequing and savings with today's balance. Each card with what is owed, its interest, minimum payment and due day. OSAP so far as a loan.
+2. **This term and the next.** Study: tuition, the day it is due, OSAP grants and loans. Work: take-home pay and the next payday. Switch "confirmed" on only once it is.
+3. **Plan.** An amount a month for food, dates and the rest.
+4. **Bills.** One line each: "Phone plan $45 14th".
+5. **Debt.** "Paid off by" is your last term.
+6. **Statements.** Three or four months as CSV from each bank. They show what is really spent, and which subscriptions there are.
+
+After that:
+
+| When | What |
+|---|---|
+| You buy something | One tap on the phone, or the amount on Today |
+| Payday | Overview lists what to pay and what to move. Do it at the bank, then tick it |
+| Sunday | Weekly check-in: import the statements, choose missing categories, Done |
+| 5 weeks before a term | Planner asks what it will be |
+
+Planner never moves money. It only knows what you type and import, so an old balance is shown in red.
+
 ## Sync
 
 One service for yourself. It needs a free [Cloudflare](https://dash.cloudflare.com/sign-up) account.
@@ -182,7 +205,7 @@ One service for yourself. It needs a free [Cloudflare](https://dash.cloudflare.c
    npx wrangler deploy --config cloud/wrangler.jsonc
    ```
 
-   It ends with an address like `https://planner.your-name.workers.dev`.
+   `npx` first asks to download `wrangler`: yes. The first deploy asks for a name for your `workers.dev` address: any that is free. It ends with an address like `https://planner.your-name.workers.dev`.
 2. On the laptop: Settings, Devices, Set up. Paste the address.
 3. Write down the recovery code. It opens everything if both devices are lost.
 4. Add phone shows a QR code. On the phone, press Scan laptop.
@@ -191,17 +214,29 @@ The first device to set it up owns the service. Nobody else can join without the
 
 ## Build it for Android
 
-Needs Java 21, and from [Android Studio](https://developer.android.com/studio) the SDK, build tools and NDK. Android 9 or later.
+Needs [Android Studio](https://developer.android.com/studio). In it, under More Actions, SDK Manager, SDK Tools: the build tools, command-line tools and NDK. The phone needs Android 9 or later.
 
-```bash
-rustup target add aarch64-linux-android
-```
+1. Tell the build where these are. Put the three lines at the end of `~/.zshrc` and open a new terminal:
 
-```bash
-npm run tauri -- android build --apk --target aarch64
-```
+   ```bash
+   export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+   export ANDROID_HOME="$HOME/Library/Android/sdk"
+   export NDK_HOME="$ANDROID_HOME/ndk/$(ls "$ANDROID_HOME/ndk" | tail -1)"
+   ```
 
-The app is then `src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk`. A phone only replaces an app with one signed by the same computer. Otherwise delete the old one first; sync brings everything back.
+2. Build it:
+
+   ```bash
+   rustup target add aarch64-linux-android
+   ```
+
+   ```bash
+   npm run tauri -- android build --apk --target aarch64
+   ```
+
+3. The app is `src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk`. Copy that file to the phone, by cable or your own cloud storage, and open it there. Android asks to allow apps from that source: allow it for this one.
+
+A phone only replaces an app with one signed by the same computer. Otherwise delete the old one first; sync brings everything back.
 
 What to try on a real phone: [docs/phone-check.md](docs/phone-check.md).
 

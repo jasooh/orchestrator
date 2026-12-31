@@ -135,9 +135,10 @@ export const AccountForm = ({ account, is = "chequing", close }: { account?: Acc
   const [due, setDue] = useState(account?.minimum ? String(account.due) : "");
   const [sure, setSure] = useState(false);
   const percent = /^\d{0,2}(\.\d{0,2})?$/.test(rate) ? Math.round(+rate * 100) : null;
-  const day = +due || 1;
-  const fine =
-    !!name.trim() && balance !== null && (!owed || percent !== null) && (kind !== "card" || (minimum !== null && day >= 1 && day <= 31));
+  const dated = +due >= 1 && +due <= 31;
+  // A minimum has a day, and nobody else knows it.
+  const day = !minimum && !due ? 1 : dated ? +due : null;
+  const fine = !!name.trim() && balance !== null && (!owed || percent !== null) && (kind !== "card" || (minimum !== null && day !== null));
   return (
     <form
       onSubmit={async (e) => {
@@ -151,7 +152,7 @@ export const AccountForm = ({ account, is = "chequing", close }: { account?: Acc
           balance: typed ? balance : null,
           rate: owed ? percent! : 0,
           minimum: card ? minimum! : 0,
-          due: card ? day : 1,
+          due: card ? day! : 1,
         };
         if (await act({ account: saved }, `${name.trim()} ${account ? "saved" : "added"}`)) close();
       }}
@@ -200,7 +201,7 @@ export const AccountForm = ({ account, is = "chequing", close }: { account?: Acc
               <Input
                 inputMode="numeric"
                 value={due}
-                placeholder="1"
+                aria-invalid={day === null}
                 onChange={(e) => setDue(e.target.value.replace(/\D/g, "").slice(0, 2))}
               />
             </Field>

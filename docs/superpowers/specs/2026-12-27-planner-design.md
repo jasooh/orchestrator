@@ -168,13 +168,14 @@ The mockups are the reference for layout and wording. Short labels only.
 - You name each account. Account numbers are dropped on import.
 - Importing the same file twice adds nothing. Two real purchases that look the same on one day both stay.
 - Paying a card is a transfer, not spending.
-- A quick entry is matched to the imported one by amount and date (within 3 days). Unclear matches are asked about (Proposal).
+- A quick entry is matched to the imported one by amount and date (within 3 days). Unclear matches are asked about, and entries that the file doesn't have are listed.
+- An import ends with the balance that the bank shows.
 - Categories come from rules that learn from your corrections. The rest go to "Needs a category".
 - Repeating charges are suggested as subscriptions; you confirm.
 - You enter card interest rates, minimum payments and due dates, because CSV files don't contain them.
 
 ### Terms
-Each term is Work, Study or Off, with tuition, OSAP grants, OSAP loans, pay, and rent paid by you or by parents. OSAP and job income count as $0 until confirmed. The app asks about a new term 2 weeks before it starts. OSAP debt is listed apart from card debt.
+Each term is Work, Study or Off, with tuition and the day it is due, OSAP grants, OSAP loans, pay, and rent paid by you or by parents. OSAP and job income count as $0 until confirmed. The app asks about a new term 5 weeks before it starts (first planned as 2, but tuition can be due before the first day). OSAP debt is listed apart from card debt. The last term can be named ("Paid off by"): the plan then says what is owed at that point, and what the cards need a month to be paid off by then.
 
 ### Each payday, in this order
 Work term:

@@ -11,6 +11,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::budget::Books;
 use crate::statement::{self, Bank, Row};
 use crate::term::Term;
 use crate::{changes, lines, store};
@@ -518,6 +519,10 @@ fn moves(category: &str) -> bool {
     [PAYMENT, TRANSFER, INCOME].contains(&category)
 }
 
+pub(crate) fn is_transfer(e: &Entry) -> bool {
+    e.category.as_deref() == Some(TRANSFER)
+}
+
 // ---- What is typed ----
 
 fn amount(text: &str) -> Option<(Cents, std::ops::Range<usize>)> {
@@ -988,14 +993,16 @@ pub fn act(db: &Connection, act: Act, today: NaiveDate, now: DateTime<Utc>) -> R
             }
             Act::Move { from, to, cents, day } => match (one(db, from)?, one(db, to)?) {
                 (Some(from), Some(to)) if from != to => {
-                    let mark = format!("move {}", store::next_id(db)?);
-                    send(db, e, &from, &to, cents, day, (mark, day))
+                    let (mark, known) = (format!("move {}", store::next_id(db)?), transfers(db)?);
+                    send(db, e, &from, &to, cents, day, (mark, day))?;
+                    share(db, e, &known, today)
                 }
                 _ => Ok(()),
             },
             Act::Category(id, category) => match one::<Entry>(db, id)? {
                 Some(entry) => {
                     learn(db, e, &entry.name, &category)?;
+                    let (known, moved) = (transfers(db)?, is_transfer(&entry));
                     let entry = unpair(db, e, &entry)?;
                     let bank = entry.bank;
                     e.put(&Entry {
@@ -1005,11 +1012,14 @@ pub fn act(db: &Connection, act: Act, today: NaiveDate, now: DateTime<Utc>) -> R
                     if bank {
                         pair(db, e, id)?;
                     }
-                    Ok(())
+                    if moved {
+                        not_moved(db, e, today)?;
+                    }
+                    share(db, e, &known, today)
                 }
                 None => Ok(()),
             },
-            Act::RemoveEntry(id) => remove(db, e, id),
+            Act::RemoveEntry(id) => remove(db, e, id, today),
             Act::Pay { what, due, cents } => pay(db, e, &what, due, cents, today),
             Act::Wait(cents) => e.put(&Wait {
                 id: id(None)?,
@@ -1032,16 +1042,19 @@ fn typed(db: &Connection, a: &mut Account, balance: Cents, today: NaiveDate, now
     Ok(())
 }
 
-fn remove(db: &Connection, e: &Edit, id: i64) -> Result<()> {
+fn remove(db: &Connection, e: &Edit, id: i64, today: NaiveDate) -> Result<()> {
     let Some(old) = one::<Entry>(db, id)? else {
         return Ok(());
     };
     e.remove::<Entry>(id)?;
     // Its other half too, unless a bank has that.
     let half = |e: &Entry| !e.bank && old.pays.is_some() && e.pays == old.pays && e.cents == -old.cents;
-    match all::<Entry>(db)?.into_iter().find(half) {
-        Some(other) => e.remove::<Entry>(other.id),
-        None => Ok(()),
+    if let Some(other) = all::<Entry>(db)?.into_iter().find(half) {
+        e.remove::<Entry>(other.id)?;
+    }
+    match is_transfer(&old) {
+        true => not_moved(db, e, today),
+        false => Ok(()),
     }
 }
 
@@ -1117,6 +1130,22 @@ fn send(
     Ok(())
 }
 
+/// All that was moved between chequing and savings so far.
+fn transfers(db: &Connection) -> Result<BTreeSet<i64>> {
+    let all = all::<Entry>(db)?.into_iter();
+    Ok(all.filter(is_transfer).map(|e| e.id).collect())
+}
+
+/// Goals and the emergency fund get their part of what was moved since then,
+/// whoever wrote it down.
+fn share(db: &Connection, e: &Edit, known: &BTreeSet<i64>, today: NaiveDate) -> Result<()> {
+    Books::read(db)?.share_new(known, today, |g| e.put(g), |b| e.put(b))
+}
+/// And they give it back if something wasn't moved after all.
+fn not_moved(db: &Connection, e: &Edit, today: NaiveDate) -> Result<()> {
+    Books::read(db)?.share_out(today, 0, |g| e.put(g), |b| e.put(b))
+}
+
 /// Something on the list was done, or paid.
 fn pay(db: &Connection, e: &Edit, what: &str, due: NaiveDate, cents: Cents, today: NaiveDate) -> Result<()> {
     let accounts = all::<Account>(db)?;
@@ -1143,13 +1172,12 @@ fn pay(db: &Connection, e: &Edit, what: &str, due: NaiveDate, cents: Cents, toda
     match (what, of(Kind::Chequing), of(Kind::Savings)) {
         (PAY, ..) => single("Pay".into(), cents.abs(), INCOME),
         (SAVE | USE, Some(chequing), Some(savings)) => {
-            // Goals and the emergency fund get their part of it.
-            let into = if what == SAVE { cents.abs() } else { -cents.abs() };
-            crate::budget::Books::read(db)?.shared_out(today, into, |g| e.put(g), |b| e.put(b))?;
+            let known = transfers(db)?;
             match what {
-                SAVE => send(db, e, chequing, savings, cents, today, mark),
-                _ => send(db, e, savings, chequing, cents, today, mark),
+                SAVE => send(db, e, chequing, savings, cents, today, mark)?,
+                _ => send(db, e, savings, chequing, cents, today, mark)?,
             }
+            share(db, e, &known, today)
         }
         ("card" | EXTRA, chequing, _) => {
             let Some(card) = accounts.iter().find(|a| a.id == id) else {

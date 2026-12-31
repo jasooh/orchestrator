@@ -405,7 +405,7 @@ impl Books {
         // those that aren't, until it is as it was planned.
         let mut after = Cards::default();
         loop {
-            let step = self.share_out(at, costs, cards.owed(), &after, to, open);
+            let step = self.allot(at, costs, cards.owed(), &after, to, open);
             let mut now = cards.clone();
             now.extra(step.extra + at.paid);
             if now.minimums() <= after.minimums() {
@@ -416,7 +416,7 @@ impl Books {
     }
 
     /// `owed` can still be paid on the cards, which will be as in `cards`.
-    fn share_out(&self, at: &Purse, costs: Cents, owed: Cents, cards: &Cards, to: Ahead, open: Open) -> Step {
+    fn allot(&self, at: &Purse, costs: Cents, owed: Cents, cards: &Cards, to: Ahead, open: Open) -> Step {
         let slot = &to.slots[0];
         let budget = self.budget_for(to.from, slot.until);
         // What would be there on the next payday if nothing else were done.

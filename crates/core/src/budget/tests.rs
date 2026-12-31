@@ -1016,6 +1016,11 @@ fn tuition_that_savings_are_too_little_for_is_paid_with_the_pay() {
     assert_eq!((there("Savings"), there("Chequing")), (40_000, 200_000 - 90_000));
 }
 
+/// Writes down that money was moved, without a tick.
+fn by_hand_on(db: &Connection, day: &str, (from, to): (&str, &str), cents: Cents) {
+    let (from, to, day) = (id(db, from), id(db, to), d(day));
+    act(db, Act::Move { from, to, cents, day }, day, noon(day)).unwrap();
+}
 #[test]
 fn savings_can_be_moved_in_parts() {
     // Some of it by hand, some because it is on the list.
@@ -1025,13 +1030,7 @@ fn savings_can_be_moved_in_parts() {
         go(&db, Act::Goal { id: None, text });
         let mut left = vec![on(&db, "02-12").left];
         if by_hand > 0 {
-            let part = Act::Move {
-                from: id(&db, "Chequing"),
-                to: id(&db, "Savings"),
-                cents: by_hand,
-                day: d("02-12"),
-            };
-            go(&db, part);
+            by_hand_on(&db, "02-12", ("Chequing", "Savings"), by_hand);
             left.push(on(&db, "02-12").left);
         }
         let v = tick(&db, "02-12", "To savings");
@@ -1046,6 +1045,130 @@ fn savings_can_be_moved_in_parts() {
         let parts = moved(by_hand);
         assert_eq!((parts.1, parts.2, parts.3), (emergency, goal, savings), "{by_hand}");
         assert_eq!(parts.0, [left[0]; 3], "{by_hand}");
+    }
+}
+
+/// A worker with a goal. Savings have to help out if the pay is small.
+fn saver(pay: Cents) -> (Connection, View) {
+    let db = worker();
+    plan(&db, "1271", |p| (p.doing, p.pay, p.pay_sure) = (Doing::Work, pay, true));
+    typed(&db, "02-11", "Chequing", 1000);
+    let text = "Trip $90 by Mar 26".into();
+    go(&db, Act::Goal { id: None, text });
+    let v = tick(&db, "02-12", "Pay");
+    (db, v)
+}
+#[test]
+fn goals_get_their_part_whoever_moved_the_money() {
+    for (pay, name) in [(170_000, "To savings"), (20_000, "From savings")] {
+        let (db, before) = saver(pay);
+        let into = if name == "To savings" { 1 } else { -1 };
+        let cents = into * row(&before, name).unwrap();
+        let ticked = tick(&db, "02-12", name);
+        assert_eq!((ticked.goals[0].saved, ticked.left), (2250, before.left), "{name}");
+
+        // By hand, all at once or in parts.
+        let (from, to) = match into {
+            1 => ("Chequing", "Savings"),
+            _ => ("Savings", "Chequing"),
+        };
+        for parts in [vec![cents.abs()], vec![5000, cents.abs() - 5000]] {
+            let (db, _) = saver(pay);
+            for cents in parts {
+                by_hand_on(&db, "02-12", (from, to), cents);
+            }
+            let v = on(&db, "02-12");
+            assert_eq!(row(&v, name), None, "{name}");
+            let there = (v.goals[0].saved, v.savings, v.left);
+            assert_eq!(there, (2250, ticked.savings, before.left), "{name}");
+        }
+
+        // It didn't happen after all.
+        let moved = all::<Entry>(&db).unwrap();
+        let moved = moved.iter().find(|e| e.category.as_deref() == Some(TRANSFER));
+        let day = d("02-13");
+        act(&db, Act::RemoveEntry(moved.unwrap().id), day, noon(day)).unwrap();
+        let v = on(&db, "02-13");
+        assert_eq!((v.goals[0].saved, v.left), (0, before.left), "{name}");
+        assert_eq!(row(&v, name), Some(cents.abs()), "{name}");
+
+        // Or it is deleted because the bank doesn't have it.
+        let (db, _) = saver(pay);
+        tick(&db, "02-12", name);
+        let entries = all::<Entry>(&db).unwrap();
+        let moved = entries
+            .iter()
+            .find(|e| e.category.as_deref() == Some(TRANSFER))
+            .unwrap();
+        let shop = |day: &str| Row {
+            day: d(day),
+            name: "SHOP".into(),
+            cents: -100,
+        };
+        let rows = [shop("02-10"), shop("02-19")];
+        let decided = Decided {
+            gone: vec![moved.id],
+            ..Decided::default()
+        };
+        let day = d("02-20");
+        import(
+            &db,
+            moved.account.unwrap(),
+            (Bank::Rbc, None),
+            &rows,
+            &decided,
+            day,
+            noon(day),
+        )
+        .unwrap();
+        assert_eq!(on(&db, "02-20").goals[0].saved, 0, "{name}");
+
+        // Or a bank says so, in either account.
+        for (account, sign) in [("Chequing", -1), ("Savings", 1)] {
+            let (db, _) = saver(pay);
+            let row_of = |day: &str, cents| Row {
+                day: d(day),
+                name: "WWW TRANSFER 1204".into(),
+                cents,
+            };
+            let rows = [row_of("02-13", sign * cents)];
+            let of = id(&db, account);
+            let category = Some(TRANSFER.to_owned());
+            let given = Given {
+                category,
+                separate: false,
+            };
+            let decided = Decided {
+                rows: [(0, given)].into(),
+                ..Decided::default()
+            };
+            let day = d("02-14");
+            import(&db, of, (Bank::Rbc, None), &rows, &decided, day, noon(day)).unwrap();
+            let v = on(&db, "02-14");
+            assert_eq!(row(&v, name), None, "{name}, {account}");
+            let there = (v.goals[0].saved, v.savings);
+            assert_eq!(there, (2250, ticked.savings), "{name}, {account}");
+
+            // That was something else.
+            let entries = all::<Entry>(&db).unwrap();
+            let moved = entries.iter().find(|e| e.bank).unwrap().id;
+            act(&db, Act::Category(moved, "Food".into()), day, noon(day)).unwrap();
+            assert_eq!(on(&db, "02-14").goals[0].saved, 0, "{name}, {account}");
+        }
+    }
+}
+
+#[test]
+fn no_more_is_left_than_there_is() {
+    // The next pay is two weeks late, and nothing says that savings help out.
+    let db = worker();
+    for name in ["Pay", "To savings", "Extra on RBC"] {
+        tick(&db, "02-12", name);
+    }
+    for day in ["02-25", "02-28", "03-11"] {
+        let v = on(&db, day);
+        assert!(v.left <= v.chequing - v.due, "{day}: {} of {}", v.left, v.chequing);
+        assert!(v.set.iter().all(|s| s.1 >= 0), "{day}: {:?}", v.set);
     }
 }
 
@@ -1419,10 +1542,11 @@ fn what_is_done_never_changes_what_is_left() {
     let wrong: Vec<String> = std::thread::scope(|s| {
         let some = |n| {
             s.spawn(move || {
-                // One that was wrong once is always looked at: more came out of
-                // savings than was needed, and so nothing was kept for goals.
+                // Those that were wrong once are always looked at. In both, more
+                // came out of savings than was needed. In the second, a card was
+                // paid before the pay for it was there.
                 (from..from + rounds)
-                    .chain([13551])
+                    .chain([13551, 4040])
                     .filter(|r| r % 4 == n)
                     .flat_map(a_round)
                     .collect::<Vec<_>>()

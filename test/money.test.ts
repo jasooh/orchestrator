@@ -44,6 +44,28 @@ test("the first time a PIN is chosen, then an account is added", async () => {
   assert.deepEqual(wrong, []);
 });
 
+test("the day of a card's minimum is asked for, never guessed", async () => {
+  const { page, wrong } = await filled();
+  await page.getByRole("button", { name: "Add", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Account" }).click();
+  await dialog.getByLabel("Name").fill("Card C");
+  await dialog.getByLabel("Type").selectOption("Credit card");
+  const due = dialog.getByLabel("Due day of the month"),
+    save = dialog.getByRole("button", { name: "Save" });
+  assert.equal(await save.isDisabled(), false);
+  await dialog.getByLabel("Minimum a month").fill("40");
+  assert.equal(await save.isDisabled(), true);
+  assert.equal(await due.getAttribute("aria-invalid"), "true");
+  await due.fill("32");
+  assert.equal(await save.isDisabled(), true);
+  await due.fill("9");
+  await save.click();
+  await page.getByRole("button", { name: "Bills", exact: true }).click();
+  await box(page, "Card minimums").getByText("Card C, day 9").waitFor();
+  assert.deepEqual(wrong, []);
+});
+
 test("a wrong PIN shows nothing, and five of them make it wait", async () => {
   await fill(bench);
   await bench.call("shut_money");

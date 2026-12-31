@@ -36,9 +36,9 @@ Each with why, and what it costs if it is wrong.
 - Money opens with a PIN, no Touch ID yet — Touch ID can only be built and tried on a Mac — cost: typing 4 digits.
 - a forgotten PIN means deleting Money's data — nothing else could prove who it is — cost: importing and typing again.
 - the savings account holds the term savings, goals and emergency fund together; what it can't cover is taken from "Left to spend" — cost: a wrong figure if goals are kept elsewhere.
-- a bill due before the chequing balance was last typed counts as paid, and unpaid ones are shown for 30 days — cost: a missed bill can look paid after retyping the balance.
-- a payday is every two weeks from the one typed, none before it, and Friday if it falls on a weekend; without one, every other Friday from the start of the term — cost: other pay schedules don't fit.
-- terms that aren't planned are guessed as work after study with the last such costs, and are never called short — a guess counts no job — cost: the graph far ahead looks low.
+- a bill due before the chequing balance was last typed counts as paid, and unpaid ones are shown for 30 days — most bills pay themselves — cost: a missed one can look paid after retyping the balance. Card minimums and tuition stay until they are ticked or in a statement.
+- a payday is every two weeks from the one typed, none before it, and Friday if it falls on a weekend; without one, every other Friday from the start of the term, and none in the first two weeks of a new job — cost: other pay schedules don't fit.
+- terms that aren't planned are guessed as work after study with the last such costs, marked as a guess, and never called short — cost: the graph far ahead can be wrong in both directions.
 - the first and last day of a term can't be edited — they are the university's — cost: a co-op that starts late.
 - Calendar and alerts say only "Bill due", "Payday" or "Trial ends" — no names or amounts on a locked screen — cost: a look at Money to see which.
 - spending can be added on Today without the PIN and taken back for 10 minutes; Today never gets an amount back — cost: someone at the open laptop could add an entry.
@@ -70,10 +70,38 @@ Each with why, and what it costs if it is wrong.
 
 Tried on a simulated phone (Android 14): joining, changes both ways, the PIN, the back button, an alert with the app closed, the alarm after a restart, and a change from the laptop while the app is closed. It could make no pictures, so how it looks was checked in a browser of the same size. Not tried: the camera, a finger, the keyboard, a real phone's battery saving, and how fast it is. `docs/phone-check.md` covers those.
 
+## Money, after the review
+
+Six reviewers tried the app as its user. In Money the figures were right one by one, but did not add up to a plan. What was decided:
+
+- on every payday all the money in chequing gets a purpose, in the order of the design: bills and minimums, this budget, the next study term, extra on the cards, the emergency fund. The same function does it for today and for every payday ahead, so that the plan and the graph can't disagree — cost: a change to the order changes everything at once.
+- "Left to spend" is what is left of that. Ticking something off never changes it; only spending does — tested with thousands of random planners.
+- what is bought with a card comes off "Left to spend" as "On cards", and is paid with the next pay — otherwise a card is a way around the budget — cost: someone who pays the card at once sees it for a moment as both.
+- there are two calculations: a sure one, for what is short and for the next payday, and a hoped one that counts unconfirmed OSAP and jobs, for the debt-free date and the graphs. What is only short until something is confirmed is said in black, not red — cost: the graph is too hopeful if a job falls through.
+- a minimum is paid on its day, and the extra goes beyond it. A tick on a card asks how much it was — paying more than the minimum is the point.
+- in a work term, savings pay what the next pays can't before the budget is cut.
+- a pay counts as come if it is ticked, if at least half of it came in within 5 days, or if the balance typed since then has it. Up to 5 days early or late is the same pay.
+- paydays of the last 30 days on which nothing was done are caught up at once.
+- "Left to spend" is never more than chequing has after its bills. If a pay is late, savings aren't counted on by themselves — cost: it can be red until the pay is ticked.
+- goals and the emergency fund get their part of what goes to savings, whether it is ticked, typed as a transfer, or read from a statement. The next term comes first. If a transfer is deleted, they give it back — cost: a statement only does this for the last payday; for earlier ones the amount is typed.
+- a card with a minimum needs its due day. It isn't filled in with the 1st.
+- goals are "too much" when they take more than half of what there is to spend.
+- a new term is asked about 5 weeks before it starts, not 2 — tuition can be due before the first day. In a planned work term the study term after it is asked for at once, since saving for it has begun.
+- tuition is due on a day that is typed, or on the first day of the term. It is paid from savings, not from the pay — cost: without the day, the plan can be some weeks late.
+- OSAP grants and loans are typed apart. Loans are a debt of their own, never mixed with the cards.
+- "Paid off by" is the last term. No study term is saved for after it, so a wrong one makes the plan too hopeful.
+- a chosen payment on the cards never counts more than there is. Only the slider that was moved is kept; the other stays automatic.
+- a balance is dated. It turns red after a week for chequing and cards, and after 5 weeks for savings and loans.
+- the check-in covers Monday to Sunday and stays from Sunday until it is done; the tax return stands from March 1 until it is filed — cost: one box more on the Overview.
+- importing asks about an entry of your own that is within 3 days and nearly the same amount ("Logged as $46": "Same one" or "Not this"). Without an answer it counts as the same — cost: two real purchases become one, until you say so.
+- entries of your own that the statement doesn't have are listed, and stay unless you delete them.
+- an import ends with the balance that the bank shows. What you type there is the last word.
+- the bank's own words, such as "CONTACTLESS INTERAC PURCHASE", don't count when a category is learned from a name.
+- a late card payment or tuition alerts every day, for up to 30 days. Late bills don't — cost: a bill that really failed is only red in the app.
+
 ## Small faults left
 
 - choosing a file for longer than a minute locks Money, and the file has to be chosen again
-- in a narrow window the spending bars are short
 - pressing "Change" for courses in Settings drops unsaved alert settings without asking
 - closing the window to the menu bar was not tried on a real desktop
 - switching a bell on for a date less than 7 days away shows its alert at once

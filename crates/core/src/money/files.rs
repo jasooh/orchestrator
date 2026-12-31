@@ -376,10 +376,10 @@ pub fn import(
         let Some(mut of) = one::<Account>(db, account)? else {
             return Ok(());
         };
-        let entries = all::<Entry>(db)?;
+        let (entries, known) = (all::<Entry>(db)?, transfers(db)?);
         let seen = preview(db, account, file.0, rows)?;
         for gone in seen.missing.iter().filter(|m| decided.gone.contains(&m.id)) {
-            remove(db, e, gone.id)?;
+            remove(db, e, gone.id, today)?;
         }
         let mut new = vec![];
         for row in seen.rows {
@@ -426,6 +426,7 @@ pub fn import(
         for id in new {
             pair(db, e, id)?;
         }
+        share(db, e, &known, today)?;
         of.file = Some(file);
         if let Some(balance) = decided.balance {
             let owed = matches!(of.kind, Kind::Card | Kind::Loan);

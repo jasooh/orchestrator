@@ -1,6 +1,7 @@
 //! Saved deadlines, in SQLite.
 
 use std::path::Path;
+use std::sync::Once;
 
 use chrono::Utc;
 use rusqlite::{params, types::Type, Connection, Error, OptionalExtension, Transaction, TransactionBehavior};
@@ -18,6 +19,11 @@ pub struct Key(pub [u8; 32]);
 
 /// Fails if the file was made with another key.
 pub fn open(path: &Path, key: &Key) -> Result<Connection> {
+    // The first one of a program sets SQLCipher up. One that is opened meanwhile
+    // would be refused its key, as if that were wrong.
+    static FIRST: Once = Once::new();
+    FIRST.call_once(|| drop(Connection::open_in_memory()));
+
     let db = Connection::open(path)?;
     let hex: String = key.0.iter().map(|b| format!("{b:02x}")).collect();
     db.pragma_update(None, "key", format!("x'{hex}'"))?;
@@ -297,6 +303,34 @@ mod tests {
 
     fn db() -> Connection {
         open(Path::new(":memory:"), &Key([0; 32])).unwrap()
+    }
+
+    /// Only the first ones of a program can get in each other's way, so each try
+    /// is a program of its own.
+    #[test]
+    fn the_first_ones_can_be_opened_at_once() {
+        let me = std::env::current_exe().unwrap();
+        let of = ["--exact", "store::tests::opened_at_once", "--ignored"];
+        let some = || {
+            for _ in 0..50 {
+                let done = std::process::Command::new(&me).args(of).output().unwrap();
+                let said = String::from_utf8_lossy(&done.stdout);
+                assert!(said.contains("1 passed"), "{said}");
+            }
+        };
+        std::thread::scope(|s| (0..4).for_each(|_| drop(s.spawn(some))));
+    }
+    #[test]
+    #[ignore = "started by the one above"]
+    fn opened_at_once() {
+        let all = std::sync::Barrier::new(16);
+        let one = |n: u64| {
+            all.wait();
+            std::thread::sleep(std::time::Duration::from_micros(n * 15));
+            drop(db());
+        };
+        let one = &one;
+        std::thread::scope(|s| (0..16u64).for_each(|n| drop(s.spawn(move || one(n)))));
     }
 
     fn math(d: Deadline) -> Deadline {
