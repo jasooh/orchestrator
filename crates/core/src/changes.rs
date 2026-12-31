@@ -66,7 +66,8 @@ pub fn record(
         };
     }
     let (was, is) = (fields(before), fields(after));
-    let dropped = was.keys().filter(|k| !is.contains_key(*k)).map(|k| (k, &Value::Null));
+    let dropped = was.iter().filter(|(k, v)| !v.is_null() && !is.contains_key(*k));
+    let dropped = dropped.map(|(k, _)| (k, &Value::Null));
     for (field, value) in is.iter().filter(|(k, v)| was.get(*k) != Some(v)).chain(dropped) {
         insert(db, kind, item, field, value, now)?;
     }

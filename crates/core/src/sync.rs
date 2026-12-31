@@ -62,21 +62,26 @@ pub fn shared(setting: &str) -> bool {
 /// What checks collect. Only how it is now matters, not how it was.
 const COLLECTED: [&str; 4] = ["deadline", "update", "setting", "map"];
 
-/// What isn't there and what is empty are the same.
-fn tidy(fields: Map<String, Value>) -> Map<String, Value> {
-    fields.into_iter().filter(|(_, v)| !v.is_null()).collect()
+/// What isn't there and what is empty are the same, but not where empty means
+/// that you switched it off.
+fn tidy(item: &str, fields: Map<String, Value>) -> Map<String, Value> {
+    let off = |field: &str| item == "alerts" && ["summary", "quiet"].contains(&field);
+    fields
+        .into_iter()
+        .filter(|(name, v)| !v.is_null() || off(name))
+        .collect()
 }
 
-fn object(text: &str) -> Option<Map<String, Value>> {
+fn object(item: &str, text: &str) -> Option<Map<String, Value>> {
     match serde_json::from_str(text) {
-        Ok(Value::Object(fields)) => Some(tidy(fields)),
+        Ok(Value::Object(fields)) => Some(tidy(item, fields)),
         _ => None,
     }
 }
 
 /// A setting with fields has each of them merged. Any other counts as a whole.
-fn setting(text: &str) -> (&'static str, Map<String, Value>) {
-    match object(text) {
+fn setting(name: &str, text: &str) -> (&'static str, Map<String, Value>) {
+    match object(name, text) {
         Some(fields) => ("map", fields),
         None => ("setting", Map::from_iter([("value".into(), text.into())])),
     }
@@ -109,8 +114,9 @@ pub fn tables(db: &Connection) -> Result<Tables> {
         let mut query = db.prepare_cached(sql)?;
         let mut rows = query.query([])?;
         while let Some(r) = rows.next()? {
-            let data = object(&r.get::<_, String>(2)?).unwrap_or_default();
-            all.insert((r.get(0)?, r.get(1)?), data);
+            let item: String = r.get(1)?;
+            let data = object(&item, &r.get::<_, String>(2)?).unwrap_or_default();
+            all.insert((r.get(0)?, item), data);
         }
     }
     let note: Option<String> = db
@@ -134,7 +140,7 @@ pub fn tables(db: &Connection) -> Result<Tables> {
     while let Some(r) = rows.next()? {
         let key: String = r.get(0)?;
         if shared(&key) {
-            let (kind, fields) = setting(&r.get::<_, String>(1)?);
+            let (kind, fields) = setting(&key, &r.get::<_, String>(1)?);
             all.insert((kind.into(), key), fields);
         }
     }
@@ -151,7 +157,7 @@ fn fold(changes: &[Change]) -> Option<Map<String, Value>> {
     for c in changes.iter().filter(|c| !c.field.is_empty()) {
         fields.insert(c.field.clone(), c.value.clone());
     }
-    Some(tidy(fields))
+    Some(tidy(&last.item, fields))
 }
 
 /// How everything stands in the record.
