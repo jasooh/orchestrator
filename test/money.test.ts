@@ -75,7 +75,7 @@ test("the calendar opens on the day of the next bill", async () => {
     await page.getByRole("button", { name: tab, exact: true }).click();
     await box(page, region).getByRole("button", { name: "Calendar" }).click();
     await page.getByRole("complementary").getByText("Feb 8", { exact: true }).waitFor();
-    await page.getByRole("complementary").getByText("1 bill", { exact: true }).waitFor();
+    await page.getByRole("complementary").getByText(/\b1 bill$/).waitFor();
     await nav(page, "Money");
   }
   assert.deepEqual(wrong, []);
