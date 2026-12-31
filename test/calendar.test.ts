@@ -8,8 +8,8 @@ before(async () => void (bench = await startBench()));
 after(() => bench.stop());
 beforeEach(() => bench.seed(semester()).then(() => {}));
 
-const calendar = async () => {
-  const { page, wrong } = await bench.open();
+const calendar = async (how = {}) => {
+  const { page, wrong } = await bench.open(how);
   await page.getByRole("navigation").getByRole("button", { name: "Calendar" }).click();
   await page.getByRole("heading", { name: "February", exact: true }).waitFor();
   return { page, wrong };
@@ -239,6 +239,60 @@ test("a day with something that isn't confirmed", async () => {
   const item = page.getByRole("dialog", { name: "STAT 231" });
   assert.equal(await item.getByLabel("Date", { exact: true }).inputValue(), "2027-02-11");
   assert.equal(await item.getByLabel("Time").inputValue(), "16:30");
+});
+
+test("the month says which course, and shows an exam first", async () => {
+  const { page } = await calendar();
+  const cell = (day: string, on = page) => on.locator(`[data-day="2027-${day}"]`);
+  const names = (day: string) => cell(day).locator("[data-item]").allTextContents();
+  await cell("02-10").getByText("Midterm").waitFor();
+  assert.deepEqual(await names("02-10"), ["MATH Midterm"]);
+  assert.deepEqual(await names("02-18"), ["MATH Assignment 5"]);
+  const weight = (day: string) =>
+    cell(day)
+      .locator("[data-item]")
+      .first()
+      .evaluate((e) => getComputedStyle(e).fontWeight);
+  assert.deepEqual([await weight("02-10"), await weight("02-18")], ["700", "400"]);
+  // Neither the exam nor what is due is hidden behind what else there is.
+  for (const text of ["Gym 7 am", "Office hours 9 am", "Lunch 12 pm"]) await bench.call("set_event", { id: null, day: "2027-02-10", text });
+  const more = { source: "LearnDropbox", when: on("02-10 23:59") } as const;
+  const sites = semester();
+  sites.items.push({ ...more, course: "CS 241", title: "Reading 12" }, { ...more, course: "CS 245", title: "Proof 3" });
+  sites.courses.push("CS 245");
+  await bench.seed(sites);
+  for (const text of ["Gym 7 am", "Office hours 9 am", "Lunch 12 pm"]) await bench.call("set_event", { id: null, day: "2027-02-10", text });
+  const next = await calendar();
+  const full = next.page.locator('[data-day="2027-02-10"]');
+  await full.getByText("+3").waitFor();
+  // Two courses with the same letters have their numbers too.
+  assert.deepEqual(await full.locator("[data-item]").allTextContents(), ["MATH Midterm", "CS 245 Proof 3", "CS 241 Reading 12"]);
+  // On the phone there is a mark for each, up to three, and an exam's is longer.
+  const small = await calendar({ phone: true });
+  const wide = (day: string) =>
+    small.page.locator(`[data-day="2027-${day}"] i`).evaluateAll((all) => all.map((e) => Math.round(e.getBoundingClientRect().width)));
+  await small.page.locator('[data-day="2027-02-10"] i').first().waitFor();
+  assert.deepEqual([await wide("02-10"), await wide("02-18"), await wide("02-13")], [[18, 8, 8], [8], []]);
+});
+
+test("the week after this one is always there", async () => {
+  // The last week of a month that ends on a Sunday.
+  const now = "2027-02-22T09:00:00-05:00";
+  for (const how of [{ now }, { now, width: 1120, height: 700 }, { now, phone: true }, { now, phone: true, width: 360, height: 640 }]) {
+    const { page } = await calendar(how);
+    const day = page.locator('[data-day="2027-03-03"]');
+    await day.waitFor();
+    const box = (await day.boundingBox())!;
+    const end = how.phone ? (await page.getByRole("navigation").boundingBox())!.y : (how.height ?? 850);
+    assert.ok(box.y >= 0 && box.y + 40 <= end, `${JSON.stringify(how)}: ${box.y}`);
+    assert.equal(await page.locator('[data-day="2027-03-08"]').count(), 0);
+    await page.context().close();
+  }
+  // Another month has only its own weeks.
+  const { page } = await calendar({ now });
+  await page.getByRole("button", { name: "January", exact: true }).click();
+  await page.locator('[data-day="2027-01-04"]').waitFor();
+  await page.locator('[data-day="2027-02-01"]').waitFor({ state: "detached" });
 });
 
 test("a full day, other months and the arrow keys", async () => {

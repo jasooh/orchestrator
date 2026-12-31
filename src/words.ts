@@ -21,6 +21,15 @@ export const weight = (e: Entry) => {
 };
 export const worth = (e: Entry) => (weight(e) === null ? "" : `${weight(e)}%`);
 
+export const count = (n: number, one: string, many = `${one}s`) => n > 0 && `${n} ${n === 1 ? one : many}`;
+/** "2 exams, 4 due, 45%", the last only if each of them has a weight of its own. */
+export const asOne = (entries: Entry[]) => {
+  const exams = entries.filter((e) => e.test).length;
+  const own = entries.map((e) => (/^\d+(\.\d+)?%$/.test(e.worth ?? "") ? parseFloat(e.worth!) : NaN));
+  const all = own.reduce((a, b) => a + b, 0);
+  return [count(exams, "exam"), count(entries.length - exams, "due", "due"), all > 0 && percent(all)].filter(Boolean).join(", ");
+};
+
 export function updateText(u: Update, today: string): string {
   const day = u.now && short(u.now.day, today);
   switch (u.kind) {

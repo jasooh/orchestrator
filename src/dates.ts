@@ -36,6 +36,9 @@ export const mondayOf = (day: string) => plus(day, -((utc(day).getUTCDay() + 6) 
 export const long = (day: string) => `${weekday(day)}, ${monthName(day)} ${dayNumber(day)}`;
 /** "Feb 4" */
 export const monthDay = (day: string) => `${monthName(day).slice(0, 3)} ${dayNumber(day)}`;
+/** "Mar 1–7", or "Mar 29–Apr 4" */
+export const range = (from: string, to: string) =>
+  from === to ? monthDay(from) : `${monthDay(from)}–${from.slice(0, 7) === to.slice(0, 7) ? dayNumber(to) : monthDay(to)}`;
 /** "Thu 4", or "Thu Mar 4" in another month than today. */
 export const short = (day: string, today: string) =>
   `${weekday(day).slice(0, 3)} ${day.slice(0, 7) === today.slice(0, 7) ? dayNumber(day) : monthDay(day)}`;

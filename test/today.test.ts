@@ -125,7 +125,8 @@ test("a site that was left out is asked for until you say that you don't use it"
     "Crowdmark | Not used | Sign in",
   ]);
   const phone = await bench.open({ phone: true });
-  const there = phone.page.getByRole("region", { name: "To do" }).locator(":scope > div", { hasText: "On laptop" });
+  // Nothing to do there, so it stands below what is due in the next days.
+  const there = phone.page.getByRole("region", { name: "Sites" }).locator(":scope > div", { hasText: "On laptop" });
   await there.nth(2).waitFor();
   assert.deepEqual(await parts(there), ["Course outlines | On laptop", "Odyssey | On laptop", "Crowdmark | On laptop"]);
 
@@ -384,7 +385,9 @@ test("the day of an exam", async () => {
   await bench.seed(sites);
   const { page } = await bench.open({ phone: true });
   await head(page).getByText("Examtoday, 1 left", { exact: true }).waitFor();
-  await page.getByRole("region", { name: "Next exam" }).getByRole("button", { name: "CS 241 final exam", exact: true }).waitFor();
+  // On the phone it is among the rest of the day, so the one after it is next.
+  await page.locator("section").first().getByText("CS 241 final exam").waitFor();
+  await page.getByRole("region", { name: "Next exam" }).getByRole("button", { name: "MATH 239 midterm", exact: true }).waitFor();
   // And two of them are said to be two.
   sites.items.push({ ...final, course: "PHYS 121", when: on("02-04 09:00-11:30") });
   await bench.seed(sites);
@@ -473,15 +476,79 @@ test("adding something", async () => {
   await page.getByRole("region", { name: "Next 7 days" }).getByRole("button", { name: "Essay" }).waitFor();
 });
 
-test("later is short until asked", async () => {
+test("later by weeks, with every exam", async () => {
   const sites = semester();
   for (let i = 0; i < 9; i++)
     sites.items.push({ source: "LearnDropbox", course: "CS 241", title: `Lab ${10 + i}`, when: on(`03-${10 + i} 17:00`) });
   await bench.seed(sites);
   const { page } = await bench.open();
   const later = page.getByRole("region", { name: "Later" });
+  const weeks = async () => {
+    const all = await later.locator("h3, li").evaluateAll((all) => all.map((e) => (e.tagName === "H3" ? "# " : "") + e.textContent));
+    return all.map((t) => t.replace(/(#.*)|^(.*?)(MATH|STAT|CS|PHYS).*/, (_, week, name) => week ?? name));
+  };
   await later.getByRole("listitem").first().waitFor();
-  assert.equal(await later.getByRole("listitem").count(), 5);
-  await later.getByRole("button", { name: /^Show all/ }).click();
+  const near = ["# Feb 12–14, 1 due, 5%", "Project proposal", "# Feb 15–21, 2 due, 7%", "Quiz 4", "Assignment 5"];
+  const exams = ["# Mar 1–7, 1 exam, 25%", "Midterm"];
+  // Three weeks are always listed, and every exam.
+  assert.deepEqual(await weeks(), [...near, ...exams, "# Apr 12–18, 1 exam, 50%", "Final"]);
+  await later.getByRole("button", { name: "Show all 14" }).click();
   await later.getByText("Lab 18").waitFor();
+  assert.deepEqual((await weeks()).slice(7, 10), ["# Mar 8–14, 5 due", "Lab 10", "Lab 11"]);
+  await later.getByRole("button", { name: "Show fewer" }).click();
+  await later.getByText("Lab 18").waitFor({ state: "detached" });
+  // A week that is in two months, with both.
+  sites.items.push({ source: "Odyssey", course: "PHYS 121", title: "Final", when: on("04-01 09:00-11:30"), test: true, worth: "40%" });
+  await bench.seed(sites);
+  const next = await bench.open({ now: "2027-03-15T09:00:00-04:00" });
+  await next.page.getByRole("region", { name: "Later" }).getByText("Mar 29–Apr 4, 1 exam, 40%").waitFor();
+});
+
+test("what has been late for more than a week stands below", async () => {
+  const sites = semester();
+  const more = { source: "LearnDropbox", course: "CS 241" } as const;
+  sites.items.push(
+    { ...more, title: "Old lab", when: on("01-20 17:00") },
+    { ...more, title: "Essay", when: on("01-28 17:00") },
+    { ...more, title: "Lab 1", when: on("02-02 17:00") },
+  );
+  await bench.seed(sites);
+  const { page } = await bench.open();
+  const names = (region: string) => page.getByRole("region", { name: region, exact: true }).locator("button:not([role])").allTextContents();
+  await page.locator("section").first().getByText("3left today, 1 late", { exact: true }).waitFor();
+  assert.deepEqual(await names("To do"), ["Essay", "Lab 1", "Quiz 3", "A3"]);
+  const late = page.getByRole("region", { name: "Late", exact: true });
+  assert.deepEqual(await names("Late"), ["Old lab"]);
+  assert.equal(await late.getByText("Wed Jan 20").evaluate((e) => getComputedStyle(e).color), "rgb(176, 13, 38)");
+  const order = await page.getByRole("main").locator("section h2").allTextContents();
+  assert.deepEqual(order, ["Rest of day", "To do", "Next 7 days", "Late", "Later"]);
+  // It stays there when it is ticked, to be seen and taken back.
+  await late.getByRole("checkbox").click();
+  await page.locator("section").first().getByText("3left today", { exact: true }).waitFor();
+  assert.deepEqual(await names("Late"), ["Old lab"]);
+});
+
+test("the phone's first look has the next exam and the next days", async () => {
+  const sites = semester();
+  sites.items.push({ source: "LearnDropbox", course: "MATH 239", title: "Reading", when: on("02-04 20:00") });
+  await bench.seed(sites);
+  await bench.call("set_event", { id: null, day: "2027-02-04", text: "Volleyball 7 pm" });
+  const seen = async (size: object) => {
+    const { page } = await bench.open({ phone: true, ...size });
+    const bar = page.locator("[data-bar]");
+    await bar.waitFor();
+    const end = (await bar.boundingBox())!.y;
+    return { page, seen: async (e: Locator) => ((b) => b.y + b.height <= end)((await e.boundingBox())!) };
+  };
+  const one = await seen({});
+  assert.equal(await one.seen(one.page.getByRole("region", { name: "Next exam" })), true);
+  assert.equal(await one.seen(one.page.getByRole("region", { name: "Next 7 days" }).getByText("Lab 2")), true);
+  const small = await seen({ width: 360, height: 640 });
+  assert.equal(await small.seen(small.page.getByRole("region", { name: "Next exam" })), true);
+  // What is due stands under To do, and is not said twice.
+  const rest = one.page.locator("section").first().getByRole("listitem");
+  assert.deepEqual(await parts(rest), ["2:30 | CS 241 lecture | MC 4045", "7:00 | Volleyball"]);
+  const evening = await bench.open({ phone: true, now: "2027-02-04T21:00:00-05:00" });
+  await evening.page.getByRole("region", { name: "To do" }).getByText("Quiz 3").waitFor();
+  assert.equal(await evening.page.getByText("Free").count(), 0, "something is still due");
 });

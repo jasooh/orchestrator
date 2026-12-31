@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { api, type DayItem, type Wrote } from "../api.ts";
+import { api, OTHER, type DayItem, type Wrote } from "../api.ts";
 import { Button } from "../components/ui/button.tsx";
 import { Dialog } from "../components/ui/dialog.tsx";
 import { clock, dayNumber, firstOf, lastOf, long, mondayOf, monthDay, monthName, plus, short, weekday } from "../dates.ts";
@@ -9,34 +9,51 @@ import { Typed } from "../parts/Typed.tsx";
 import { phone } from "../phone.ts";
 import { Figure, Screen } from "../parts/Shell.tsx";
 import { useDays, usePlanner } from "../state.tsx";
-import { unknown } from "../words.ts";
+import { count, unknown } from "../words.ts";
 
 const kinds = ["school", "relationship", "money", "events"] as const;
 type Kind = (typeof kinds)[number];
 const kindOf = (i: DayItem): Kind =>
   i.kind === "event" ? "events" : i.kind === "date" ? "relationship" : i.kind === "money" ? "money" : "school";
-const count = (n: number, one: string, many = `${one}s`) => n > 0 && `${n} ${n === 1 ? one : many}`;
 const MOST = 3;
 
-const Dot = ({ kind }: { kind: Kind }) => (
+/** Exams first, then what is due, and the rest as in the day. */
+const first = (items: DayItem[]) => {
+  const at = (i: DayItem) => (i.kind === "exam" ? 0 : i.kind === "due" ? 1 : 2);
+  return [...items].sort((a, b) => at(a) - at(b));
+};
+/** "STAT" and what it is, or "STAT 231" if two courses have the same letters. */
+const subject = (i: DayItem, courses: string[]) => {
+  if (!i.course || i.course === OTHER) return "";
+  const letters = i.course.split(" ")[0];
+  return `${courses.filter((c) => c.split(" ")[0] === letters).length > 1 ? i.course : letters} `;
+};
+
+/** An exam has a longer one. */
+const Dot = ({ kind, exam }: { kind: Kind; exam?: boolean }) => (
   <i
     aria-hidden
-    className={`size-2 shrink-0 ${{ school: "rounded-[2px] bg-current", relationship: "rounded-full border-2 border-current", money: "rounded-[2px] border-[1.5px] border-current", events: "rounded-full bg-current" }[kind]}`}
+    className={`${exam ? "h-3.5 w-2 phone:h-2 phone:w-[18px]" : "size-2"} shrink-0 ${{ school: "rounded-[2px] bg-current", relationship: "rounded-full border-2 border-current", money: "rounded-[2px] border-[1.5px] border-current", events: "rounded-full bg-current" }[kind]}`}
   />
 );
 
 export const Calendar = () => {
-  const { now } = usePlanner();
+  const { saved, now } = usePlanner();
   const [day, setDay] = useState(now.day);
   const [month, setMonth] = useState(firstOf(now.day));
   const [off, setOff] = useState<Kind[]>([]);
+  // The week after this one is always there, also at the end of a month.
+  const nextWeek = plus(mondayOf(now.day), 7),
+    lastWeek = mondayOf(lastOf(month));
   const from = mondayOf(month),
-    to = plus(mondayOf(lastOf(month)), 6);
+    to = plus(month === firstOf(now.day) && nextWeek > lastWeek ? nextWeek : lastWeek, 6);
   const days = useDays(from, to);
   // The last one stays until the next is there.
   const last = useRef(days);
   if (days) last.current = days;
   const cells = Array.from({ length: Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1 }, (_, i) => plus(from, i));
+  // Lower rows, so that as many weeks as there may be fit a small window.
+  const low = !phone && (cells.length > 35 || innerHeight < 780);
   const at = (d: string) => last.current?.find((x) => x.day === d)?.items ?? [];
   const seen = (i: DayItem) => !off.includes(kindOf(i));
 
@@ -100,10 +117,14 @@ export const Calendar = () => {
           </span>
         ))}
       </div>
-      <div className="grid flex-1 auto-rows-[minmax(112px,143px)] grid-cols-7 phone:flex-none phone:auto-rows-[52px]" onKeyDown={move}>
+      <div
+        className={`grid min-h-0 flex-1 grid-cols-7 phone:flex-none phone:auto-rows-[52px] ${low ? "auto-rows-[minmax(99px,143px)]" : "auto-rows-[minmax(112px,143px)]"}`}
+        onKeyDown={move}
+      >
         {cells.map((d, n) => {
           // A day that isn't confirmed stands only in the list of that day.
-          const items = at(d).filter((i) => seen(i) && i.kind !== "class" && i.kind !== "free" && i.kind !== "maybe");
+          const items = first(at(d).filter((i) => seen(i) && i.kind !== "class" && i.kind !== "free" && i.kind !== "maybe"));
+          const shown = low && items.length > MOST ? MOST - 1 : MOST;
           const on = d === day,
             outside = firstOf(d) !== month;
           return (
@@ -113,9 +134,9 @@ export const Calendar = () => {
               data-day={d}
               tabIndex={on ? 0 : -1}
               aria-pressed={on}
-              aria-label={[long(d), ...items.map((i) => i.title)].join(", ")}
+              aria-label={[long(d), ...items.map((i) => (i.course && i.course !== OTHER ? `${i.course} ${i.title}` : i.title))].join(", ")}
               onClick={() => pick(d)}
-              className={`flex min-w-0 flex-col items-stretch px-1.5 pt-2 text-left focus-visible:-outline-offset-2 ${n >= 7 ? "border-t border-line" : ""} ${
+              className={`flex min-w-0 flex-col items-stretch pt-2 pl-1.5 text-left focus-visible:-outline-offset-2 ${n >= 7 ? "border-t border-line" : ""} ${
                 on ? "rounded border-transparent bg-ink text-white focus-visible:outline-white" : "hover:bg-row"
               }`}
             >
@@ -124,21 +145,28 @@ export const Calendar = () => {
               </span>
               {phone && (
                 <span className="flex gap-[3px]">
-                  {[...new Set(items.map(kindOf))].map((k) => (
-                    <Dot key={k} kind={k} />
+                  {items.slice(0, MOST).map((i, k) => (
+                    <Dot key={k} kind={kindOf(i)} exam={i.kind === "exam"} />
                   ))}
                 </span>
               )}
-              {(phone ? [] : items.slice(0, MOST)).map((i, k) => (
-                <span
-                  key={k}
-                  className={`flex h-[23px] items-center gap-[5px] text-[14px] ${i.done ? (on ? "opacity-70" : "text-quiet") : ""}`}
-                >
-                  <Dot kind={kindOf(i)} />
-                  <span className={`truncate ${i.done ? "line-through" : ""}`}>{i.title}</span>
-                </span>
-              ))}
-              {!phone && items.length > MOST && <span className="pl-[13px] text-[13px] leading-[18px]">+{items.length - MOST}</span>}
+              {(phone ? [] : items.slice(0, shown)).map((i, k) => {
+                // The number at its end stays if it is cut.
+                const [, name, number] = /^(.*?)( \S*\d+)?$/.exec(subject(i, saved.courses) + i.title)!;
+                return (
+                  <span
+                    key={k}
+                    className={`flex h-[23px] items-center text-[13px] tracking-[-0.02em] ${i.kind === "exam" ? "font-bold" : ""} ${i.done ? (on ? "opacity-70" : "text-quiet") : ""}`}
+                  >
+                    <Dot kind={kindOf(i)} exam={i.kind === "exam"} />
+                    <span data-item="" className={`ml-1 flex min-w-0 whitespace-pre ${i.done ? "line-through" : ""}`}>
+                      <span className="truncate">{name}</span>
+                      <span className="shrink-0">{number}</span>
+                    </span>
+                  </span>
+                );
+              })}
+              {!phone && items.length > shown && <span className="pl-3 text-[13px] leading-[18px]">+{items.length - shown}</span>}
             </button>
           );
         })}
