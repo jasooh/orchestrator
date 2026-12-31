@@ -1,9 +1,11 @@
 import { useRef, useState } from "react";
-import { api, type DayItem } from "../api.ts";
+import { api, type DayItem, type Wrote } from "../api.ts";
 import { Button } from "../components/ui/button.tsx";
-import { dayNumber, firstOf, lastOf, long, mondayOf, monthDay, monthName, plus, weekday } from "../dates.ts";
+import { Dialog } from "../components/ui/dialog.tsx";
+import { clock, dayNumber, firstOf, lastOf, long, mondayOf, monthDay, monthName, plus, short, weekday } from "../dates.ts";
 import { DayList } from "../parts/DayList.tsx";
-import { Typed, written } from "../parts/Typed.tsx";
+import { Field, Input } from "../parts/fields.tsx";
+import { Typed } from "../parts/Typed.tsx";
 import { phone } from "../phone.ts";
 import { Figure, Screen } from "../parts/Shell.tsx";
 import { useDays, usePlanner } from "../state.tsx";
@@ -178,37 +180,62 @@ const Panel = ({ day, items, all }: { day: string; items: DayItem[]; all: DayIte
   );
 };
 
+/** "Dentist added, Fri 5, 10:00 am" */
+const told = ({ title, when, often }: Wrote, what: string, today: string) => {
+  if (!when) return `${title} deleted`;
+  const year = when.day.slice(0, 4);
+  const on = short(when.day, today) + (year === today.slice(0, 4) ? "" : `, ${year}`);
+  return [`${title} ${what}`, on, when.time && clock(when.time), often].filter(Boolean).join(", ");
+};
+
+type Write = (work: () => Promise<Wrote>, what: string) => Promise<boolean>;
+
 /** Typed like a list. There is always an empty line at the end. */
 const Events = ({ day, items }: { day: string; items: DayItem[] }) => {
-  const { saved } = usePlanner();
-  const here = items.map((i) => saved.events.find((e) => String(e.id) === i.id)).filter((e) => !!e);
+  const { saved, now, attempt, say } = usePlanner();
+  const [added, setAdded] = useState(0);
+  const write: Write = (work, what) =>
+    attempt(async () => {
+      const wrote = await work();
+      say({ text: told(wrote, what, now.day), undo: () => api.undoEvent(wrote.undo) });
+      return wrote.saved;
+    });
   return (
     <section aria-label="Events">
       <h2 className="head mb-2">Events</h2>
-      {here.map((e) => (
-        <Line key={e.id} id={e.id} text={e.text} day={day} weekly={!!items.find((i) => i.id === String(e.id))?.weekly} />
-      ))}
-      <Line key={`new ${here.length}`} id={null} text="" day={day} weekly={false} />
+      {items.map((i) => {
+        const e = saved.events.find((e) => String(e.id) === i.id);
+        return e && <Line key={e.id} item={i} id={e.id} text={e.text} day={day} write={write} />;
+      })}
+      {/* A new one may go to another day, and this line is empty again. */}
+      <div key={`new ${added}`} className="flex h-[45px] border-t border-rule">
+        <Typed
+          text=""
+          name="Event"
+          empty="New event"
+          example="Volleyball 7 pm weekly"
+          save={async (text) => (await write(() => api.event(null, day, text), "added")) && setAdded(added + 1)}
+        />
+      </div>
     </section>
   );
 };
 
-const Line = ({ id, text, day, weekly }: { id: number | null; text: string; day: string; weekly: boolean }) => {
-  const { saved, attempt, say } = usePlanner();
-  const save = (now: string) =>
-    attempt(async () => {
-      const next = await api.event(id, day, now);
-      const mine = id ?? next.events.find((e) => !saved.events.some((o) => o.id === e.id))?.id;
-      const start = saved.events.find((e) => e.id === id)?.day ?? day;
-      if (mine !== undefined) say({ text: written(text, now), undo: () => api.event(mine, start, text) });
-      return next;
-    });
+const Line = ({ item, id, text, day, write }: { item: DayItem; id: number; text: string; day: string; write: Write }) => {
+  const { attempt } = usePlanner();
+  const [open, setOpen] = useState(false);
   const skip = () =>
-    attempt(() => api.skip(id!, day, true), { text: `${text}: ${monthDay(day)} skipped`, undo: () => api.skip(id!, day, false) });
+    attempt(() => api.skip(id, day, true), { text: `${text}: ${monthDay(day)} skipped`, undo: () => api.skip(id, day, false) });
   return (
-    <div className="flex h-[45px] items-center gap-3 border-t border-rule">
-      <Typed text={text} name="Event" empty="New event" save={save} />
-      {weekly && (
+    <div className="flex h-[45px] items-center gap-4 border-t border-rule">
+      {/* Without its text it is gone on this day only. */}
+      <Typed
+        text={text}
+        name="Event"
+        empty="New event"
+        save={(now) => (!now && item.often ? skip() : write(() => api.event(id, day, now), "saved"))}
+      />
+      {item.often && (
         <button
           type="button"
           className="link reach text-[14px]"
@@ -218,6 +245,44 @@ const Line = ({ id, text, day, weekly }: { id: number | null; text: string; day:
           Skip
         </button>
       )}
+      <button type="button" className="link reach text-[14px]" aria-label={`Edit ${text}`} onClick={() => setOpen(true)}>
+        Edit
+      </button>
+      <Dialog title={item.title} open={open} onClose={() => setOpen(false)}>
+        <Edit item={item} id={id} day={day} write={write} close={() => setOpen(false)} />
+      </Dialog>
     </div>
+  );
+};
+
+const Edit = ({ item, id, day, write, close }: { item: DayItem; id: number; day: string; write: Write; close: () => void }) => {
+  const [to, setTo] = useState(day);
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        close();
+        void write(() => api.moveEvent(id, day, to), "moved");
+      }}
+    >
+      <Field label={item.often ? `Move ${monthDay(day)} to` : "Date"}>
+        <Input type="date" autoFocus value={to} onChange={(e) => setTo(e.target.value)} />
+      </Field>
+      <div className="mt-6 flex items-center justify-between">
+        <button
+          type="button"
+          className="link reach"
+          onClick={() => {
+            close();
+            void write(() => api.event(id, day, ""), "deleted");
+          }}
+        >
+          {item.often ? "Delete all" : "Delete"}
+        </button>
+        <Button type="submit" variant="solid" disabled={!to || to === day}>
+          Save
+        </Button>
+      </div>
+    </form>
   );
 };

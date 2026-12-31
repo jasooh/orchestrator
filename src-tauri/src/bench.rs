@@ -314,16 +314,14 @@ impl Bench {
             }
             "days" => json!(days_between(&db()?, read(&args["from"])?, read(&args["to"])?)?),
             "set_event" => {
-                let db = db()?;
-                events::set(
-                    &db,
-                    read(&args["id"])?,
-                    read(&args["day"])?,
-                    &read::<String>(&args["text"])?,
-                    self.now,
-                )?;
-                json!(read_saved(&db)?)
+                let (id, day) = (read(&args["id"])?, read(&args["day"])?);
+                json!(write_event(&db()?, id, day, &read::<String>(&args["text"])?, self.now)?)
             }
+            "move_event" => {
+                let (day, to) = (read(&args["day"])?, read(&args["to"])?);
+                json!(moved(&db()?, read(&args["id"])?, day, to, self.now)?)
+            }
+            "undo_event" => json!(put_back(&db()?, &read(&args["before"])?, self.now)?),
             "skip_event" => {
                 let db = db()?;
                 events::skip(

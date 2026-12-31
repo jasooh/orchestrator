@@ -115,10 +115,20 @@ export type DayItem = {
   place: string | null;
   id: string | null;
   done: boolean;
-  weekly: boolean;
+  /** Such as "Weekly", if it comes again. */
+  often: string | null;
 };
 export type Day = { day: string; items: DayItem[] };
 export type Done = { saved: Saved; id: string | null; undo: { id: number; rev: number } };
+/** What became of a line on the calendar. Without `when` it is gone. */
+export type Wrote = {
+  saved: Saved;
+  title: string;
+  when: When | null;
+  /** Such as "weekly until Apr 2". */
+  often: string | null;
+  undo: { events: unknown[]; items: Done["undo"][] };
+};
 export type Checked = { name: string; first: boolean; saved: Saved };
 export type Course = { id: string; code: string; name: string; checked: boolean };
 export type Semesters = { semesters: { term: Term; none: boolean; courses: Course[] }[]; suggested: Term; other: Course[] };
@@ -174,8 +184,10 @@ export const api = {
   leaveOut: (site: Site, out: boolean) => invoke<Saved>("leave_out_site", { site, out }),
   check: (missing: boolean) => invoke<Checked>("check", { missing, only: null }),
   days: (from: string, to: string) => invoke<Day[]>("days", { from, to }),
-  event: (id: number | null, day: string, text: string) => invoke<Saved>("set_event", { id, day, text }),
+  event: (id: number | null, day: string, text: string) => invoke<Wrote>("set_event", { id, day, text }),
   skip: (id: number, day: string, skip: boolean) => invoke<Saved>("skip_event", { id, day, skip }),
+  moveEvent: (id: number, day: string, to: string) => invoke<Wrote>("move_event", { id, day, to }),
+  undoEvent: (before: Wrote["undo"]) => invoke<Saved>("undo_event", { before }),
   dates: (today: string) => invoke<Dated[]>("dates", { today }),
   line: (kind: "watch" | "date", id: number | null, text: string, today: string) => invoke<Saved>("write_line", { kind, id, text, today }),
   remind: (id: number, on: boolean) => invoke<Saved>("remind", { id, on }),

@@ -25,6 +25,8 @@ fn main() {
         "days",
         "set_event",
         "skip_event",
+        "move_event",
+        "undo_event",
         "dates",
         "write_line",
         "remind",

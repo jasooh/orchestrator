@@ -25,14 +25,15 @@ mod sync;
 #[cfg(test)]
 mod test_server;
 
-pub(crate) use planner_core::{dated, exam, grades, lessons, merge, outline, own, store, term, types};
+pub(crate) use planner_core::{dated, exam, grades, lessons, merge, outline, own, store, term, typed, types};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
+use chrono_tz::America::Toronto;
 use planner_core::alerts::Prefs;
 use planner_core::budget::{Books, View};
 use planner_core::day::{self, Item};
@@ -58,7 +59,7 @@ use lessons::{Choice, Lesson, Meeting, Sections};
 use lock::{Lock, LockState};
 use merge::Merged;
 use money::{Changed, Found};
-use own::{Action, Entry, Line, Lines, Mine, New, News, Refused};
+use own::{Action, Entry, Line, Lines, Mine, New, News, Refused, When};
 use session::{Problem, User};
 use sign_in::Site;
 use term::Term;
@@ -273,6 +274,25 @@ struct Undo {
     rev: i64,
 }
 
+/// What became of a line that was typed into the calendar.
+#[derive(Debug, Serialize)]
+struct Wrote {
+    saved: Saved,
+    title: String,
+    /// `None` if it is gone.
+    when: Option<When>,
+    /// Such as "weekly until Apr 2".
+    often: Option<String>,
+    undo: Before,
+}
+
+/// How things were before that.
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+struct Before {
+    events: Vec<events::Was>,
+    items: Vec<Undo>,
+}
+
 const USER: &str = "user";
 const LAST_CHECKED: &str = "last_checked";
 const CROWDMARK: &str = "crowdmark";
@@ -451,7 +471,10 @@ fn read_saved(db: &Connection) -> Result<Saved, Failure> {
 
     let listed: Vec<String> = ticked(db, term)?.into_iter().map(|c| c.code).collect();
     // Classes that you typed yourself, as something for every week.
-    let weekly = saved.events.iter().filter(|e| events::read(&e.text).weekly);
+    let weekly = saved
+        .events
+        .iter()
+        .filter(|e| typed::read(&e.text, e.day).again.is_some());
     let typed: Vec<String> = weekly
         .flat_map(|e| types::course_codes(&e.text.to_uppercase()))
         .collect();
@@ -581,6 +604,103 @@ fn undo_one(db: &Connection, what: Undo) -> Result<Saved, Failure> {
         return Err(Failure::Changed);
     }
     read_saved(db)
+}
+
+fn clock(time: Option<NaiveTime>) -> Option<String> {
+    time.map(|t| t.format("%H:%M").to_string())
+}
+
+/// Writes a line on the calendar. What it says is due becomes something of your
+/// own, unless that isn't in the term.
+fn write_event(
+    db: &Connection,
+    id: Option<i64>,
+    day: NaiveDate,
+    text: &str,
+    now: DateTime<Utc>,
+) -> Result<Wrote, Failure> {
+    let today = now.with_timezone(&Toronto).date_naive();
+    store::atomically(db, || {
+        let was = id.map_or(Ok(None), |id| events::find(db, id))?;
+        let due = match semester(db)? {
+            Some(term) => typed::due(text, day, today, &read_saved(db)?.courses, term),
+            None => None,
+        };
+        if let Some(due) = due {
+            let mut undo = Before::default();
+            for when in &due.when {
+                let new = New {
+                    course: due.course.clone().unwrap_or(OTHER.into()),
+                    title: due.title.clone(),
+                    when: when.clone(),
+                    test: false,
+                    room: None,
+                    seat: None,
+                };
+                undo.items.push(add_one(db, &new)?.undo);
+            }
+            if let Some(id) = id {
+                events::set(db, Some(id), day, "", now)?;
+                undo.events.push((id, was));
+            }
+            let title = due.course.map_or(due.title.clone(), |c| format!("{c} {}", due.title));
+            return Ok(Wrote {
+                saved: read_saved(db)?,
+                title,
+                when: due.when.into_iter().next(),
+                often: due.again.map(|a| a.words()),
+                undo,
+            });
+        }
+        let id = events::set(db, id, day, text, now)?.or(id).ok_or(Failure::Changed)?;
+        let event = events::find(db, id)?;
+        let said = event.as_ref().or(was.as_ref()).ok_or(Failure::Changed)?;
+        let read = typed::read(&said.text, said.day);
+        let next = day.iter_days().take(400).find(|d| said.on(*d));
+        Ok(Wrote {
+            title: read.title,
+            when: event.as_ref().map(|e| When {
+                day: next.unwrap_or(e.day),
+                time: clock(read.time),
+                until: clock(read.until),
+            }),
+            often: read.again.map(|a| a.words()),
+            undo: Before {
+                events: vec![(id, was)],
+                items: vec![],
+            },
+            saved: read_saved(db)?,
+        })
+    })
+}
+
+fn moved(db: &Connection, id: i64, day: NaiveDate, to: NaiveDate, now: DateTime<Utc>) -> Result<Wrote, Failure> {
+    let (was, one) = events::move_to(db, id, day, to, now)?.ok_or(Failure::Changed)?;
+    let read = typed::read(&one.text, one.day);
+    Ok(Wrote {
+        saved: read_saved(db)?,
+        title: read.title,
+        when: Some(When {
+            day: to,
+            time: clock(read.time),
+            until: clock(read.until),
+        }),
+        often: None,
+        undo: Before {
+            events: was,
+            items: vec![],
+        },
+    })
+}
+
+fn put_back(db: &Connection, before: &Before, now: DateTime<Utc>) -> Result<Saved, Failure> {
+    store::atomically(db, || {
+        for what in &before.items {
+            undo_one(db, *what)?;
+        }
+        events::put_back(db, &before.events, now)?;
+        read_saved(db)
+    })
 }
 
 /// Keeps the unclear lines of the outlines that were read. Other courses keep
@@ -1143,10 +1263,18 @@ fn days(app: AppHandle, from: NaiveDate, to: NaiveDate) -> Result<Vec<Day>, Fail
 }
 
 #[tauri::command]
-fn set_event(app: AppHandle, id: Option<i64>, day: NaiveDate, text: String) -> Result<Saved, Failure> {
-    let db = database(&app)?;
-    events::set(&db, id, day, &text, Utc::now())?;
-    read_saved(&db)
+fn set_event(app: AppHandle, id: Option<i64>, day: NaiveDate, text: String) -> Result<Wrote, Failure> {
+    write_event(&database(&app)?, id, day, &text, Utc::now())
+}
+
+#[tauri::command]
+fn move_event(app: AppHandle, id: i64, day: NaiveDate, to: NaiveDate) -> Result<Wrote, Failure> {
+    moved(&database(&app)?, id, day, to, Utc::now())
+}
+
+#[tauri::command]
+fn undo_event(app: AppHandle, before: Before) -> Result<Saved, Failure> {
+    put_back(&database(&app)?, &before, Utc::now())
 }
 
 #[tauri::command]
@@ -1524,6 +1652,8 @@ pub fn run() {
         days,
         set_event,
         skip_event,
+        move_event,
+        undo_event,
         dates,
         write_line,
         remind,
@@ -2205,6 +2335,39 @@ mod tests {
         // A course whose marks could not be read keeps them.
         check_at(&db, "04", result(vec![]));
         assert_eq!(read_saved(&db).unwrap().grades.len(), 2);
+    }
+
+    #[test]
+    fn what_is_typed_as_due_is_something_of_your_own() {
+        let db = winter();
+        let now = "2027-02-04T19:10:00Z".parse().unwrap();
+        let day = |d: &str| format!("2027-{d}").parse::<NaiveDate>().unwrap();
+        let write = |text: &str| write_event(&db, None, day("02-04"), text, now).unwrap();
+        let own = || {
+            let saved = read_saved(&db).unwrap();
+            let mine = saved.entries.iter().filter(|e| !e.gone);
+            let mine = mine.map(|e| format!("{} {}", e.title, e.when.as_ref().unwrap().day.format("%b %-d")));
+            (mine.collect::<Vec<_>>().join(", "), saved.events.len())
+        };
+        let several = write("Reflection due every Friday until Feb 20");
+        assert_eq!(
+            own(),
+            ("Reflection Feb 5, Reflection Feb 12, Reflection Feb 19".into(), 0)
+        );
+        assert_eq!(several.often.as_deref(), Some("weekly until Feb 20"));
+        put_back(&db, &several.undo, now).unwrap();
+        assert_eq!(own(), (String::new(), 0));
+        // Nothing can be handed in outside the term, so it is written down.
+        let later = write("Passport renewal due Jun 3");
+        assert_eq!(
+            (later.title.as_str(), own()),
+            ("Passport renewal due", (String::new(), 1))
+        );
+        assert_eq!(later.when.unwrap().day, day("06-03"));
+        // Without a term too.
+        let empty = super::tests::db();
+        let done = write_event(&empty, None, day("02-04"), "Essay due Friday 5 pm", now).unwrap();
+        assert_eq!((done.saved.events.len(), done.when.unwrap().day), (1, day("02-05")));
     }
 
     #[test]

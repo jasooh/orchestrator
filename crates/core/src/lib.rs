@@ -22,5 +22,6 @@ pub mod store;
 pub mod suggest;
 pub mod sync;
 pub mod term;
+pub mod typed;
 pub mod types;
 pub mod updates;

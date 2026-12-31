@@ -17,6 +17,9 @@ const calendar = async () => {
 const day = (page: Page, name: string) => page.getByRole("button", { name: new RegExp(`^\\w+, ${name}(,|$)`) });
 const daysWith = (page: Page, title: string) =>
   page.locator("[data-day]", { hasText: title }).evaluateAll((all) => all.map((e) => (e as HTMLElement).dataset.day!.slice(5)));
+/** The message, which can be taken back. */
+const says = (page: Page, text: string) =>
+  page.waitForFunction((text) => document.querySelector("[role=status]")!.textContent === `${text}Undo`, text);
 /** The month follows the list a moment later. */
 const daysAre = async (page: Page, title: string, days: string[]) => {
   for (let i = 0; i < 40 && String(await daysWith(page, title)) !== String(days); i++) await page.waitForTimeout(50);
@@ -40,10 +43,11 @@ test("typing a weekly event", async () => {
   const rows = page.getByRole("region", { name: "Day" }).getByRole("listitem");
   assert.match((await rows.first().textContent())!, /^9:15 amDentist/);
 
+  // Without its text it is gone on this day only.
   await page.getByLabel("Event: Volleyball 7 pm weekly").fill("");
   await page.keyboard.press("Tab");
   await page.getByLabel("Event: Volleyball 7 pm weekly").waitFor({ state: "detached" });
-  await daysAre(page, "Volleyball", []);
+  await daysAre(page, "Volleyball", ["02-18", "02-25"]);
   await page.getByRole("button", { name: "Undo" }).click();
   await page.getByLabel("Event: Volleyball 7 pm weekly").waitFor();
   await daysAre(page, "Volleyball", ["02-11", "02-18", "02-25"]);
@@ -51,6 +55,118 @@ test("typing a weekly event", async () => {
   await page.getByRole("button", { name: "Skip Volleyball 7 pm weekly on Feb 11" }).click();
   await page.waitForFunction(() => !document.querySelector('[data-day="2027-02-11"]')!.textContent!.includes("Volleyball"));
   await daysAre(page, "Volleyball", ["02-18", "02-25"]);
+  assert.deepEqual(wrong, []);
+});
+
+test("what was typed is said with its day and time", async () => {
+  const { page, wrong } = await calendar();
+  const line = page.getByLabel("New event");
+  assert.equal(await line.getAttribute("placeholder"), "Volleyball 7 pm weekly");
+  for (const [text, becomes] of [
+    ["Office hours 1:30-2:30", "Office hours added, Thu 4, 1:30 pm"],
+    ["Dentist friday 10am", "Dentist added, Fri 5, 10:00 am"],
+    ["Group meeting every Tuesday 3pm until Feb 20", "Group meeting added, Tue 9, 3:00 pm, weekly until Feb 20"],
+    ["Yoga Tue/Thu 6-7", "Yoga added, Thu 4, 6:00 pm, Tue/Thu"],
+    ["Trip Feb 19-21", "Trip added, Fri 19, until Feb 21"],
+    ["Flight Jan 3", "Flight added, Mon Jan 3, 2028"],
+  ]) {
+    await line.fill(text);
+    await page.keyboard.press("Enter");
+    await says(page, becomes);
+    // The next one can be typed at once, also if this one is on another day.
+    await page.waitForFunction(() => (document.activeElement as HTMLInputElement)?.value === "");
+    assert.equal(await line.inputValue(), "");
+    assert.equal(await line.evaluate((e) => e === document.activeElement), true, text);
+  }
+  await daysAre(page, "Dentist", ["02-05"]);
+  await daysAre(page, "Group meeting", ["02-09", "02-16"]);
+  await daysAre(page, "Trip", ["02-19", "02-20", "02-21"]);
+  const events = () => page.getByRole("region", { name: "Events" }).getByRole("textbox");
+  assert.deepEqual(await events().evaluateAll((all) => all.map((e) => (e as HTMLInputElement).value)), [
+    "Office hours 1:30-2:30",
+    "Yoga Tue/Thu 6-7",
+    "",
+  ]);
+  assert.match((await page.getByRole("region", { name: "Day" }).textContent())!, /1:30 pmOffice hours.*6:00 pmYogaTue\/Thu/);
+  await day(page, "February 5").click();
+  await page.getByLabel("Event: Dentist 10am").waitFor();
+  // Another day in the words moves it.
+  await page.getByLabel("Event: Dentist 10am").fill("Dentist Feb 8 11 am");
+  await page.keyboard.press("Enter");
+  await says(page, "Dentist saved, Mon 8, 11:00 am");
+  await daysAre(page, "Dentist", ["02-08"]);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await daysAre(page, "Dentist", ["02-05"]);
+  await page.getByLabel("Event: Dentist 10am").fill("");
+  await page.keyboard.press("Tab");
+  await says(page, "Dentist deleted");
+  assert.deepEqual(wrong, []);
+});
+
+test("what is due is no event", async () => {
+  const { page, wrong } = await calendar();
+  const line = page.getByLabel("New event"),
+    rows = page.getByRole("region", { name: "Day" }).getByRole("listitem");
+  await line.fill("PHYS lab report due Friday 5pm");
+  await page.keyboard.press("Enter");
+  await says(page, "PHYS 121 Lab report added, Fri 5, 5:00 pm");
+  assert.equal(await line.inputValue(), "");
+  await day(page, "February 5").click();
+  await rows.getByText("Lab report due").waitFor();
+  assert.equal(await page.getByRole("region", { name: "Events" }).getByRole("textbox").count(), 1, "only the empty line");
+  // It has a window like everything that is due.
+  await rows.getByText("Lab report due").click();
+  await page.getByRole("dialog", { name: "PHYS 121" }).getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await rows.getByText("Lab report due").waitFor({ state: "detached" });
+  // An event that turns out to be due is no event any more.
+  await line.fill("Poster 4 pm");
+  await page.keyboard.press("Enter");
+  await page.getByLabel("Event: Poster 4 pm").fill("Poster due 4 pm");
+  await page.keyboard.press("Enter");
+  await rows.getByText("Poster due").waitFor();
+  assert.equal(await page.getByLabel("Event: Poster 4 pm").count(), 0);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await page.getByLabel("Event: Poster 4 pm").waitFor();
+  await rows.getByText("Poster due").waitFor({ state: "detached" });
+  assert.deepEqual(wrong, []);
+});
+
+test("an event goes to another day, or away", async () => {
+  await bench.call("set_event", { id: null, day: "2027-02-04", text: "Volleyball 7 pm weekly" });
+  await bench.call("set_event", { id: null, day: "2027-02-11", text: "Dentist 10 am" });
+  const { page, wrong } = await calendar();
+  await day(page, "February 11").click();
+  await page.getByRole("button", { name: "Edit Dentist 10 am" }).click();
+  let edit = page.getByRole("dialog", { name: "Dentist" });
+  await edit.getByLabel("Date").fill("2027-02-16");
+  await edit.getByRole("button", { name: "Save" }).click();
+  await says(page, "Dentist moved, Tue 16, 10:00 am");
+  await daysAre(page, "Dentist", ["02-16"]);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await daysAre(page, "Dentist", ["02-11"]);
+
+  // Of a weekly one only this week.
+  const weekly = page.getByRole("button", { name: "Edit Volleyball 7 pm weekly" });
+  await weekly.click();
+  edit = page.getByRole("dialog", { name: "Volleyball" });
+  await edit.getByLabel("Move Feb 11 to").fill("2027-02-12");
+  await edit.getByRole("button", { name: "Save" }).click();
+  await says(page, "Volleyball moved, Fri 12, 7:00 pm");
+  await daysAre(page, "Volleyball", ["02-04", "02-12", "02-18", "02-25"]);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await daysAre(page, "Volleyball", ["02-04", "02-11", "02-18", "02-25"]);
+
+  // All of it goes, and comes back without the week that was skipped.
+  await page.getByRole("button", { name: "Skip Volleyball 7 pm weekly on Feb 11" }).click();
+  await daysAre(page, "Volleyball", ["02-04", "02-18", "02-25"]);
+  await day(page, "February 18").click();
+  await weekly.click();
+  await edit.getByRole("button", { name: "Delete all" }).click();
+  await says(page, "Volleyball deleted");
+  await daysAre(page, "Volleyball", []);
+  await page.getByRole("button", { name: "Undo" }).click();
+  await daysAre(page, "Volleyball", ["02-04", "02-18", "02-25"]);
   assert.deepEqual(wrong, []);
 });
 

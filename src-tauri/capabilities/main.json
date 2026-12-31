@@ -32,6 +32,8 @@
     "allow-days",
     "allow-set-event",
     "allow-skip-event",
+    "allow-move-event",
+    "allow-undo-event",
     "allow-dates",
     "allow-write-line",
     "allow-remind",

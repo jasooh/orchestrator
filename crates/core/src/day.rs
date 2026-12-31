@@ -3,10 +3,11 @@
 use chrono::{Datelike, NaiveDate, NaiveTime, TimeDelta};
 use serde::Serialize;
 
-use crate::events::{self, Event};
+use crate::events::Event;
 use crate::lessons::Lesson;
 use crate::lines::{Again, Line};
 use crate::own::Entry;
+use crate::typed;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -36,7 +37,8 @@ pub struct Item {
     /// The entry or event it is.
     pub id: Option<String>,
     pub done: bool,
-    pub weekly: bool,
+    /// Such as "Weekly", if it comes again.
+    pub often: Option<String>,
 }
 
 /// Shorter gaps than this are not worth showing.
@@ -92,14 +94,14 @@ pub fn items(day: NaiveDate, entries: &[Entry], lessons: &[Lesson], events: &[Ev
         });
     }
     for e in events.iter().filter(|e| e.on(day)) {
-        let typed = events::read(&e.text);
+        let typed = typed::read(&e.text, e.day);
         let show = |t: NaiveTime| t.format("%H:%M").to_string();
         all.push(Item {
             start: typed.time.map(show),
             end: typed.until.map(show),
             title: typed.title,
             id: Some(e.id.to_string()),
-            weekly: typed.weekly,
+            often: typed.again.map(|a| a.brief()),
             ..Item::new(Kind::Event)
         });
     }
@@ -111,7 +113,7 @@ pub fn items(day: NaiveDate, entries: &[Entry], lessons: &[Lesson], events: &[Ev
             end: typed.until.map(show),
             title: typed.title,
             id: Some(line.id.to_string()),
-            weekly: typed.again == Again::Week,
+            often: (typed.again == Again::Week).then(|| "Weekly".into()),
             ..Item::new(Kind::Date)
         });
     }
@@ -148,7 +150,7 @@ impl Item {
             place: None,
             id: None,
             done: false,
-            weekly: false,
+            often: None,
         }
     }
 }

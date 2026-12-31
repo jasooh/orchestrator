@@ -9,7 +9,7 @@ const side = (i: DayItem) => {
   if (i.kind === "free") return length(minutes(i.end!) - minutes(i.start!));
   if (i.kind === "due") return i.course;
   if (i.kind === "maybe") return "Not confirmed";
-  return i.place ?? (i.weekly ? "Weekly" : "");
+  return i.place ?? i.often ?? "";
 };
 
 /** A day from morning to night. What is for school opens it. */
