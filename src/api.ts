@@ -202,6 +202,9 @@ export const api = {
   setAlerts: (alerts: Prefs) => invoke("set_alerts", { alerts }),
   openAtLogin: (on: boolean) => invoke("open_at_login", { on }),
   forget: () => invoke("forget_everything"),
+  /** Both put a file that can't be read aside. */
+  restore: (url: string, code: string) => invoke("restore", { url, code }),
+  startOver: () => invoke("start_over"),
   onProgress: (f: (p: Progress) => void) => listen<Progress>("progress", (e) => f(e.payload)),
   onChanged: (f: () => void) => listen("changed", f),
 };
@@ -246,6 +249,8 @@ export function why(error: unknown): string {
       return "Camera not allowed";
     case "NoSemester":
       return "No semester chosen";
+    case "Unreadable":
+      return "Saved data can't be read";
     default:
       return "Didn't work";
   }

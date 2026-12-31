@@ -588,7 +588,10 @@ pub async fn run(app: AppHandle) {
     // SQLite counts what other connections write.
     let watch = Mutex::new(crate::database(&app).ok());
     let written = || {
-        let db = watch.lock().unwrap_or_else(|e| e.into_inner());
+        let mut db = watch.lock().unwrap_or_else(|e| e.into_inner());
+        if db.is_none() {
+            *db = crate::database(&app).ok();
+        }
         let count = |db: &Connection| db.query_row("PRAGMA data_version", [], |r| r.get::<_, i64>(0));
         db.as_ref().and_then(|db| count(db).ok()).unwrap_or_default()
     };

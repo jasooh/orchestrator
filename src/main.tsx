@@ -4,12 +4,14 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { api, why, type Saved } from "./api.ts";
 import { Button } from "./components/ui/button.tsx";
+import { Dialog } from "./components/ui/dialog.tsx";
 import { Item } from "./parts/Item.tsx";
 import { Calendar } from "./screens/Calendar.tsx";
 import { Money } from "./screens/Money.tsx";
 import { Relationship } from "./screens/Relationship.tsx";
 import { School } from "./screens/School.tsx";
 import { Settings } from "./screens/Settings.tsx";
+import { Restore } from "./screens/settings/Devices.tsx";
 import { Setup, type From } from "./screens/Setup.tsx";
 import { sync } from "./sync.ts";
 import { Today } from "./screens/Today.tsx";
@@ -21,6 +23,8 @@ const App = () => {
   const [saved, setSaved] = useState<Saved | null>(null);
   const [setup, setSetup] = useState<From | null>(null);
   const [wrong, setWrong] = useState("");
+  const [lost, setLost] = useState(false);
+  const [open, setOpen] = useState<"code" | "over" | null>(null);
   const load = () =>
     api.saved().then(
       async (s) => {
@@ -30,15 +34,42 @@ const App = () => {
         setSaved(s);
         if (mine) setSetup("accounts");
       },
-      (e) => setWrong(e?.reason === "Internal" ? String(e.detail) : why(e)),
+      (e) => {
+        setWrong(e?.reason === "Internal" ? String(e.detail) : why(e));
+        setLost(e?.reason === "Unreadable");
+      },
     );
+  const again = () => {
+    setOpen(null);
+    void load();
+  };
   useEffect(() => void load(), []);
 
   if (wrong)
     return (
       <div className="p-10">
         <p className="words mb-4 max-w-[60ch] font-semibold text-alert">{wrong}</p>
-        <Button onClick={() => void load()}>Try again</Button>
+        <div className="flex flex-wrap items-center gap-3">
+          <Button onClick={again}>Try again</Button>
+          {lost && (
+            <>
+              <Button onClick={() => setOpen("code")}>Recovery code</Button>
+              <button type="button" className="link reach" onClick={() => setOpen("over")}>
+                Start over
+              </button>
+            </>
+          )}
+        </div>
+        <Restore open={open === "code"} close={() => setOpen(null)} done={again} fill={api.restore} />
+        <Dialog title="Start over?" open={open === "over"} onClose={() => setOpen(null)}>
+          <p className="mb-6 text-mid">The old file is kept</p>
+          <div className="flex justify-end gap-3">
+            <Button onClick={() => setOpen(null)}>Cancel</Button>
+            <Button variant="alert" onClick={() => void api.startOver().then(again, again)}>
+              Start over
+            </Button>
+          </div>
+        </Dialog>
       </div>
     );
   if (!saved) return null;

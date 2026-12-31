@@ -66,6 +66,8 @@ fn main() {
         "sync_devices",
         "sync_remove",
         "sync_leave",
+        "restore",
+        "start_over",
         "forget_everything",
     ]);
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(commands)).expect("failed to run tauri-build");

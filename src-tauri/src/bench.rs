@@ -235,6 +235,18 @@ impl Bench {
                 self.syncing = crate::sync::Syncing::default();
                 Value::Null
             }
+            "bench_damage" => {
+                let file = self.folder.join(crate::DATABASE);
+                let mut bytes = std::fs::read(&file).map_err(anyhow::Error::from)?;
+                bytes[..64].fill(0);
+                std::fs::write(file, bytes).map_err(anyhow::Error::from)?;
+                Value::Null
+            }
+            "bench_files" => {
+                let files = std::fs::read_dir(&self.folder).map_err(anyhow::Error::from)?;
+                let names = files.flatten().map(|f| f.file_name().to_string_lossy().into_owned());
+                json!(names.collect::<std::collections::BTreeSet<_>>())
+            }
             "bench_phone" => {
                 self.phone = true;
                 Value::Null
@@ -451,6 +463,13 @@ impl Bench {
                     })
                 })?
             }
+            "restore" => {
+                let (url, code) = (read::<String>(&args["url"])?, read::<String>(&args["code"])?);
+                let (key, now, with) = (Key([0; 32]), || self.now, (url.as_str(), code.as_str()));
+                let done = rescue::restore(&self.folder, &key, &self.syncing, now, "Laptop", with);
+                json!(tauri::async_runtime::block_on(done)?)
+            }
+            "start_over" => json!(rescue::start_over(&self.folder, &Key([0; 32]), self.now)?),
             "forget_everything" => json!(store::clear(&db()?)?),
             "check" => self.check(args)?,
             _ => return Err(Failure::Internal(format!("the bench has no {name}"))),

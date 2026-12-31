@@ -73,6 +73,8 @@
     "allow-sync-devices",
     "allow-sync-remove",
     "allow-sync-leave",
+    "allow-restore",
+    "allow-start-over",
     "allow-forget-everything"
   ]
 }

@@ -43,7 +43,10 @@ export const Devices = () => {
       <h2 className="head mb-3">Devices</h2>
       {!state.on ? (
         <div className={row}>
-          <span className="flex-1 font-semibold">Sync</span>
+          <span className="flex-1 py-1.5">
+            <span className="font-semibold">Sync</span>
+            <span className="block text-[14px] text-mid">No copy</span>
+          </span>
           <button type="button" className="link reach mr-2" onClick={() => setOpen("recover")}>
             Recovery code
           </button>
@@ -267,7 +270,17 @@ const Address = ({ url, set }: { url: string; set: (u: string) => void }) => (
 );
 
 /** Fills a new device from the cloud, when no other one is left. */
-export const Restore = ({ open, close, done }: { open: boolean; close: () => void; done: () => void }) => {
+export const Restore = ({
+  open,
+  close,
+  done,
+  fill = (url, code) => sync.recover(url, code).then(sync.now),
+}: {
+  open: boolean;
+  close: () => void;
+  done: () => void;
+  fill?: (url: string, code: string) => Promise<unknown>;
+}) => {
   const [url, setUrl] = useState("");
   const [code, setCode] = useState("");
   const [wrong, setWrong] = useState("");
@@ -281,8 +294,7 @@ export const Restore = ({ open, close, done }: { open: boolean; close: () => voi
           setBusy(true);
           setWrong("");
           try {
-            await sync.recover(url, code);
-            await sync.now();
+            await fill(url, code);
             done();
           } catch (e) {
             setWrong(why(e));

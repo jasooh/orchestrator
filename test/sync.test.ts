@@ -145,6 +145,47 @@ test("set up again, it sends also what another device once wrote", async () => {
   assert.deepEqual(await texts(phone), ["Dentist 2 pm", "Volleyball 7 pm"]);
 });
 
+test("saved data that can't be read comes back with the recovery code", async () => {
+  await event(laptop, "Volleyball 7 pm");
+  const code = await start();
+  await laptop.call("sync_now");
+  await laptop.call("bench_damage");
+  const { page } = await laptop.open();
+  const press = (name: string) => page.getByRole("button", { name, exact: true }).click();
+  await page.getByText("Saved data can't be read").waitFor();
+  await press("Try again");
+  await press("Recovery code");
+  await page.getByLabel("Address").fill(cloud.url);
+  await page.getByLabel("Recovery code").fill("AAAA-AAAA-AAAA-AAAA-AAAA-AAAA");
+  await press("Restore");
+  await page.getByText("Wrong code").waitFor();
+  assert.deepEqual(await laptop.call("bench_files"), ["planner.db"], "nothing is touched before it has worked");
+  await page.getByLabel("Recovery code").fill(code);
+  await press("Restore");
+  await page.getByRole("region", { name: "To do" }).waitFor();
+  assert.deepEqual(await texts(laptop), ["Volleyball 7 pm"]);
+  assert.deepEqual(await laptop.call("bench_files"), ["planner 2027-02-04.db", "planner.db"]);
+  // It goes on with the others.
+  await event(laptop, "Dentist 2 pm");
+  await laptop.call("sync_now");
+  await page.context().close();
+});
+
+test("without a recovery code it starts over, and the old file stays", async () => {
+  await laptop.call("bench_damage");
+  const { page } = await laptop.open();
+  const press = (name: string) => page.getByRole("button", { name, exact: true }).click();
+  await press("Start over");
+  await press("Cancel");
+  await press("Start over");
+  await page.getByRole("dialog").getByRole("button", { name: "Start over" }).click();
+  await page.getByText("Sign in").first().waitFor();
+  assert.deepEqual(await laptop.call("bench_files"), ["planner 2027-02-04.db", "planner.db"]);
+  // What can be read is never put aside.
+  assert.deepEqual(await reason(laptop, "start_over"), { reason: "Changed" });
+  await page.context().close();
+});
+
 test("a QR code works once", async () => {
   await start();
   const text = await laptop.call<string>("sync_invite");
