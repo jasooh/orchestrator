@@ -437,7 +437,7 @@ impl Table {
         }
         let due = dues.first().copied();
         let starts = |i: &usize| STARTS.is_match(&names[*i]);
-        let dates = columns(&["date"]);
+        let dates = columns(&["date", "when"]);
         let date = due.or(dates.iter().find(|i| !starts(i)).or(dates.first()).copied());
         let opens = due.is_none() && date.is_some_and(|d| starts(&d));
         let marks = column(&["weight"]);
@@ -921,7 +921,20 @@ impl Reader<'_> {
         };
         let note = note.or_else(beside);
         let tentative = is_unsure(&heading(column));
-        let mut items = self.dates(name, &cells[column], weight, tentative || note.is_some());
+        // The time can have a column of its own.
+        static TIMES: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"(?i)^(?:(?:due|start|exam|test) )?times?(?: due)?$").unwrap());
+        static CLOCK: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"(?i)\d:\d\d|\d\s*[ap]\.?m\b|\bnoon\b|\bmidnight\b").unwrap());
+        let mut dates = cells[column].clone();
+        if let [day] = &mut dates[..] {
+            let times = (0..cells.len()).filter(|i| *i != column && TIMES.is_match(&heading(*i)));
+            let time = times.map(text).find(|t| CLOCK.is_match(t));
+            if let Some(time) = time.filter(|_| !CLOCK.is_match(day)) {
+                day.push_str(&format!(", {time}"));
+            }
+        }
+        let mut items = self.dates(name, &dates, weight, tentative || note.is_some());
         if table.kind == Kind::Due {
             // The marks table already has whatever is not scheduled yet.
             items.retain(|d| {
@@ -1277,9 +1290,9 @@ impl Reader<'_> {
     /// Showing a line too many is better than hiding a deadline.
     fn is_missed(&self, line: &str, items: &[Deadline]) -> bool {
         static ABOUT: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(
-                r"\b(?:due|deadlines?|submi\w+|hand(?:ed)? in|mid-?terms?|exams?|tests?|quiz(?:zes)?|assignments?|homeworks?|labs?|projects?|essays?|reports?|papers?|presentations?|reflections?|deliverables?|milestones?|problem sets?)\b",
-            )
+            Regex::new(&format!(
+                r"\b(?:due|deadlines?|submi\w+|hand(?:ed)? in|(?:a|(?:q|hw|ps) ?)\d+|{WORK})\b|\bby (?:\w+day,? )?(?:the )?(?:\d|(?:jan|feb|mar|apr|may|june?|july?|aug|sept?|oct|nov|dec)(?:[a-z]{{3,}})?\b)"
+            ))
             .unwrap()
         });
         static DUE: LazyLock<Regex> =
@@ -2099,6 +2112,50 @@ mod tests {
     }
 
     #[test]
+    fn a_dated_line_about_work_of_any_name_is_passed_on() {
+        let asked = [
+            "A4: October 12",
+            "Pick a topic by Oct 2",
+            "Peer evaluation: November 6",
+            "Case study 1: Oct 3",
+            "Discussion post #1 – Sept 20",
+        ];
+        let silent = [
+            "Week 3: Sept 21, graphs",
+            "Thanksgiving: October 12",
+            "A 2 hour lecture on Oct 5",
+            "Taught by Dr. Made Up from Sept 9",
+        ];
+        let body: String = asked.iter().chain(&silent).map(|l| format!("<p>{l}</p>")).collect();
+        assert_eq!(mentions(&body), asked);
+    }
+
+    #[test]
+    fn a_time_in_a_table_is_not_lost() {
+        for (table_text, is) in [
+            (
+                "Assessment | Weight | When\nMidterm | 25% | Oct 21, 7 pm\nFinal | 75% |",
+                "Midterm = Oct 21 19:00",
+            ),
+            (
+                "Assessment | Weight | Due Date | Due Time\nEssay | 25% | Oct 21 | 5:00 pm\nFinal | 75% | |",
+                "Essay = Oct 21 17:00",
+            ),
+            (
+                "Assessment | Date | Time | Weight\nQuiz 1 | Oct 21 | 7:00 pm - 8:50 pm | 25%\nFinal | | | 75%",
+                "Quiz 1 = Oct 21 19:00",
+            ),
+            // Not when it is due.
+            (
+                "Assessment | Date | Time allowed | Weight\nQuiz 1 | Oct 21 | 50 min | 25%\nFinal | | | 75%",
+                "Quiz 1 = Oct 21",
+            ),
+        ] {
+            assert_eq!(read(&table(table_text))[0], is, "{table_text}");
+        }
+    }
+
+    #[test]
     fn rows_left_out_of_a_table_of_dates_are_passed_on() {
         let body =
             table("Activity | Date\nQuiz 1 | Sept 18\nIn-class debate (submit notes) | Sept 25\nGuest talk | Oct 2");
@@ -2124,7 +2181,7 @@ mod tests {
             Fate::Read(vec!["Midterm: Wed Oct 7, 2026".into()])
         );
         assert_eq!(*fate("Lab 2 is due in week 8."), Fate::Shown);
-        assert_eq!(*fate("Pick a topic by Oct 2."), Fate::DateIgnored);
+        assert_eq!(*fate("Pick a topic by Oct 2."), Fate::Shown);
         assert_eq!(*fate("October 14, Graphs"), Fate::DateIgnored);
         assert_eq!(*fate("Welcome!"), Fate::Ignored);
         assert_eq!(
