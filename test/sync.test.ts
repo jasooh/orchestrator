@@ -104,6 +104,18 @@ test("the recovery code brings everything back", async () => {
   assert.deepEqual(await texts(phone), ["Volleyball 7 pm"]);
 });
 
+test("set up again, it sends also what another device once wrote", async () => {
+  await pair();
+  await event(phone, "Dentist 2 pm");
+  await event(laptop, "Volleyball 7 pm");
+  await both();
+  await laptop.call("sync_leave", { all: true });
+  // A new phone.
+  await phone.call("bench_reset");
+  await pair();
+  assert.deepEqual(await texts(phone), ["Dentist 2 pm", "Volleyball 7 pm"]);
+});
+
 test("a QR code works once", async () => {
   await start();
   const text = await laptop.call<string>("sync_invite");

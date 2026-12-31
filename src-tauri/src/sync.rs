@@ -71,6 +71,10 @@ struct Link {
     sent: i64,
     /// Where the copy in the cloud begins.
     start: i64,
+    /// Nothing was sent yet. Then all of it goes, also what another device
+    /// wrote when there was sync here before.
+    #[serde(default)]
+    new: bool,
 }
 
 impl Link {
@@ -297,6 +301,7 @@ impl<D: Fn() -> Result<Connection>, N: Fn() -> DateTime<Utc>> Sync<'_, D, N> {
             read: 0,
             sent: 0,
             start: 0,
+            new: true,
         };
         *self.how() = How::default();
         store::atomically(&db, || {
@@ -388,7 +393,13 @@ impl<D: Fn() -> Result<Connection>, N: Fn() -> DateTime<Utc>> Sync<'_, D, N> {
         let (new, last) = {
             let db = (self.open)()?;
             note_down(&db, (self.now)())?;
-            (outgoing(&db, link.sent)?, last(&db)?)
+            // Before the changes, so that an edit in between goes the next time.
+            let last = last(&db)?;
+            let new = match link.new {
+                true => changes::since(&db, 0)?,
+                false => outgoing(&db, link.sent)?,
+            };
+            (new, last)
         };
         for row in rows(&key, &new)? {
             let body = json!({ "data": row });
@@ -400,6 +411,7 @@ impl<D: Fn() -> Result<Connection>, N: Fn() -> DateTime<Utc>> Sync<'_, D, N> {
             }
         }
         link.sent = last;
+        link.new = false;
         link.update(&(self.open)()?)?;
 
         let mut different = false;
@@ -436,7 +448,8 @@ impl<D: Fn() -> Result<Connection>, N: Fn() -> DateTime<Utc>> Sync<'_, D, N> {
         let (all, last) = {
             let db = (self.open)()?;
             note_down(&db, (self.now)())?;
-            (changes::since(&db, 0)?, last(&db)?)
+            let last = last(&db)?;
+            (changes::since(&db, 0)?, last)
         };
         let mut key = link.secret()?;
         let mut body = json!({ "base": link.read });
