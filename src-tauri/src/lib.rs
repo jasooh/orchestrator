@@ -651,6 +651,10 @@ fn change_all(db: &Connection, id: &str, mark: &str, actions: &[Action]) -> Resu
         let (mut at, mut mark, mut last) = (id.to_owned(), mark.to_owned(), None);
         for action in actions {
             let (record, now) = own::change(&shelf.items, &shelf.mine, &shelf.lines, term, next, &at, &mark, action)?;
+            // One of several that a row is about is another thing than the row.
+            if last.as_ref().is_some_and(|(before, _)| *before != record) {
+                return Err(Failure::Changed);
+            }
             // The next one goes by what this one made of it.
             shelf.mine.retain(|r| r.id != record);
             shelf.mine.extend(now.clone());
@@ -2380,6 +2384,33 @@ mod tests {
         let done = change_all(&db, &e.id, &e.mark, &back).unwrap();
         assert_eq!(done.saved.entries[0].room.as_deref(), Some("MC 4021"));
         assert_eq!(done.saved.entries[0].seat.as_deref(), Some("7"));
+        assert_eq!(undo_one(&db, done.undo).unwrap().entries, before);
+    }
+
+    #[test]
+    fn a_row_and_one_of_its_days_are_never_changed_as_one() {
+        let db = winter();
+        let row = types::Deadline {
+            source: types::Source::Outline,
+            date_text: Some("Feb 3 and Mar 3".into()),
+            due_at: None,
+            ..learn("1", "Quizzes", FEB5_LATE)
+        };
+        keep(&db, term("1271"), &user("1"), result(vec![row]), Utc::now(), true).unwrap();
+        let before = read_saved(&db).unwrap().entries;
+        let e = &before[0];
+        let day = Action::Date {
+            when: serde_json::from_str(r#"{"day":"2027-02-03"}"#).unwrap(),
+            title: None,
+            settle: false,
+        };
+        // These are two things, and only one of them could be taken back.
+        let both = change_all(&db, &e.id, &e.mark, &[Action::Worth(Some(5.0)), day.clone()]);
+        assert!(matches!(both, Err(Failure::Changed)));
+        assert_eq!(read_saved(&db).unwrap().entries, before);
+        let done = change_all(&db, &e.id, &e.mark, &[day]).unwrap();
+        let titles: Vec<&str> = done.saved.entries.iter().map(|e| e.title.as_str()).collect();
+        assert_eq!(titles, ["Quizzes", "Quiz 1"]);
         assert_eq!(undo_one(&db, done.undo).unwrap().entries, before);
     }
 

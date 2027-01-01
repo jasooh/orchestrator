@@ -14,7 +14,7 @@ import {
 } from "./api.ts";
 import { full, inWaterloo, over, overlap, short, since, type When } from "./dates.ts";
 
-const lower = (s: string) => (/^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
+export const lower = (s: string) => (/^[A-Z][a-z]/.test(s) ? s[0].toLowerCase() + s.slice(1) : s);
 
 /** "MATH 239 final exam" */
 export const examName = (e: { course: string | null; title: string }) =>
@@ -98,8 +98,10 @@ export const oldNotes = ({ entries }: Saved, site?: Site): string[] => {
 type Now = { day: string; time: string };
 /** Without a date, and not answered yet. The soonest that may be meant comes first. */
 export const questions = (undated: Entry[], sources: Source[]) => {
-  const asked = undated.filter(({ need: n, when, from }) => {
+  const asked = undated.filter(({ need: n, when, from, closing }) => {
     if (!n || when || n.later || n.old || n.noted.length) return false;
+    // When it closes is what counts, and nothing else is said.
+    if (closing && !n.says && !n.days.length) return false;
     // What was over before the app read any of it is none.
     const first = sources.find((s) => s.site === (from === "Outline" ? "Outline" : "LEARN"))?.first;
     return !(n.line && first && n.days.length && n.days.every((d) => d.day < inWaterloo(new Date(first)).day));
@@ -107,11 +109,13 @@ export const questions = (undated: Entry[], sources: Source[]) => {
   const day = (e: Entry) => e.need!.days[0]?.day ?? "9";
   return asked.sort((a, b) => (day(a) < day(b) ? -1 : day(a) > day(b) ? 1 : 0));
 };
-/** With the first day that it may be and that isn't over, if there is one. */
+/** On the next of the other days that it may be on, if one is ahead. */
 export const maybe = (e: Entry, now: Now): Entry[] => {
-  const when = e.need!.days.find((d) => !over(d, now));
-  return when ? [{ ...e, when, closing: false }] : [];
+  const next = e.maybe.find(({ when }) => !over(when, now));
+  return next ? [{ ...e, ...next, closing: false }] : [];
 };
+/** What ends the question. Some of a row may have their dates already. */
+export const noMore = (e: Entry) => (e.need?.made ? "No more dates" : "No date yet");
 /** The day that it stands on isn't confirmed. When something closes is. */
 export const unsure = (e: Entry) => !!e.need && !e.closing;
 /** The other tests that are on at the same time, while both are ahead. */

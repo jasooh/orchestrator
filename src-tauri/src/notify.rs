@@ -499,6 +499,38 @@ mod tests {
     }
 
     #[test]
+    fn old_dates_are_no_news_after_the_last_exam() {
+        let show = |exam: Option<&str>, now: &str| {
+            let db = winter();
+            let class = crate::Meeting {
+                section: "001".into(),
+                kind: "LEC".into(),
+                days: vec![1],
+                dates: vec![("2027-01-06".parse().unwrap(), "2027-04-06".parse().unwrap())],
+                from: "09:30".into(),
+                until: "10:20".into(),
+                room: None,
+            };
+            let exam = exam.map(|at| crate::types::Deadline {
+                sitting: Some(crate::types::Sitting::default()),
+                ..learn("1", "Final", at)
+            });
+            let found = Check {
+                meetings: [("CS 136".to_owned(), vec![class])].into(),
+                ..result(exam.into_iter().collect())
+            };
+            check_at(&db, "01", found);
+            of_sites(look(&db, true, now.parse().unwrap()).unwrap().show).len()
+        };
+        let exam = Some("2027-04-14T16:30:00Z");
+        assert_eq!(show(exam, "2027-04-02T18:00:00Z"), 1);
+        assert_eq!(show(exam, "2027-04-12T18:00:00Z"), 1, "it may have moved");
+        assert_eq!(show(exam, "2027-04-15T18:00:00Z"), 0);
+        // There may be one that the app doesn't know of.
+        assert_eq!(show(None, "2027-04-15T18:00:00Z"), 1);
+    }
+
+    #[test]
     fn sync_that_has_stopped_is_said_once_a_day() {
         let db = winter();
         check_all(&db, "2027-02-20T22:00:00Z");

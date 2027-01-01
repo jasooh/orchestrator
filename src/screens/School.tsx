@@ -16,6 +16,8 @@ import {
   choices,
   closes,
   exact,
+  lower,
+  noMore,
   none,
   NOT_LISTED,
   offered,
@@ -219,7 +221,7 @@ const from = (e: Entry) => {
 
 /** What has no date, and what has two. */
 const Questions = () => {
-  const { saved, now, change, edit } = usePlanner();
+  const { saved, now, change, changeEach, edit } = usePlanner();
   const { dated, undated } = useEntries();
   const missing = questions(undated, saved.sources),
     two = dated.filter((e) => twoDates(e, now)),
@@ -261,6 +263,18 @@ const Questions = () => {
                       {full(d, now.day)}
                     </button>
                   ))}
+                  {e.need!.each && e.need!.days.length > 1 && (
+                    <button
+                      type="button"
+                      className="h-8 rounded border border-edge px-2.5 phone:h-11 text-[14px] font-semibold hover:border-ink"
+                      onClick={() => {
+                        const all = e.need!.days.map(({ day, time, until }) => ({ date: { when: { day, time, until } } }));
+                        void changeEach(e, all, `${e.title}: ${all.length} dates`);
+                      }}
+                    >
+                      All {e.need!.days.length}
+                    </button>
+                  )}
                   <button type="button" className="link reach mr-1 text-[14px]" onClick={() => edit(e.id)}>
                     {days(e).length ? "Other date" : "Add date"}
                   </button>
@@ -270,10 +284,12 @@ const Questions = () => {
                 type="button"
                 className="link reach text-[14px]"
                 onClick={() =>
-                  void (e.need!.line ? change(e, "delete", "Question removed") : change(e, { later: true }, `${e.title}: no date yet`))
+                  void (e.need!.line
+                    ? change(e, "delete", "Question removed")
+                    : change(e, { later: true }, `${e.title}: ${lower(noMore(e))}`))
                 }
               >
-                {e.need!.line ? "Not a deadline" : "No date yet"}
+                {e.need!.line ? "Not a deadline" : noMore(e)}
               </button>
             </div>
           ))}

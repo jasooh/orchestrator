@@ -1203,6 +1203,19 @@ fn finishing_a_copy_never_finishes_the_other() {
 }
 
 #[test]
+fn a_tick_of_a_device_that_was_offline_stays() {
+    let both = || vec![learn("02-05 23:59"), outline("02-05")];
+    let mut app = App::new(vec![learn("02-05 23:59")]);
+    app.act("A3", Action::Done(true));
+    // The other device knew already that the outline has it too.
+    app.saved = merge(both(), vec![]);
+    for _ in 0..2 {
+        app.check(both());
+        assert_eq!(ticked(&app), ["A3"]);
+    }
+}
+
+#[test]
 fn what_she_wrote_herself_can_be_done_and_stays_so_once_published() {
     let mut app = App::new(vec![]);
     app.add("Read chapter 4", "02-05");
@@ -1674,6 +1687,11 @@ fn what_has_a_date_under_another_name_is_not_asked_about() {
             "A1 + A2",
         ),
         (
+            "WileyPLUS homework (6)",
+            &["WileyPLUS HW 1 | 02-05", "WileyPLUS HW 6 due | 02-12"],
+            "WileyPLUS HW 1 + WileyPLUS HW 6 due",
+        ),
+        (
             "Assignments and Quizzes",
             &["A1 | 02-05", "A2 | 02-12", "Q1 | 02-05", "Q2 | 02-12"],
             "A1 + A2 + Q1 + Q2",
@@ -2087,6 +2105,29 @@ fn an_announced_day_goes_on_what_it_is_about() {
 }
 
 #[test]
+fn an_announced_time_stays_beside_the_day_of_the_outline() {
+    let days = |says: &str| {
+        let midterm = Deadline {
+            date_text: Some("Feb 10 (tentative)".into()),
+            ..from(Source::Outline, "Midterm", None)
+        };
+        let need = posted(vec![midterm], &[says]).entry("Midterm").need.unwrap();
+        let time = |s: &suggest::Suggestion| s.time.clone().unwrap_or_default();
+        let days = need
+            .days
+            .iter()
+            .map(|s| format!("{} {}", s.day.format("%m-%d"), time(s)));
+        days.collect::<Vec<_>>()
+    };
+    assert_eq!(
+        days("The midterm is on February 10 at 7pm in RCH 101."),
+        ["02-10 19:00"]
+    );
+    assert_eq!(days("The midterm is on February 10."), ["02-10 "]);
+    assert_eq!(days("The midterm is on February 9 at 7pm."), ["02-09 19:00", "02-10 "]);
+}
+
+#[test]
 fn keeping_the_date_answers_what_was_announced() {
     let mut app = posted(
         vec![learn("02-05 23:59")],
@@ -2370,4 +2411,297 @@ fn a_calendar_full_of_classes_does_not_flood_the_list() {
         all.iter().filter(|e| e.need.as_ref().is_some_and(|n| !n.old)).count()
     };
     assert_eq!((asked(5), asked(6)), (5, 0));
+}
+
+// Days that aren't sure
+
+/// The other days that it may be on, each with where.
+fn maybe(e: &Entry) -> Vec<String> {
+    let place = |m: &Maybe| [&m.room, &m.seat].map(|p| p.as_ref().map_or(String::new(), |p| format!(" {p}")));
+    e.maybe
+        .iter()
+        .map(|m| format!("{}{}", show(&m.when), place(m).concat()))
+        .collect()
+}
+
+fn midterm(date: Option<&str>, words: Option<&str>) -> Deadline {
+    Deadline {
+        date_text: words.map(Into::into),
+        ..from(Source::Outline, "Midterm", date)
+    }
+}
+
+#[test]
+fn a_test_with_two_days_may_be_on_either() {
+    let there = || exam("03-01 19:00-20:50", Some("M3 1006"), Some("F-9"));
+    let mut app = App::new(vec![midterm(Some("02-25 19:00"), None), there()]);
+    let e = app.entry("Midterm");
+    assert_eq!(e.when.as_ref().map(show).unwrap(), "02-25 19:00");
+    assert_eq!(maybe(&e), ["03-01 19:00-20:50 M3 1006 F-9"]);
+    // The room is for the day that Odyssey gives.
+    assert_eq!((e.room, e.seat), (None, None));
+    app.act("Midterm", Action::Use(when("03-01 19:00")));
+    let e = app.entry("Midterm");
+    assert_eq!((maybe(&e).len(), e.room.as_deref()), (0, Some("M3 1006")));
+
+    // You had chosen a day, and then its site gives another.
+    let tentative = || midterm(None, Some("Thursday March 4, 7:00 PM (tentative)"));
+    let mut app = App::new(vec![tentative()]);
+    app.act("Midterm", to("03-04 19:00"));
+    app.check(vec![tentative(), exam("03-09 19:00-20:50", Some("RCH 101"), None)]);
+    let e = app.entry("Midterm");
+    assert_eq!(e.when.as_ref().map(show).unwrap(), "03-04 19:00");
+    assert_eq!((maybe(&e), e.room), (vec!["03-09 19:00-20:50 RCH 101".into()], None));
+    app.act("Midterm", Action::Keep);
+    assert_eq!(maybe(&app.entry("Midterm")), Vec::<String>::new());
+}
+
+#[test]
+fn a_room_of_yours_goes_with_your_day() {
+    let mut app = App::new(vec![exam("03-01 19:00", Some("M3 1006"), None)]);
+    app.act("Midterm", to("03-02 09:00"));
+    assert_eq!(app.entry("Midterm").room, None);
+    let room = |value: &str| Action::Write {
+        what: Fact::Room,
+        value: value.into(),
+    };
+    app.act("Midterm", room("MC 2065"));
+    assert_eq!(app.entry("Midterm").room.as_deref(), Some("MC 2065"));
+}
+
+#[test]
+fn work_may_only_be_due_sooner() {
+    // After its day it stands there as late, so a later one is not missed.
+    let mut app = App::new(vec![learn("02-09 23:59"), outline("02-05")]);
+    assert_eq!(maybe(&app.entry("A3")), Vec::<String>::new());
+    app.act("A3", Action::Use(when("02-09 23:59")));
+    app.check(vec![learn("02-08 23:59"), outline("02-05")]);
+    assert_eq!(maybe(&app.entry("A3")), ["02-08 23:59"]);
+    app.act("A3", Action::Done(true));
+    assert_eq!(maybe(&app.entry("A3")), Vec::<String>::new());
+
+    let says = |day: &str| format!("A3 is now due Friday, February {day} at 5pm.");
+    let sooner = posted(vec![learn("02-09 23:59")], &[&says("5")]);
+    assert_eq!(maybe(&sooner.entry("A3")), ["02-05 17:00"]);
+    let later = posted(vec![learn("02-09 23:59")], &[&says("12")]);
+    assert_eq!(maybe(&later.entry("A3")), Vec::<String>::new());
+}
+
+#[test]
+fn an_announced_day_has_the_room_that_was_announced() {
+    let says = "The midterm has been moved to Tuesday, March 9 at 7pm in STC 0010.";
+    let app = posted(vec![exam("03-01 19:00", Some("M3 1006"), None)], &[says]);
+    let e = app.entry("Midterm");
+    assert_eq!(maybe(&e), ["03-09 19:00 STC 0010"]);
+    assert_eq!(e.room.as_deref(), Some("M3 1006"));
+}
+
+#[test]
+fn a_day_in_its_words_counts_until_it_is_answered() {
+    let mut app = App::new(vec![midterm(
+        None,
+        Some("Tentatively Thursday March 4, 4:30 PM - 5:50 PM"),
+    )]);
+    assert_eq!(maybe(&app.entry("Midterm")), ["03-04 16:30"]);
+    // You don't know it yet, and that is no reason to say nothing.
+    app.act("Midterm", Action::Later(true));
+    let e = app.entry("Midterm");
+    assert!(e.need.as_ref().unwrap().later);
+    assert_eq!(maybe(&e), ["03-04 16:30"]);
+    app.act("Midterm", to("03-04 16:30"));
+    assert_eq!(maybe(&app.entry("Midterm")), Vec::<String>::new());
+
+    // An announcement gives the time, which the outline didn't have.
+    let words = || midterm(None, Some("Thursday March 4 (tentative)"));
+    let app = posted(vec![words()], &["The midterm is on Thursday, March 4 at 7pm."]);
+    assert_eq!(maybe(&app.entry("Midterm")), ["03-04 19:00"]);
+    // One that only closes stands there anyway.
+    let quiz = Deadline {
+        closes_at: At::read(&when("02-05 23:59"), winter()).map(|a| a.due_at),
+        date_text: Some("Week 5, Feb 1-5".into()),
+        ..from(Source::LearnQuiz, "Quiz 3", None)
+    };
+    assert_eq!(maybe(&App::new(vec![quiz]).entry("Quiz 3")), Vec::<String>::new());
+}
+
+#[test]
+fn a_test_in_a_sentence_is_a_test() {
+    let app = App::with_line("The midterm is on March 9 at 7pm.");
+    let e = app.view().remove(0);
+    assert!(e.test, "{e:#?}");
+    assert_eq!(maybe(&e), ["03-09 19:00"]);
+}
+
+#[test]
+fn what_is_in_doubt_is_said_in_two_words() {
+    let doubt = |app: &App, title: &str| app.entry(title).doubt();
+    let two = App::new(vec![
+        midterm(Some("02-25 19:00"), None),
+        exam("03-01 19:00", None, None),
+    ]);
+    assert_eq!(doubt(&two, "Midterm"), Some("Two dates"));
+    let words = App::new(vec![midterm(None, Some("Thursday March 4 (tentative)"))]);
+    assert_eq!(doubt(&words, "Midterm"), Some("Not confirmed"));
+    let of = |says: &str| posted(vec![exam("03-01 19:00", None, None)], &[says]);
+    assert_eq!(
+        doubt(&of("The midterm on March 1 is cancelled."), "Midterm"),
+        Some("Cancelled?")
+    );
+    assert_eq!(
+        doubt(&of("The midterm on March 1 will be rescheduled."), "Midterm"),
+        Some("Changed?")
+    );
+    assert_eq!(doubt(&App::new(vec![learn("02-05")]), "A3"), None);
+}
+
+// Rows that give a day for each of several
+
+const POSTS: &str = "Discussion posts (4)";
+
+fn row(title: &str, words: &str) -> Deadline {
+    Deadline {
+        date_text: Some(words.into()),
+        weight: Some("10%".into()),
+        ..from(Source::Outline, title, None)
+    }
+}
+
+fn posts() -> Deadline {
+    row(POSTS, "Jan 22, Feb 12, Mar 5, Mar 26 (11:59 PM)")
+}
+
+/// What is left to ask of a row: its days, and how many you have made of it.
+fn left(app: &App, title: &str) -> (Vec<String>, usize) {
+    let need = app.entry(title).need.unwrap();
+    let days = need.days.iter().map(|s| s.day.format("%m-%d").to_string());
+    (days.collect(), need.made)
+}
+
+#[test]
+fn a_row_with_several_days_is_asked_about_until_all_are_used() {
+    let mut app = App::new(vec![posts()]);
+    assert_eq!(maybe(&app.entry(POSTS)), ["01-22", "02-12", "03-05", "03-26"]);
+    app.act(POSTS, to("01-22"));
+    assert_eq!(app.all(), ["Discussion posts (4) ?", "Discussion post 1 01-22"]);
+    app.act(POSTS, to("03-05"));
+    // Two of them are not all of them.
+    assert_eq!(left(&app, POSTS), (vec!["02-12".into(), "03-26".into()], 2));
+    assert_eq!(maybe(&app.entry(POSTS)), ["02-12", "03-26"]);
+    app.act(POSTS, to("02-12")).act(POSTS, to("03-26"));
+    let e = app.entry(POSTS);
+    assert_eq!(app.all()[1..].len(), 4);
+    assert_eq!((left(&app, POSTS).0.len(), maybe(&e).len()), (0, 0));
+    assert_eq!((e.need.unwrap().noted.len(), e.weight), (4, Some(10.0)));
+    // A check changes nothing of it.
+    assert_eq!(app.check(vec![posts()]), Vec::<String>::new());
+    assert_eq!(app.all()[1..].len(), 4);
+    // Taking one back asks about its day again.
+    app.act("Discussion post 3", Action::Unanswer);
+    assert_eq!(left(&app, POSTS), (vec!["03-05".into()], 3));
+    assert_eq!(app.entry(POSTS).need.unwrap().noted, Vec::<String>::new());
+}
+
+#[test]
+fn a_day_of_a_row_stays_used_when_its_piece_moves() {
+    let some = |days: &[&str]| days.iter().map(|d| (*d).to_owned()).collect::<Vec<_>>();
+    let mut app = App::new(vec![posts()]);
+    app.act(POSTS, to("02-12"));
+    app.act("Discussion post 2", to("02-24"));
+    assert_eq!(left(&app, POSTS), (some(&["01-22", "03-05", "03-26"]), 1));
+    // Another day than the row gives, but right beside it, is for that one.
+    app.act(POSTS, to("03-07"));
+    assert_eq!(app.all()[1..], ["Discussion post 2 02-24", "Discussion post 3 03-07"]);
+    assert_eq!(left(&app, POSTS), (some(&["01-22", "03-26"]), 2));
+    // Nor is it asked about once it is deleted.
+    app.act("Discussion post 3", Action::Delete);
+    assert_eq!(left(&app, POSTS), (some(&["01-22", "03-26"]), 1));
+}
+
+#[test]
+fn a_day_of_a_row_is_used_once() {
+    let mut app = App::new(vec![posts()]);
+    let e = app.entry(POSTS);
+    app.try_to(&e, to("01-22")).unwrap();
+    assert_eq!(app.try_to(&e, to("01-22")), Err(Refused::Changed));
+}
+
+#[test]
+fn the_rest_of_a_row_can_be_put_away() {
+    let mut app = App::new(vec![posts()]);
+    app.act(POSTS, Action::Later(true));
+    assert_eq!(maybe(&app.entry(POSTS)).len(), 4, "none is known yet");
+    app.act(POSTS, Action::Later(false)).act(POSTS, to("01-22"));
+    // There are no more of them.
+    app.act(POSTS, Action::Later(true));
+    let e = app.entry(POSTS);
+    assert_eq!((maybe(&e).len(), e.need.unwrap().noted.len()), (0, 1));
+    assert_eq!(app.all().len(), 2);
+}
+
+#[test]
+fn what_a_site_lists_of_a_row_is_not_asked_about() {
+    let post = |n: u32, date: &str| from(Source::LearnDropbox, &format!("Discussion post {n}"), Some(date));
+    // Its site has moved the second by a day.
+    let some = || vec![posts(), post(1, "01-22 23:59"), post(2, "02-13 23:59")];
+    let mut app = App::new(some());
+    assert_eq!(left(&app, POSTS), (vec!["03-05".into(), "03-26".into()], 0));
+    app.act(POSTS, to("03-05"));
+    assert_eq!(app.all()[3], "Discussion post 3 03-05");
+    // Once they are all there it is known, and none stands there twice.
+    let all = || [some(), vec![post(3, "03-05 23:59"), post(4, "03-26 23:59")]].concat();
+    app.check(all());
+    assert_eq!((app.all().len(), left(&app, POSTS).0.len()), (5, 0));
+    assert_eq!(app.entry(POSTS).need.unwrap().noted.len(), 4);
+}
+
+#[test]
+fn what_one_of_a_row_is_called() {
+    let made = |title: &str, words: &str, date: &str| {
+        let mut app = App::new(vec![row(title, words)]);
+        app.act(title, to(date));
+        let all = app.view();
+        let e = all.iter().rfind(|e| e.when.is_some()).unwrap();
+        (e.title.clone(), e.test, all.len())
+    };
+    let some = |title: &str, test: bool| (title.to_owned(), test, 2);
+    assert_eq!(made("Quizzes", "Feb 3 and Mar 3", "03-03"), some("Quiz 2", false));
+    assert_eq!(
+        made("Assignments 2-5", "Jan 22, Feb 5, Feb 26, Mar 12", "02-26"),
+        some("Assignment 4", false)
+    );
+    assert_eq!(made("Term tests", "Feb 3, Mar 3", "02-03"), some("Term test 1", true));
+    assert_eq!(
+        made("Case Studies (3)", "Jan 22, Feb 5, Feb 26", "01-22"),
+        some("Case Study 1", false)
+    );
+    assert_eq!(
+        made("Participation", "Jan 22, Feb 5, Feb 26", "02-05"),
+        some("Participation 2", false)
+    );
+    // A day that isn't one of them.
+    assert_eq!(made("Quizzes", "Feb 3 and Mar 3", "02-10"), some("Quiz", false));
+
+    // One thing that may be on either day.
+    let one = |title: &str, words: &str, date: &str| {
+        let (name, _, count) = made(title, words, date);
+        assert_eq!((name.as_str(), count), (title, 1));
+    };
+    one("Midterm", "Feb 25, Mar 1", "02-25");
+    one("Midterm", "Feb 25, Feb 26, Mar 1", "02-25");
+    one("Presentations", "March 16 or 18, in class", "03-18");
+    one("Essay", "Draft Feb 5, final Mar 5", "03-05");
+    one("Essays", "Week of March 1", "03-01");
+}
+
+#[test]
+fn one_of_a_row_can_have_a_name_of_its_own() {
+    let mut app = App::new(vec![posts()]);
+    let named = |title: &str, date: &str| Action::Date {
+        when: when(date),
+        title: Some(title.into()),
+        settle: false,
+    };
+    app.act(POSTS, named("Reflection", "01-22"))
+        .act(POSTS, named(POSTS, "02-12"));
+    assert_eq!(app.all()[1..], ["Reflection 01-22", "Discussion post 2 02-12"]);
 }

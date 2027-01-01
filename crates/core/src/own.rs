@@ -6,7 +6,7 @@
 //! The rule for dates: yours stays until you say otherwise. When a site gives
 //! a date you have not seen, and it is not yours, you are asked.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, NaiveDate, NaiveTime, TimeDelta, Utc};
 use chrono_tz::America::Toronto;
@@ -403,6 +403,14 @@ pub struct Was {
     pub seat: Option<String>,
 }
 
+/// A day that something may be on, and where it is then.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Maybe {
+    pub when: When,
+    pub room: Option<String>,
+    pub seat: Option<String>,
+}
+
 /// Something without a date.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Need {
@@ -419,6 +427,10 @@ pub struct Need {
     pub line: bool,
     /// The IDs of what it is on the calendar as. It isn't asked about then.
     pub noted: Vec<String>,
+    /// The words give a day for each of several, as beside "Quizzes".
+    pub each: bool,
+    /// How many of them you have put on the calendar.
+    pub made: usize,
 }
 
 /// Something that an announcement or a PDF says about it and the calendar
@@ -459,6 +471,11 @@ pub struct Entry {
     pub test: bool,
     /// Yours, or what the sites say. The earliest, if they disagree.
     pub when: Option<When>,
+    /// The other days that it may be on, in order, until you have answered. Of
+    /// work only the ones before its date: after that it stands there as late,
+    /// but a test is over.
+    pub maybe: Vec<Maybe>,
+    /// Where it is on that day. A site's room is only for the day that it gives.
     pub room: Option<String>,
     pub seat: Option<String>,
     pub sequence: Option<String>,
@@ -527,6 +544,65 @@ impl Entry {
         self.test && !self.closing
     }
 
+    /// What is in doubt about its day, in two words.
+    pub fn doubt(&self) -> Option<&'static str> {
+        let told = |f: fn(&Told) -> bool| self.told.iter().any(f);
+        match () {
+            _ if self.need.is_some() => (!self.closing).then_some("Not confirmed"),
+            _ if told(|t| t.cancelled) => Some("Cancelled?"),
+            _ if self.open || !self.clash.is_empty() || told(|t| !t.days.is_empty()) => Some("Two dates"),
+            _ => (!self.told.is_empty()).then_some("Changed?"),
+        }
+    }
+
+    /// Every day that it has to be thought of, in order.
+    pub fn days(&self) -> Vec<Maybe> {
+        let known = self.by().map(|when| Maybe {
+            when: when.clone(),
+            room: self.room.clone(),
+            seat: self.seat.clone(),
+        });
+        let mut all: Vec<Maybe> = known.into_iter().chain(self.maybe.iter().cloned()).collect();
+        all.sort_by_key(|m| (m.when.day, m.when.time.clone()));
+        all
+    }
+
+    /// Puts what is announced, and what the words beside it may mean, with the
+    /// days that its sites give.
+    fn find_days(&mut self) {
+        let offered = self.need.iter().filter(|n| !n.old && n.noted.is_empty());
+        let offered = offered.flat_map(|n| &n.days).map(|s| Maybe {
+            when: When {
+                day: s.day,
+                time: s.time.clone(),
+                until: s.until.clone(),
+            },
+            room: None,
+            seat: None,
+        });
+        let announced = self.told.iter().flat_map(|t| {
+            t.days.iter().map(|when| Maybe {
+                when: when.clone(),
+                room: t.room.clone(),
+                seat: None,
+            })
+        });
+        let known = self.by();
+        let mut found: Vec<Maybe> = vec![];
+        for m in self.maybe.iter().cloned().chain(announced).chain(offered) {
+            // A day without a time adds nothing to that day with one.
+            let same = |w: &When| w.day == m.when.day && (w.time == m.when.time || m.when.time.is_none());
+            let missed = self.test || known.is_none_or(|w| !self.closing && m.when.is_before(w));
+            if known.is_some_and(same) || !missed || found.iter().any(|f| same(&f.when)) {
+                continue;
+            }
+            found.retain(|f| f.when.day != m.when.day || f.when.time.is_some());
+            found.push(m);
+        }
+        found.sort_by_key(|m| (m.when.day, m.when.time.clone()));
+        self.maybe = if self.gone || self.done { vec![] } else { found };
+    }
+
     /// Its site stops taking it before the date that it has here.
     fn closes_early(&self) -> bool {
         let both = self.closes.as_ref().zip(self.when.as_ref());
@@ -536,6 +612,12 @@ impl Entry {
     /// Whether this is what one of your records is about.
     pub fn is_record(&self, id: i64) -> bool {
         self.record == Some(id)
+    }
+
+    /// What you make of this row is kept under.
+    fn row_key(&self) -> Option<String> {
+        let outline = self.sources.iter().find(|(s, _)| *s == Source::Outline);
+        outline.map(|(_, id)| format!("row {id}"))
     }
 
     fn ids(&self) -> impl Iterator<Item = String> + '_ {
@@ -757,25 +839,33 @@ fn need(text: Option<&str>, mut days: Vec<Suggestion>, used: &[NaiveDate], later
         old: false,
         line,
         noted: vec![],
+        each: false,
+        made: 0,
     }
 }
 
-/// The days that the words beside something may mean.
-fn offered(words: &str, test: bool, term: Term) -> Vec<Suggestion> {
+/// The days that the words beside something may mean, each with those of its
+/// range.
+fn offered(words: &str, test: bool, term: Term) -> Vec<Vec<Suggestion>> {
     let one = |line: &str| {
         // What it is given out on is no day to hand it in, but a test is written then.
         if split_old_date(line).is_some() || (!test && is_start(line)) {
             return vec![];
         }
-        let found = suggest::dates(line, term);
-        let found = if found.is_empty() {
-            suggest::of_another_year(line, term)
-        } else {
-            found
-        };
-        found.concat()
+        match suggest::dates(line, term) {
+            found if found.is_empty() => suggest::of_another_year(line, term),
+            found => found,
+        }
     };
     words.lines().flat_map(one).collect()
+}
+
+/// Whether the words beside a name give a day for each of several, and not one
+/// thing that may be on any of them.
+fn is_each(title: &str, words: &str, days: usize, test: bool) -> bool {
+    use std::sync::LazyLock;
+    static OR: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"(?i)\bor\b").unwrap());
+    days > 1 && !OR.is_match(words) && (noted::is_many(title) || (days > 2 && !test))
 }
 
 /// The words beside a date, each with where it is from.
@@ -826,6 +916,23 @@ fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
         room: published.room.clone(),
         seat: published.seat.clone(),
     });
+    // A room is for the day that its site gives, and for no other.
+    let sat = |d: &&SourceDate| d.source == Source::Odyssey;
+    let sittings: Vec<NaiveDate> = m.map_or(vec![], |m| {
+        m.dates.iter().filter(sat).map(|d| at_of(Some(m), d).day()).collect()
+    });
+    let there = |day: NaiveDate| sittings.is_empty() || sittings.contains(&day);
+    let place = |fact: &Option<String>, day: NaiveDate| fact.clone().filter(|_| there(day));
+    let other = if d.open { &d.sites } else { &d.clash };
+    let maybe = other.iter().map(|s| {
+        let when = at_of(m, s).show();
+        Maybe {
+            room: place(&published.room, when.day),
+            seat: place(&published.seat, when.day),
+            when,
+        }
+    });
+    let maybe: Vec<Maybe> = maybe.collect();
     let who = || {
         let odyssey = m.is_some_and(|m| m.sources.iter().any(|(s, _)| *s == Source::Odyssey));
         if odyssey {
@@ -862,7 +969,10 @@ fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
             .and_then(|r| r.later.as_deref())
             .is_some_and(|t| t == text.unwrap_or_default());
         let days = text.map(|t| offered(t, test, term)).unwrap_or_default();
-        need(text, days, &[], later, false)
+        Need {
+            each: is_each(&published.title, text.unwrap_or_default(), days.len(), test),
+            ..need(text, days.concat(), &[], later, false)
+        }
     });
     let id = match (deadline, mine) {
         (Some(d), _) => id_of(d),
@@ -885,6 +995,9 @@ fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
         let first = |w: &When| !yours && !test && c.is_before(w);
         when.as_ref().is_none_or(first)
     });
+    let here = when.as_ref().is_none_or(|w| there(w.day));
+    let sitting = deadline.and_then(|d| d.sitting.as_ref()).filter(|_| here);
+    let whereabouts = |fact: &Option<String>, edit| value(&fact.clone().filter(|_| here), edit);
     Entry {
         mark: mark(&(&when, &two, &clash, &ext, &ask, &need.as_ref().map(|n| &n.says))),
         id,
@@ -895,12 +1008,11 @@ fn entry(m: Option<&Merged>, mine: Option<&Mine>, term: Term) -> Entry {
         title: value(&Some(published.title.clone()), title).unwrap_or(published.title.clone()),
         test,
         when,
-        room: value(&published.room, room),
-        seat: value(&published.seat, seat),
-        sequence: deadline.and_then(|d| d.sitting.as_ref()?.sequence.clone()),
-        directions: deadline
-            .and_then(|d| Some(d.sitting.as_ref()?.directions.clone()))
-            .unwrap_or_default(),
+        maybe,
+        room: whereabouts(&published.room, room),
+        seat: whereabouts(&published.seat, seat),
+        sequence: sitting.and_then(|s| s.sequence.clone()),
+        directions: sitting.map(|s| s.directions.clone()).unwrap_or_default(),
         worth: deadline.and_then(|d| d.weight.clone()),
         weight: mine
             .and_then(|r| r.worth)
@@ -986,6 +1098,7 @@ pub fn view(saved: &[Merged], mine: &[Mine], lines: &Lines, term: Term) -> Vec<E
         all.push(e);
     }
 
+    let mut made: Vec<Piece> = vec![];
     for (n, r) in mine.iter().enumerate() {
         // It may have been published under the same name since. A line stays
         // answered then.
@@ -998,8 +1111,13 @@ pub fn view(saved: &[Merged], mine: &[Mine], lines: &Lines, term: Term) -> Vec<E
                 && same_day
                 && (same_name || (e.test && alike(&e.title, &r.facts.title)))
         };
+        let published = match r.about {
+            About::Line(_) if r.ext.is_none() && r.ask.is_none() && !r.gone => all.iter().find(|e| same(e)),
+            _ => None,
+        };
+        let published = published.map(|e| e.id.clone());
         let shown = match r.about {
-            About::Line(_) if r.ext.is_none() && r.ask.is_none() && !r.gone && all.iter().any(same) => false,
+            _ if published.is_some() => false,
             About::Item(_) => {
                 !pairs.contains(&Some(n))
                     && (r.date.is_some() || r.ext.is_some())
@@ -1013,9 +1131,15 @@ pub fn view(saved: &[Merged], mine: &[Mine], lines: &Lines, term: Term) -> Vec<E
                 ..entry(None, Some(r), term)
             });
         }
+        let id = published.or_else(|| all.last().filter(|_| shown).map(|e| e.id.clone()));
+        if let (About::Line(key), Some(id)) = (&r.about, id) {
+            let (course, gone) = (&r.course, r.gone);
+            made.push(Piece { course, key, id, gone });
+        }
     }
     mark_old(&mut all, saved, term);
     noted::mark(&mut all);
+    take_out(&mut all, &made);
     for (course, lines) in lines {
         let heard = hear(course, lines, &all, mine, term);
         let asked: Vec<Entry> = lines
@@ -1037,10 +1161,66 @@ pub fn view(saved: &[Merged], mine: &[Mine], lines: &Lines, term: Term) -> Vec<E
             }
         }
     }
-    for e in all.iter_mut().filter(|e| !e.told.is_empty()) {
-        e.mark = mark(&(&e.mark, &e.told));
+    for e in &mut all {
+        if !e.told.is_empty() {
+            e.mark = mark(&(&e.mark, &e.told));
+        }
+        e.find_days();
     }
     all
+}
+
+/// What you have made of a line or of a row.
+struct Piece<'a> {
+    course: &'a str,
+    key: &'a str,
+    id: String,
+    gone: bool,
+}
+
+/// One of several may have been moved by as many days.
+const NEAR: i64 = 3;
+
+/// Of the rows that give a day for each of several, leaves the days on which
+/// none of them is on the calendar yet.
+fn take_out(all: &mut [Entry], made: &[Piece]) {
+    let left = |e: &Entry| -> Option<Need> {
+        let mut need = e.need.clone().filter(|n| n.each && !e.gone)?;
+        let row = e.row_key()?;
+        // Each says which day it is for, wherever it is now.
+        let for_day = |p: &Piece| p.key.strip_prefix(&row)?.trim_start().parse().ok();
+        let yours = made.iter().filter(|p| p.course == e.course);
+        let yours: Vec<(NaiveDate, &Piece)> = yours.filter_map(|p| Some((for_day(p)?, p))).collect();
+        need.days.retain(|s| yours.iter().all(|(day, _)| *day != s.day));
+        let kept = yours.iter().filter(|(_, p)| !p.gone);
+        let mut ids: Vec<String> = kept.map(|(_, p)| p.id.clone()).collect();
+        need.made = ids.len();
+        for d in all.iter().filter(|d| d.course == e.course && !d.gone) {
+            let one = (e.test && d.is_exam()) || noted::is_one_of(&d.title, &e.title);
+            let Some(when) = d.by().filter(|_| one && !ids.contains(&d.id)) else {
+                continue;
+            };
+            let far = |s: &Suggestion| (s.day - when.day).num_days().abs();
+            let near = (0..need.days.len()).filter(|i| far(&need.days[*i]) <= NEAR);
+            if let Some(i) = near.min_by_key(|i| far(&need.days[*i])) {
+                need.days.remove(i);
+                ids.push(d.id.clone());
+            }
+        }
+        // "No date yet" means that there are no more of them, once you have some.
+        let over = need.days.is_empty() || (need.later && need.made > 0);
+        need.days.retain(|_| !over);
+        need.noted = ids;
+        need.noted.retain(|_| over);
+        Some(need)
+    };
+    let found: Vec<Option<Need>> = all.iter().map(left).collect();
+    for (e, need) in all.iter_mut().zip(found) {
+        let Some(need) = need else { continue };
+        // Each day is used once.
+        e.mark = mark(&(&e.mark, &need.days));
+        e.need = Some(need);
+    }
 }
 
 /// Marks what is left on its site from another semester, unless it is one of a
@@ -1258,8 +1438,11 @@ fn tell(e: &mut Entry, line: &Line, key: &str, told: Option<Told>) {
             until: w.until.clone(),
         });
         need.days.extend(offered.collect::<Vec<_>>());
-        need.days.sort_by(|a, b| (a.day, &a.time).cmp(&(b.day, &b.time)));
-        need.days.dedup_by_key(|s| s.day);
+        // A day without its time adds nothing to that day with one.
+        let order = |s: &Suggestion| (s.day, s.time.is_none(), s.time.clone());
+        need.days.sort_by_key(order);
+        need.days
+            .dedup_by(|b, a| a.day == b.day && (b.time.is_none() || a.time == b.time));
         need.later = false;
     }
     let same = |t: &&mut Told| (&t.days, &t.room, t.cancelled) == (&told.days, &told.room, told.cancelled);
@@ -1290,12 +1473,14 @@ fn ask(course: &str, line: &Line, h: &Heard, mine: &[Mine], term: Term) -> Optio
         return None;
     }
     let id = format!("line/{course}/{}", h.key);
+    let title = name_of(line, h).unwrap_or_default();
     let blank = Mine::new(
         0,
         course,
         about.clone(),
         Facts {
-            title: name_of(line, h).unwrap_or_default(),
+            test: is_test_name(&title),
+            title,
             ..Facts::default()
         },
     );
@@ -1473,6 +1658,21 @@ pub fn change(
             .get(&e.course)
             .and_then(|l| l.iter().find(|l| l.key(term) == *key));
         return change_line(r, next_id, key, line, term, action);
+    }
+
+    let each = e.need.as_ref().filter(|n| n.each);
+    if let (Action::Date { when, title, .. }, Some(row), Some(need)) = (action, e.row_key(), each) {
+        // Another day right beside one of them is meant for that one.
+        let far = |day: &NaiveDate| (*day - when.day).num_days().abs();
+        let left = need.days.iter().map(|s| s.day);
+        let day = left.filter(|d| far(d) <= NEAR).min_by_key(far).unwrap_or(when.day);
+        let words = m.and_then(|m| m.deadline.date_text.as_deref()).unwrap_or_default();
+        let days: BTreeSet<_> = offered(words, e.test, term).concat().iter().map(|s| s.day).collect();
+        let nth = days.iter().position(|d| *d == day);
+        let title = title.as_deref().and_then(written).filter(|t| *t != e.title);
+        let title = title.unwrap_or_else(|| noted::one_of(&e.title, nth));
+        let new = piece(next_id, &e.course, &format!("{row} {day}"), title, when, None, term)?;
+        return Ok((next_id, Some(new)));
     }
 
     let d = dates(m, known);
@@ -1711,6 +1911,26 @@ fn extend(r: &mut Mine, at: At, now: At, seen: Vec<SourceDate>) {
     r.ask = None;
 }
 
+/// One thing that a line or a row gives a day for.
+fn piece(
+    id: i64,
+    course: &str,
+    key: &str,
+    title: String,
+    when: &When,
+    room: Option<String>,
+    term: Term,
+) -> Result<Mine, Refused> {
+    let facts = Facts {
+        at: Some(At::read(when, term).ok_or(Refused::BadDate)?),
+        room,
+        seat: None,
+        test: is_test_name(&title),
+        title,
+    };
+    Ok(Mine::new(id, course, About::Line(key.into()), facts))
+}
+
 fn change_line(
     mut r: Mine,
     next_id: i64,
@@ -1726,17 +1946,9 @@ fn change_line(
             let test = is_test_name(&title);
             let on_it = |p: &&Part| p.days.iter().flat_map(|g| &g.days).any(|s| s.day == when.day);
             let parts = line.filter(|l| test && l.from != OUTLINE).map(|l| l.parts(term));
-            let facts = Facts {
-                at: Some(At::read(when, term).ok_or(Refused::BadDate)?),
-                room: parts.and_then(|p| p.iter().find(on_it)?.room.clone()),
-                seat: None,
-                test,
-                title,
-            };
-            return Ok((
-                next_id,
-                Some(Mine::new(next_id, &r.course, About::Line(key.into()), facts)),
-            ));
+            let room = parts.and_then(|p| p.iter().find(on_it)?.room.clone());
+            let new = piece(next_id, &r.course, key, title, when, room, term)?;
+            return Ok((next_id, Some(new)));
         }
         Action::Later(yes) => r.later = yes.then(|| key.into()),
         Action::Delete => r.gone = true,
@@ -1812,17 +2024,17 @@ pub fn follow(before: &[Merged], saved: &[Merged], mine: &mut [Mine]) {
         let About::Item(known) = &r.about else {
             continue;
         };
+        let new = m.sources.iter().filter(|s| !known.contains(s));
+        let were_in = |s: &(Source, String)| before.iter().filter(|b| b.sources.contains(s)).collect::<Vec<_>>();
+        let before: Vec<&Merged> = new.flat_map(were_in).collect();
+        let knows = |s: &(Source, String)| known.contains(s);
         // A second one that you never deleted is not deleted with the first.
-        let shown_before = |s: &(Source, String)| {
-            before
-                .iter()
-                .any(|b| b.sources.contains(s) && !b.sources.iter().all(|s| known.contains(s)))
-        };
-        if r.gone && m.sources.iter().any(|s| !known.contains(s) && shown_before(s)) {
+        if r.gone && before.iter().any(|b| !b.sources.iter().all(knows)) {
             continue;
         }
-        // Nor is one that was still to do finished with it.
-        if r.done == Some(true) && m.sources.iter().any(|s| !known.contains(s) && shown_before(s)) {
+        // Nor is one that was still to do finished with it, unless they were one
+        // already when another device ticked it.
+        if r.done == Some(true) && before.iter().any(|b| !b.sources.iter().any(knows)) {
             r.done = None;
         }
         let about = with(known, m);

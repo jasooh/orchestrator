@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::budget::Say;
 use crate::lines::Line;
-use crate::own::{Entry, When};
+use crate::own::{Entry, Fact, Maybe, When};
 use crate::types::OTHER;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +89,8 @@ pub struct Alert {
     pub body: String,
     /// When it is due, to say how far off that is when it shows.
     due: Option<When>,
+    /// What isn't sure about that.
+    doubt: Option<&'static str>,
 }
 
 /// Every alert there will be, in order.
@@ -96,9 +98,6 @@ pub fn plan(entries: &[Entry], dates: &[Line], prefs: &Prefs, now: DateTime<Utc>
     let mut all: Vec<Alert> = vec![];
     let open = |e: &&Entry| !e.gone && !e.done;
     for e in entries.iter().filter(open) {
-        let Some((when, due, until)) = e.by().cloned().and_then(ahead(now)) else {
-            continue;
-        };
         let heavy = e.weight.is_some_and(|w| w >= HEAVY);
         let before: Vec<Before> = if e.test {
             prefs.exam.clone()
@@ -111,35 +110,38 @@ pub fn plan(entries: &[Entry], dates: &[Line], prefs: &Prefs, now: DateTime<Utc>
                 .map(|m| Before::Minutes(*m))
                 .collect()
         };
-        let mut whereabouts = course(&e.course).map(String::from).into_iter().collect::<Vec<_>>();
-        if e.test {
-            whereabouts.extend(e.room.clone());
-            whereabouts.extend(e.seat.as_ref().map(|s| format!("seat {s}")));
-        }
-        let body = whereabouts.join(", ");
-        for b in before {
-            let (at, name) = time(b, due, prefs.quiet);
-            if all.iter().any(|a| a.about == e.id && a.at == at) {
+        let name = name_of(e);
+        for on in once_a_week(&e.days()) {
+            let Some((when, due, until)) = ahead(now)(on.when.clone()) else {
                 continue;
+            };
+            let body = about(e, on);
+            for b in &before {
+                let (at, before) = time(*b, due, prefs.quiet);
+                // Of two days at the same time the nearer one is said.
+                if all.iter().any(|a| a.about == e.id && a.at == at) {
+                    continue;
+                }
+                all.push(Alert {
+                    id: format!("{}@{}/{before}", e.id, utc(due).timestamp()),
+                    about: e.id.clone(),
+                    name: name.into(),
+                    course: course(&e.course).map(String::from),
+                    exam: e.is_exam(),
+                    at,
+                    until,
+                    title: if e.closing {
+                        format!("{name} closes")
+                    } else if e.test || name.to_lowercase().ends_with(" due") {
+                        name.into()
+                    } else {
+                        format!("{name} due")
+                    },
+                    body: body.clone(),
+                    due: Some(when.clone()),
+                    doubt: e.doubt(),
+                });
             }
-            all.push(Alert {
-                id: format!("{}@{}/{name}", e.id, utc(due).timestamp()),
-                about: e.id.clone(),
-                name: e.title.clone(),
-                course: course(&e.course).map(String::from),
-                exam: e.is_exam(),
-                at,
-                until,
-                title: if e.closing {
-                    format!("{} closes", e.title)
-                } else if e.test {
-                    e.title.clone()
-                } else {
-                    format!("{} due", e.title)
-                },
-                body: body.clone(),
-                due: Some(when.clone()),
-            });
         }
     }
     for line in dates.iter().filter(|l| l.reminds()) {
@@ -166,6 +168,7 @@ pub fn plan(entries: &[Entry], dates: &[Line], prefs: &Prefs, now: DateTime<Utc>
                 title: read.title.clone(),
                 body: String::new(),
                 due: Some(when.clone()),
+                doubt: None,
             });
         }
     }
@@ -177,6 +180,45 @@ pub fn plan(entries: &[Entry], dates: &[Line], prefs: &Prefs, now: DateTime<Utc>
     }));
     all.sort_by(|a, b| (a.at, &a.id).cmp(&(b.at, &b.id)));
     all
+}
+
+/// A sentence that may be about a deadline has no name of its own.
+fn name_of(e: &Entry) -> &str {
+    Some(e.title.as_str()).filter(|t| !t.is_empty()).unwrap_or("Something")
+}
+
+/// Its course, what isn't sure, and where it is on that day.
+fn about(e: &Entry, on: &Maybe) -> String {
+    let mut all: Vec<String> = course(&e.course).into_iter().chain(e.doubt()).map(Into::into).collect();
+    let place = |room: &Option<String>, seat: &Option<String>| {
+        let seat = seat.as_ref().map(|s| format!("seat {s}"));
+        room.clone().into_iter().chain(seat).collect::<Vec<_>>()
+    };
+    if e.test {
+        all.extend(place(&on.room, &on.seat));
+    }
+    // A room of yours stands with the one that its site gives since.
+    for d in e.differs.iter().filter(|_| e.test && e.by() == Some(&on.when)) {
+        let value = Some(d.value.clone());
+        let theirs = match d.what {
+            Fact::Seat => place(&None, &value),
+            _ => place(&value, &None),
+        };
+        all.push(format!("{}: {}", d.from, theirs.concat()));
+    }
+    let words = e.need.as_ref().and_then(|n| n.says.clone());
+    all.extend(words.filter(|_| e.title.is_empty()));
+    all.join(", ")
+}
+
+/// Of the days of "the week of March 1" only the first.
+fn once_a_week(days: &[Maybe]) -> impl Iterator<Item = &Maybe> {
+    let next = |a: &Maybe, b: &Maybe| {
+        let no_time = a.when.time.is_none() && b.when.time.is_none();
+        no_time && b.when.day == a.when.day + Days::new(1)
+    };
+    let runs = days.chunk_by(next);
+    runs.flat_map(|run| if run.len() > 2 { &run[..1] } else { run })
 }
 
 /// Alerts about money. They show on a locked screen, so they have neither
@@ -221,6 +263,7 @@ pub fn money(days: &[(NaiveDate, Say)], prefs: &Prefs, now: DateTime<Utc>) -> Ve
                     title: title.into(),
                     body: String::new(),
                     due: Some(when.clone()),
+                    doubt: None,
                 });
             }
         }
@@ -254,6 +297,7 @@ fn said_on(day: NaiveDate, at: DateTime<Utc>, about: String, title: &str) -> Ale
         title: title.into(),
         body: String::new(),
         due: None,
+        doubt: None,
     }
 }
 
@@ -396,6 +440,11 @@ pub fn names(all: &[Named]) -> Vec<String> {
     all.iter().map(one).collect()
 }
 
+/// Behind one of several, where the doubt isn't on a line of its own.
+fn unsure(doubt: Option<&str>) -> Option<String> {
+    doubt.map(|d| format!("({})", d.to_lowercase()))
+}
+
 /// The day, and the time if it has one.
 fn said(when: &When, today: NaiveDate) -> (String, Option<String>) {
     let day = match (when.day - today).num_days() {
@@ -412,23 +461,25 @@ fn summary(entries: &[Entry], day: NaiveDate, at: NaiveTime, now: DateTime<Utc>)
     // It may be said late. What is over or has begun by then is left out.
     let from = at.max(local(now));
     let ahead = |w: &When| w.day == day && (w.time.is_none() || moment(w).is_some_and(|t| t > from));
-    let on_day = |e: &&Entry| !e.gone && !e.done && e.by().is_some_and(ahead);
-    let mut due: Vec<(&When, &Entry)> = entries
-        .iter()
-        .filter(on_day)
-        .map(|e| (e.by().expect("it has a day"), e))
-        .collect();
+    // Each once, although it may be at two times of the day.
+    let on_day = |e: &Entry| e.days().into_iter().map(|m| m.when).find(ahead);
+    let open = entries.iter().filter(|e| !e.gone && !e.done);
+    let mut due: Vec<(When, &Entry)> = open.filter_map(|e| Some((on_day(e)?, e))).collect();
     due.sort_by(|a, b| (&a.0.time, &a.1.title).cmp(&(&b.0.time, &b.1.title)));
     if due.is_empty() {
         return None;
     }
     let all: Vec<Named> = due
         .iter()
-        .map(|(_, e)| (course(&e.course), e.title.as_str(), due.len() == 1 || e.is_exam()))
+        .map(|(_, e)| (course(&e.course), name_of(e), due.len() == 1 || e.is_exam()))
         .collect();
-    let names = names(&all).into_iter().zip(&due).map(|(name, (when, _))| {
+    let names = names(&all).into_iter().zip(&due).map(|(name, (when, e))| {
         let time = said(when, day).1;
-        [Some(name), time].into_iter().flatten().collect::<Vec<_>>().join(" ")
+        [Some(name), time, unsure(e.doubt())]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ")
     });
     let exams = due.iter().filter(|(_, e)| e.is_exam()).count();
     let title = match (exams, due.len() - exams) {
@@ -451,6 +502,7 @@ fn summary(entries: &[Entry], day: NaiveDate, at: NaiveTime, now: DateTime<Utc>)
         title,
         body: names.collect::<Vec<_>>().join(", "),
         due: None,
+        doubt: None,
     })
 }
 
@@ -479,7 +531,9 @@ pub fn ready(all: &[Alert], sent: &BTreeSet<String>, now: DateTime<Utc>) -> Vec<
 /// night asleep.
 pub fn together(ready: Vec<Alert>, now: DateTime<Utc>) -> Vec<(String, String)> {
     let mut seen = BTreeSet::new();
-    let ready: Vec<Alert> = ready.into_iter().filter(|a| seen.insert(a.about.clone())).collect();
+    // Something that may be on two days is said for each.
+    let which = |a: &Alert| (a.about.clone(), a.doubt.and(a.due.as_ref()).map(|w| w.day));
+    let ready: Vec<Alert> = ready.into_iter().filter(|a| seen.insert(which(a))).collect();
     let (mut due, others): (Vec<_>, Vec<_>) = ready.into_iter().partition(|a| a.due.is_some());
     let mut shown: Vec<_> = others.into_iter().map(|a| (a.title, a.body)).collect();
     if due.len() < 3 {
@@ -499,9 +553,10 @@ pub fn together(ready: Vec<Alert>, now: DateTime<Utc>) -> Vec<(String, String)> 
         .collect();
     // The day is said once if it is the same for all.
     let day = Some(&whens[0].0).filter(|day| whens.iter().all(|w| w.0 == **day));
-    let parts = names(&all).into_iter().zip(&whens).map(|(name, (own, time))| {
+    let parts = names(&all).into_iter().zip(whens.iter().zip(&due));
+    let parts = parts.map(|(name, ((own, time), a))| {
         let own = day.is_none().then(|| own.clone());
-        [Some(name), own, time.clone()]
+        [Some(name), own, time.clone(), unsure(a.doubt)]
             .into_iter()
             .flatten()
             .collect::<Vec<_>>()
@@ -535,12 +590,14 @@ pub fn not_up_to_date(title: String, body: String, sent: &BTreeSet<String>, now:
         title,
         body,
         due: None,
+        doubt: None,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::own::{Differs, Fact, Maybe, Need};
 
     fn t(text: &str) -> DateTime<Utc> {
         let local = NaiveDateTime::parse_from_str(&format!("2027-{text}"), "%Y-%m-%d %H:%M").unwrap();
@@ -808,6 +865,142 @@ mod tests {
             together(all, now),
             [("Midterm today, 7:00 pm".into(), "CS 241, MC 4021, seat 112".into())]
         );
+    }
+
+    fn maybe(when: &str, room: Option<&str>) -> Maybe {
+        Maybe {
+            when: entry("", when).when.unwrap(),
+            room: room.map(Into::into),
+            seat: None,
+        }
+    }
+
+    fn need(e: &mut Entry) {
+        e.need = Some(Need {
+            says: Some("Hand in the slides around then".into()),
+            days: vec![],
+            later: true,
+            old: false,
+            line: false,
+            noted: vec![],
+            each: false,
+            made: 0,
+        });
+        e.when = None;
+    }
+
+    /// What is shown at a time, as title and text.
+    fn shown(entries: &[Entry], at: &str) -> Vec<(String, String)> {
+        let now = t(at);
+        let all = ready(&plan(entries, &[], &only_due(), now), &BTreeSet::new(), now);
+        together(all.into_iter().filter(|a| a.at == now).collect(), now)
+    }
+
+    #[test]
+    fn a_test_that_may_be_on_two_days_is_said_before_both() {
+        let mut e = entry("Midterm", "02-25 19:00");
+        (e.test, e.open) = (true, true);
+        e.maybe = vec![maybe("03-01 19:00", Some("M3 1006"))];
+        let one = |title: &str, body: &str| vec![(title.to_owned(), body.to_owned())];
+        assert_eq!(
+            shown(&[e.clone()], "02-24 19:00"),
+            one("Midterm tomorrow, 7:00 pm", "CS 241, Two dates")
+        );
+        assert_eq!(
+            shown(&[e.clone()], "03-01 17:00"),
+            one("Midterm today, 7:00 pm", "CS 241, Two dates, M3 1006")
+        );
+        assert_eq!(times(e.clone()).len(), 6);
+        // At one time the nearer day is said, and both if both are news.
+        e.maybe = vec![maybe("03-04 19:00", None)];
+        let now = t("02-25 19:00") - TimeDelta::minutes(1);
+        let all = ready(&plan(&[e.clone()], &[], &only_due(), now), &BTreeSet::new(), now);
+        assert_eq!(together(all, now).len(), 1);
+        let now = t("02-25 19:00");
+        let all = ready(&plan(&[e], &[], &only_due(), now), &BTreeSet::new(), now);
+        assert_eq!(
+            together(all, now),
+            one("Midterm Thu Mar 4, 7:00 pm", "CS 241, Two dates")
+        );
+    }
+
+    #[test]
+    fn what_is_not_confirmed_is_said_too() {
+        let mut e = entry("Essay", "02-05");
+        need(&mut e);
+        e.maybe = vec![maybe("02-05 17:00", None), maybe("02-12 17:00", None)];
+        assert_eq!(
+            times(e.clone()),
+            [
+                "Wed Feb 3 17:00",
+                "Fri Feb 5 13:00",
+                "Wed Feb 10 17:00",
+                "Fri Feb 12 13:00"
+            ]
+        );
+        assert_eq!(
+            shown(&[e.clone()], "02-03 17:00"),
+            [("Essay due Fri Feb 5, 5:00 pm".into(), "CS 241, Not confirmed".into())]
+        );
+        assert_eq!(
+            morning(&[e.clone()]),
+            ("1 due today".into(), "CS 241 Essay 5:00 pm (not confirmed)".into())
+        );
+        let others = [e.clone(), entry("A3", "02-05 17:00"), entry("Lab 5", "02-05 17:00")];
+        assert_eq!(
+            shown(&others, "02-05 13:00"),
+            [(
+                "3 due today".into(),
+                "A3 5:00 pm, Essay 5:00 pm (not confirmed), Lab 5 5:00 pm".into()
+            )]
+        );
+        // A sentence may have no name.
+        e.title.clear();
+        assert_eq!(
+            shown(&[e.clone()], "02-03 17:00"),
+            [(
+                "Something due Fri Feb 5, 5:00 pm".into(),
+                "CS 241, Not confirmed, Hand in the slides around then".into()
+            )]
+        );
+        e.test = true;
+        e.title = "Midterm".into();
+        assert_eq!(morning(&[e]).0, "Exam today");
+    }
+
+    #[test]
+    fn the_days_of_a_week_are_said_once() {
+        let mut e = entry("Essay", "02-01");
+        need(&mut e);
+        let week = |days: &[&str]| days.iter().map(|d| maybe(d, None)).collect::<Vec<_>>();
+        e.maybe = week(&["02-01", "02-02", "02-03", "02-04", "02-05"]);
+        assert_eq!(times(e.clone()), ["Sat Jan 30 09:00", "Mon Feb 1 08:00"]);
+        // It is one of two days.
+        e.maybe = week(&["02-01", "02-02"]);
+        assert_eq!(times(e.clone()).len(), 4);
+        e.maybe = week(&["02-01", "02-02", "02-04", "02-05"]);
+        assert_eq!(times(e).len(), 8);
+    }
+
+    #[test]
+    fn the_name_may_say_already_that_it_is_due() {
+        assert_eq!(
+            shown(&[entry("WileyPLUS HW 6 due", "02-05 17:00")], "02-03 17:00")[0].0,
+            "WileyPLUS HW 6 due Fri Feb 5, 5:00 pm"
+        );
+    }
+
+    #[test]
+    fn another_room_of_its_site_is_said_with_yours() {
+        let mut e = entry("Midterm", "02-10 19:00");
+        e.test = true;
+        e.room = Some("MC 4021".into());
+        e.differs = vec![Differs {
+            what: Fact::Room,
+            from: "Odyssey".into(),
+            value: "RCH 101".into(),
+        }];
+        assert_eq!(shown(&[e], "02-10 17:00")[0].1, "CS 241, MC 4021, Odyssey: RCH 101");
     }
 
     /// The morning's alert on Feb 5.

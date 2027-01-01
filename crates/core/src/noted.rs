@@ -10,6 +10,7 @@ use regex::Regex;
 
 use crate::exam::alike;
 use crate::merge::normal_title;
+use crate::outline;
 use crate::own::{Entry, When};
 use crate::suggest;
 use crate::term::Term;
@@ -97,11 +98,8 @@ fn item<'a>(title: &str, undated: &[&str], dated: &[&'a Entry]) -> Vec<&'a Entry
     let parts: Vec<_> = group(title)
         .into_iter()
         .map(|p| {
-            dated
-                .iter()
-                .filter(|d| words(&d.title).iter().any(|w| is_number(w)) && has_all(&d.title, &p))
-                .copied()
-                .collect::<Vec<_>>()
+            let one = |d: &&&Entry| is_numbered(&d.title, &p);
+            dated.iter().filter(one).copied().collect::<Vec<_>>()
         })
         .collect();
     if !parts.is_empty() && parts.iter().all(|p| p.len() > 1) {
@@ -143,6 +141,47 @@ pub(crate) fn is_named(dated: &str, name: &[String]) -> bool {
             .any(|p| [&first[..=k], p].concat() == name)
 }
 
+/// Whether it goes by these words and a number.
+fn is_numbered(title: &str, kind: &[String]) -> bool {
+    words(title).iter().any(|w| is_number(w)) && has_all(title, kind)
+}
+
+/// "Assignments 2-5", with the first of them.
+static RANGE: LazyLock<Regex> = LazyLock::new(|| re(r"\s*#?\s*(\d+)\s*(?:[-–—]|\bto\b)\s*#?\d+\s*$"));
+/// "Homework (6)" is all six of them.
+pub(crate) static COUNT: LazyLock<Regex> = LazyLock::new(|| re(r"\s*\(\s*\d+\s*\)"));
+
+/// Whether a row is about several things of a kind.
+pub(crate) fn is_many(title: &str) -> bool {
+    !group(title).is_empty() || RANGE.is_match(&BRACKETS.replace_all(title, " "))
+}
+
+/// Whether something dated is one of those that a row is about.
+pub(crate) fn is_one_of(dated: &str, row: &str) -> bool {
+    let mut kinds = group(row);
+    if kinds.is_empty() {
+        kinds.push(words(row).into_iter().filter(|w| !is_number(w)).collect());
+    }
+    kinds.iter().any(|k| is_numbered(dated, k))
+}
+
+/// What one of those that a row is about is called: "Quiz 1", or "Lab 2" for
+/// the first of "Labs 2-5".
+pub(crate) fn one_of(row: &str, nth: Option<usize>) -> String {
+    let bare = BRACKETS.replace_all(row, " ");
+    let range = RANGE.captures(&bare);
+    let first = range.as_ref().and_then(|c| c[1].parse().ok()).unwrap_or(1);
+    let name = range
+        .map_or(&bare[..], |c| &bare[..c.get(0).expect("all of it").start()])
+        .trim();
+    let mut all: Vec<String> = name.split_whitespace().map(Into::into).collect();
+    if let Some(last) = all.last_mut().filter(|_| group(row).len() < 2) {
+        *last = outline::singular(last);
+    }
+    all.extend(nth.map(|n| (first + n).to_string()));
+    all.join(" ")
+}
+
 /// A row for all work of a kind, such as "Assignments and quizzes": the words
 /// that each kind is known by. Empty if it is about one thing.
 fn group(title: &str) -> Vec<Vec<String>> {
@@ -153,7 +192,8 @@ fn group(title: &str) -> Vec<Vec<String>> {
             .split(|c: char| !c.is_alphanumeric())
             .rfind(|w| !w.is_empty())
             .unwrap_or_default();
-        singular(last) != last && last != "examination" && !part.contains(|c: char| c.is_ascii_digit())
+        let several = singular(last) != last && last != "examination" || COUNT.is_match(title);
+        several && !part.contains(|c: char| c.is_ascii_digit())
     };
     if parts.iter().all(many) {
         parts.iter().map(|p| words(p)).collect()

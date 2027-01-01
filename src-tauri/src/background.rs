@@ -1,7 +1,8 @@
 //! Checks and alerts without being asked.
 
-use chrono::{DateTime, TimeDelta, Utc};
+use chrono::{DateTime, NaiveDate, TimeDelta, Utc};
 use planner_core::alerts::OLD;
+use planner_core::own::Need;
 use rusqlite::Connection;
 
 use crate::found::{SourceState, LEARN};
@@ -28,13 +29,32 @@ pub fn ready(db: &Connection) -> bool {
         && crate::read_saved(db).is_ok_and(|s| s.semester.is_some() && !s.no_courses)
 }
 
+/// Whether the classes and the exams are over, and nothing else is ahead. With
+/// no exam after the last class there may be one that wasn't found.
+fn is_over(saved: &Saved, today: NaiveDate) -> bool {
+    let classes = saved.lessons.iter().flat_map(|l| &l.meeting.dates);
+    let Some(last) = classes.map(|(_, last)| *last).max().filter(|last| *last < today) else {
+        return false;
+    };
+    let mut finals = false;
+    for e in saved.entries.iter().filter(|e| !e.gone && !e.done) {
+        let days = e.days();
+        let asked = |n: &Need| !n.later && !n.old && n.noted.is_empty();
+        if days.iter().any(|m| m.when.day >= today) || (e.test && days.is_empty() && e.need.as_ref().is_some_and(asked)) {
+            return false;
+        }
+        finals |= e.is_exam() && days.iter().any(|m| m.when.day > last);
+    }
+    finals
+}
+
 /// Whether sites weren't read for too long while the term is on: which and
 /// since when, and why. This computer has tried and failed, while a phone can
 /// only see how old it all is.
 pub fn not_read(saved: &Saved, phone: bool, now: DateTime<Utc>) -> Option<(String, String)> {
     let here = crate::day_of;
     let on = saved.span.as_ref()?;
-    if !(on.first..=on.last).contains(&here(now)) {
+    if !(on.first..=on.last).contains(&here(now)) || is_over(saved, here(now)) {
         return None;
     }
     let most = TimeDelta::days(if phone { 2 } else { 1 });

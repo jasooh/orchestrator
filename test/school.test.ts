@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { closing, dayBefore, doubtful, on, outlined, post, semester, startBench, type Bench, type Sites } from "./bench.ts";
+import { closing, dayBefore, doubtful, on, outlined, post, semester, startBench, type Bench, type Item, type Sites } from "./bench.ts";
 
 let bench: Bench;
 before(async () => void (bench = await startBench()));
@@ -100,11 +100,61 @@ test("dates in doubt, and of last year", async () => {
   assert.deepEqual(wrong, []);
 });
 
+test("a row with a day for each of several", async () => {
+  const title = "Discussion posts (4)";
+  const sites = semester();
+  const says = "Jan 22, Feb 12, Mar 5, Mar 26 (11:59 PM)";
+  sites.items.push({ source: "Outline", course: "PHYS 121", title, says, worth: "10%" });
+  const { page, wrong } = await school(sites);
+  const row = page.getByRole("region", { name: "Needs a date" }).locator("div.border-t", { hasText: title });
+  const buttons = async () => (await row.getByRole("button").allInnerTexts()).map((t) => t.replace(/, 11:59 pm/, ""));
+  const made = async () => {
+    const { entries } = await bench.call("saved");
+    return entries.filter((e) => e.when && e.title.startsWith("Discussion")).map((e) => `${e.title}: ${e.when!.day.slice(5)}`);
+  };
+  await row.waitFor();
+  assert.deepEqual(await buttons(), ["Fri Jan 22", "Fri 12", "Fri Mar 5", "Fri Mar 26", "All 4", "Other date", "No date yet"]);
+  await row.getByRole("button", { name: "Fri 12" }).click();
+  await row.getByRole("button", { name: "All 3" }).waitFor();
+  assert.deepEqual(await buttons(), ["Fri Jan 22", "Fri Mar 5", "Fri Mar 26", "All 3", "Other date", "No more dates"]);
+  // Another day is for one of them as well, and the row keeps its name.
+  await row.getByRole("button", { name: "Other date" }).click();
+  const item = page.getByRole("dialog", { name: "PHYS 121" });
+  await item.getByLabel("Date", { exact: true }).fill("2027-03-08");
+  await item.getByRole("button", { name: "Save" }).click();
+  await row.getByRole("button", { name: "All 2" }).waitFor();
+  assert.deepEqual(await made(), ["Discussion post 2: 02-12", "Discussion post 3: 03-08"]);
+  // The rest at once, and back at once.
+  await row.getByRole("button", { name: "All 2" }).click();
+  await row.waitFor({ state: "detached" });
+  assert.equal((await made()).length, 4);
+  await page.getByRole("status").getByRole("button", { name: "Undo" }).click();
+  await row.waitFor();
+  assert.equal((await made()).length, 2);
+  await row.getByRole("button", { name: "No more dates" }).click();
+  await row.waitFor({ state: "detached" });
+  assert.equal((await made()).length, 2);
+  assert.deepEqual(wrong, []);
+});
+
 test("what only closes, and until when late work is taken", async () => {
-  const { page, wrong } = await school(closing());
-  const row = page.getByRole("region", { name: "Needs a date" }).locator("div.border-t", { hasText: "Reflection" });
+  const sites = closing();
+  // Its words may mean another day than the one it closes on.
+  const draft: Item = {
+    source: "LearnDropbox",
+    course: "PHYS 121",
+    title: "Draft",
+    closes: on("02-05 23:59"),
+    says: "In week 5",
+    worth: "5%",
+  };
+  sites.items.push(draft);
+  const { page, wrong } = await school(sites);
+  const needs = page.getByRole("region", { name: "Needs a date" });
+  const row = needs.locator("div.border-t", { hasText: "Draft" });
   await row.getByText("Closes Fri 5, 11:59 pm").waitFor();
-  await page.getByRole("region", { name: "Grades" }).getByText("Reflection, Fri 5").waitFor();
+  assert.equal(await needs.getByText("Reflection").count(), 0, "there is nothing to ask");
+  await page.getByRole("region", { name: "Grades" }).getByText("Fri 5").first().waitFor();
   const panel = page.getByRole("complementary");
   const left = panel.getByRole("listitem");
   await page
@@ -114,7 +164,7 @@ test("what only closes, and until when late work is taken", async () => {
   assert.match(await left.filter({ hasText: "Reflection" }).innerText(), /Closes\s+Feb 5\s+5%/);
   await row.getByRole("button", { name: "Fri 5, 11:59 pm" }).click();
   await row.waitFor({ state: "detached" });
-  assert.match(await left.filter({ hasText: "Reflection" }).innerText(), /^Reflection\s+Feb 5\s+5%/);
+  assert.match(await left.filter({ hasText: "Draft" }).innerText(), /^Draft\s+Feb 5\s+5%/);
 
   await page
     .getByRole("region", { name: "Grades" })

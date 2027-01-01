@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { api, siteNames, why, type Action, type Day, type Entry, type New, type Saved, type Site } from "./api.ts";
+import { api, siteNames, why, type Action, type Day, type Done, type Entry, type New, type Saved, type Site } from "./api.ts";
 import { inWaterloo, type When } from "./dates.ts";
 import { sync, type State } from "./sync.ts";
 
@@ -26,6 +26,9 @@ type Planner = {
   /** Runs one change, and says why if it didn't work. */
   attempt: (work: () => Promise<Saved | void>, done?: Toast) => Promise<boolean>;
   change: (e: Entry, action: Action, text: string) => Promise<boolean>;
+  /** One after the other, as each makes a thing of its own. All of them are kept
+   * and undone, or none. */
+  changeEach: (e: Entry, actions: Action[], text: string) => Promise<boolean>;
   add: (item: New) => Promise<boolean>;
   checking: Checking | null;
   /** Reads the sites, for every course or only one. */
@@ -152,6 +155,27 @@ export function Provider({
     if (done || ended) await check();
   };
 
+  const changeEach: Planner["changeEach"] = (e, actions, text) =>
+    attempt(async () => {
+      const made: Done[] = [];
+      const back = async () => {
+        let before = saved;
+        for (const { undo } of made.splice(0).reverse()) before = await api.undo(undo);
+        return before;
+      };
+      try {
+        for (const action of actions) {
+          const now = made.at(-1)?.saved.entries.find((x) => x.id === e.id);
+          made.push(await api.change(now ?? e, action));
+        }
+      } catch (error) {
+        await back();
+        throw error;
+      }
+      say({ text, undo: back });
+      return made.at(-1)?.saved;
+    });
+
   const planner: Planner = {
     saved,
     setSaved,
@@ -171,12 +195,8 @@ export function Provider({
     edit,
     say,
     attempt,
-    change: (e, action, text) =>
-      attempt(async () => {
-        const { saved, undo } = await api.change(e, action);
-        say({ text, undo: () => api.undo(undo) });
-        return saved;
-      }),
+    change: (e, action, text) => changeEach(e, [action], text),
+    changeEach,
     add: (item) =>
       attempt(async () => {
         const { saved, undo } = await api.add(item);

@@ -223,9 +223,12 @@ test("a day in order, and opening an exam", async () => {
 
 test("a day with something that isn't confirmed", async () => {
   const sites = semester();
-  sites.lines = { "STAT 231": ["The bonus test is on February 11 at 4:30pm"] };
+  sites.lines = { "STAT 231": ["The bonus test is on February 11 at 4:30pm"], "PHYS 121": ["The reflection is due February 13 at 5 pm"] };
   await bench.seed(sites);
   const { page } = await calendar();
+  await day(page, "February 13").click();
+  await page.getByText("1 not confirmed", { exact: true }).waitFor();
+  assert.equal(await page.locator('[data-day="2027-02-13"] i').count(), 0, "no mark for work that is a guess");
   await day(page, "February 11").click();
   await page.getByText("2 classes, 1 not confirmed").waitFor();
   const rows = page.getByRole("region", { name: "Day" }).getByRole("listitem");
@@ -234,11 +237,20 @@ test("a day with something that isn't confirmed", async () => {
     "2:30 pmCS 241 lectureMC 4045",
     "4:30 pmSTAT 231 testNot confirmed",
   ]);
-  assert.equal(await page.locator('[data-day="2027-02-11"] i').count(), 0, "no mark for a guess");
+  // An exam has one, and that it isn't sure is said there as well.
+  const cell = '[data-day="2027-02-11"]';
+  assert.deepEqual(await page.locator(`${cell} [data-item]`).allTextContents(), ["STAT Test?"]);
+  assert.match((await page.locator(cell).getAttribute("aria-label"))!, /, STAT 231 Test, not confirmed$/);
+  const phone = await calendar({ phone: true });
+  assert.equal(await phone.page.locator(`${cell} i`).count(), 1);
   await rows.last().getByRole("button").click();
   const item = page.getByRole("dialog", { name: "STAT 231" });
   assert.equal(await item.getByLabel("Date", { exact: true }).inputValue(), "2027-02-11");
-  assert.equal(await item.getByLabel("Time").inputValue(), "16:30");
+  assert.equal(await item.getByLabel("From").inputValue(), "16:30");
+  await item.getByLabel("Room").fill("MC 2065");
+  await item.getByRole("button", { name: "Save" }).click();
+  await rows.getByText("MC 2065").waitFor();
+  assert.deepEqual(await page.locator(`${cell} [data-item]`).allTextContents(), ["STAT Test"]);
 });
 
 test("saving an announced day answers it", async () => {

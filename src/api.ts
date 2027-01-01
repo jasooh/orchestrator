@@ -4,8 +4,19 @@ import type { When } from "./dates.ts";
 import { troubles, type Trouble } from "./sync.ts";
 
 export type Said = { from: string; when: When };
-/** `old`: its site has the date of another semester, as for most of its course. */
-export type Need = { says: string | null; days: When[]; later: boolean; old: boolean; line: boolean; noted: string[] };
+export type Need = {
+  says: string | null;
+  days: When[];
+  later: boolean;
+  /** Its site has the date of another semester, as for most of its course. */
+  old: boolean;
+  line: boolean;
+  noted: string[];
+  /** The words give a day for each of several, as beside "Quizzes". */
+  each: boolean;
+  /** How many of them you have put on the calendar. */
+  made: number;
+};
 /** What was announced about something and the calendar doesn't have. */
 export type Told = { from: string; says: string; days: When[]; room: string | null; cancelled: boolean };
 export type Entry = {
@@ -40,6 +51,8 @@ export type Entry = {
   /** What counts is when it closes: there is no date, or a later one. */
   closing: boolean;
   need: Need | null;
+  /** The other days that it may be on, in order, until you have said. */
+  maybe: { when: When; room: string | null; seat: string | null }[];
   told: Told[];
   /** Every sentence about it. */
   words: { from: string; text: string }[];
@@ -148,6 +161,8 @@ export type DayItem = {
   id: string | null;
   done: boolean;
   closes: boolean;
+  /** What isn't confirmed is an exam. */
+  exam: boolean;
   /** Such as "Weekly", if it comes again. */
   often: string | null;
 };

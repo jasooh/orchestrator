@@ -236,6 +236,40 @@ test("what isn't confirmed is seen before its day", async () => {
   assert.deepEqual(wrong, []);
 });
 
+test("an exam that may be on another day is seen there too", async () => {
+  const sites = semester();
+  sites.posts = { "MATH 239": [post("The midterm is moved to February 24 at 7 pm in RCH 101.")] };
+  sites.items.push({ source: "Outline", course: "CS 241", title: "Midterm", test: true, says: "Feb 9, 7 pm (tentative)", worth: "20%" });
+  await bench.seed(sites);
+  // That you don't know either takes nothing away.
+  const guess = (await bench.call("saved")).entries.find((e) => e.course === "CS 241" && e.title === "Midterm")!;
+  await bench.call("change", { id: guess.id, mark: guess.mark, action: { later: true } });
+  const { page, wrong } = await bench.open();
+  const rows = (name: string) => page.getByRole("region", { name }).getByRole("listitem").filter({ hasText: "Midterm" });
+  await rows("Later").first().waitFor();
+  assert.deepEqual(await parts(rows("Next 7 days")), [
+    "Midterm | Not confirmed | CS 241 | 20% | Tue 9, 7:00 pm",
+    "Midterm | Two dates | MATH 239 | 30% | Wed 10, 7:00 pm | MC 4021, seat 112",
+  ]);
+  assert.deepEqual(await parts(rows("Later")), [
+    "Midterm | Two dates | MATH 239 | 30% | Wed 24, 7:00 pm | RCH 101",
+    "Midterm | STAT 231 | 25% | Wed Mar 3, 7:00 pm",
+  ]);
+  const panel = page.getByRole("complementary");
+  await panel.getByText("CS 241 midterm", { exact: true }).waitFor();
+  await panel.getByRole("button", { name: "Not confirmed" }).click();
+  assert.equal(await page.getByRole("dialog", { name: "CS 241" }).getByLabel("Date", { exact: true }).inputValue(), "2027-02-09");
+  // The day that the site still has is over, and the announced one is ahead.
+  for (const phone of [false, true]) {
+    const { page } = await bench.open({ phone, now: "2027-02-12T12:00:00-05:00" });
+    const next = phone ? page.getByRole("region", { name: "Next exam" }) : page.getByRole("complementary");
+    await next.getByText("MATH 239 midterm", { exact: true }).waitFor();
+    await next.getByText("Wed 24, 7:00 pm, RCH 101").waitFor();
+    await next.getByText("Two dates").waitFor();
+  }
+  assert.deepEqual(wrong, []);
+});
+
 test("what isn't confirmed is seen on the phone, and on its day", async () => {
   const sites = semester();
   sites.items = sites.items.filter((i) => i.title !== "A3");
@@ -458,8 +492,8 @@ test("a date in doubt is marked where it stands", async () => {
     "CS 241": [post("A3 is now due February 8.")],
     "STAT 231": [post("The midterm is moved up to February 9 at 7 pm.")],
   };
-  await bench.seed(sites);
   for (const phone of [false, true]) {
+    await bench.seed(sites);
     const { page, wrong } = await bench.open({ phone });
     const region = (name: string) => page.getByRole("region", { name });
     const mark = region("To do").locator("div.bg-row", { hasText: "A3" }).getByText("Two dates");
@@ -471,7 +505,13 @@ test("a date in doubt is marked where it stands", async () => {
     assert.match((await row("STAT 231").textContent())!, /Tue 9/);
     await region("Later").getByRole("listitem").filter({ hasText: "Thu 25" }).getByText("Two dates").waitFor();
     const exam = phone ? region("Next exam") : page.getByRole("complementary");
-    await (phone ? exam.getByRole("button") : exam.getByText("Cancelled?")).click();
+    const open = (doubt: string) => (phone ? exam.getByRole("button") : exam.getByText(doubt)).click();
+    // The one that may come first is the next, until you have said when it is.
+    await exam.getByText("STAT 231 midterm", { exact: true }).waitFor();
+    await open("Two dates");
+    await page.getByRole("dialog", { name: "STAT 231" }).getByRole("button", { name: "Keep" }).click();
+    await exam.getByText("Cancelled?").waitFor();
+    await open("Cancelled?");
     await page.getByRole("dialog", { name: "MATH 239" }).getByText("The midterm is cancelled.").waitFor();
     await page.getByRole("button", { name: "Keep" }).click();
     await exam.getByText("Cancelled?").waitFor({ state: "detached" });

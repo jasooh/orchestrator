@@ -17,9 +17,11 @@ const kindOf = (i: DayItem): Kind =>
   i.kind === "event" ? "events" : i.kind === "date" ? "relationship" : i.kind === "money" || i.kind === "late" ? "money" : "school";
 const MOST = 3;
 
+/** Also one that may be on that day, which has a question mark in the month. */
+const isExam = (i: DayItem) => i.kind === "exam" || (i.kind === "maybe" && i.exam);
 /** Exams first, then what is due, and the rest as in the day. */
 const first = (items: DayItem[]) => {
-  const at = (i: DayItem) => (i.kind === "exam" ? 0 : i.kind === "due" ? 1 : 2);
+  const at = (i: DayItem) => (isExam(i) ? 0 : i.kind === "due" ? 1 : 2);
   return [...items].sort((a, b) => at(a) - at(b));
 };
 /** "STAT" and what it is, or "STAT 231" if two courses have the same letters. */
@@ -29,11 +31,11 @@ const subject = (i: DayItem, courses: string[]) => {
   return `${courses.filter((c) => c.split(" ")[0] === letters).length > 1 ? i.course : letters} `;
 };
 
-/** An exam has a longer one. */
-const Dot = ({ kind, exam }: { kind: Kind; exam?: boolean }) => (
+/** An exam has a longer one, which is empty if its day isn't confirmed. */
+const Dot = ({ kind, exam, open }: { kind: Kind; exam?: boolean; open?: boolean }) => (
   <i
     aria-hidden
-    className={`${exam ? "h-3.5 w-2 phone:h-2 phone:w-[18px]" : "size-2"} shrink-0 ${{ school: "rounded-[2px] bg-current", relationship: "rounded-full border-2 border-current", money: "rounded-[2px] border-[1.5px] border-current", events: "rounded-full bg-current" }[kind]}`}
+    className={`${exam ? "h-3.5 w-2 phone:h-2 phone:w-[18px]" : "size-2"} shrink-0 ${open ? "rounded-[2px] border-[1.5px] border-current" : { school: "rounded-[2px] bg-current", relationship: "rounded-full border-2 border-current", money: "rounded-[2px] border-[1.5px] border-current", events: "rounded-full bg-current" }[kind]}`}
   />
 );
 
@@ -122,8 +124,10 @@ export const Calendar = () => {
         onKeyDown={move}
       >
         {cells.map((d, n) => {
-          // A day that isn't confirmed stands only in the list of that day.
-          const items = first(at(d).filter((i) => seen(i) && i.kind !== "class" && i.kind !== "free" && i.kind !== "maybe"));
+          // Work that isn't confirmed stands only in the list of its day.
+          const items = first(at(d).filter((i) => seen(i) && (isExam(i) || !["class", "free", "maybe"].includes(i.kind))));
+          const name = (i: DayItem) =>
+            [i.course !== OTHER && i.course, i.title].filter(Boolean).join(" ") + (i.exam ? ", not confirmed" : "");
           const shown = low && items.length > MOST ? MOST - 1 : MOST;
           const on = d === day,
             outside = firstOf(d) !== month;
@@ -134,7 +138,7 @@ export const Calendar = () => {
               data-day={d}
               tabIndex={on ? 0 : -1}
               aria-pressed={on}
-              aria-label={[long(d), ...items.map((i) => (i.course && i.course !== OTHER ? `${i.course} ${i.title}` : i.title))].join(", ")}
+              aria-label={[long(d), ...items.map(name)].join(", ")}
               onClick={() => pick(d)}
               className={`flex min-w-0 flex-col items-stretch pt-2 pl-1.5 text-left focus-visible:-outline-offset-2 ${n >= 7 ? "border-t border-line" : ""} ${
                 on ? "rounded border-transparent bg-ink text-white focus-visible:outline-white" : "hover:bg-row"
@@ -146,7 +150,7 @@ export const Calendar = () => {
               {phone && (
                 <span className="flex gap-[3px]">
                   {items.slice(0, MOST).map((i, k) => (
-                    <Dot key={k} kind={kindOf(i)} exam={i.kind === "exam"} />
+                    <Dot key={k} kind={kindOf(i)} exam={isExam(i)} open={i.exam} />
                   ))}
                 </span>
               )}
@@ -156,12 +160,15 @@ export const Calendar = () => {
                 return (
                   <span
                     key={k}
-                    className={`flex h-[23px] items-center text-[13px] tracking-[-0.02em] ${i.kind === "exam" ? "font-bold" : ""} ${i.done ? (on ? "opacity-70" : "text-quiet") : ""}`}
+                    className={`flex h-[23px] items-center text-[13px] tracking-[-0.02em] ${isExam(i) ? "font-bold" : ""} ${i.done ? (on ? "opacity-70" : "text-quiet") : ""}`}
                   >
-                    <Dot kind={kindOf(i)} exam={i.kind === "exam"} />
+                    <Dot kind={kindOf(i)} exam={isExam(i)} open={i.exam} />
                     <span data-item="" className={`ml-1 flex min-w-0 whitespace-pre ${i.done ? "line-through" : ""}`}>
                       <span className="truncate">{name}</span>
-                      <span className="shrink-0">{number}</span>
+                      <span className="shrink-0">
+                        {number}
+                        {i.exam && "?"}
+                      </span>
                     </span>
                   </span>
                 );

@@ -5,7 +5,7 @@ import { Checkbox } from "../components/ui/checkbox.tsx";
 import { Dialog } from "../components/ui/dialog.tsx";
 import { full, over, type When } from "../dates.ts";
 import { usePlanner } from "../state.tsx";
-import { choices, NOT_LISTED, places, siteName, told } from "../words.ts";
+import { choices, lower, noMore, NOT_LISTED, places, siteName, told } from "../words.ts";
 import { Field, Input } from "./fields.tsx";
 
 /** Everything about one thing, to read or change. */
@@ -37,12 +37,14 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
   const [test, setTest] = useState(e.test);
   const line = !!e.need?.line;
 
-  const actions: Action[] = [];
   const when: When = { day, time: time || null, until: (test && time && until) || null };
   const moved = day !== (e.when?.day ?? "") || time !== (e.when?.time ?? "") || (test && until !== (e.when?.until ?? ""));
-  if (test !== e.test) actions.push({ test });
-  if (moved && day) actions.push({ date: { when, ...(line && { title }) } });
-  if (!line && title !== e.title) actions.push({ write: { what: "title", value: title } });
+  // One day of a row, or of a sentence, is a thing of its own.
+  const own = line || (!!e.need?.each && !!day);
+  const actions: Action[] = moved && day ? [{ date: { when, ...(own && { title }) } }] : [];
+  // All that is changed with it is then about that one.
+  if (test !== e.test) actions[own ? "push" : "unshift"]({ test });
+  if (!own && title !== e.title) actions.push({ write: { what: "title", value: title } });
   if (room !== (e.room ?? "")) actions.push({ write: { what: "room", value: room } });
   if (seat !== (e.seat ?? "")) actions.push({ write: { what: "seat", value: seat } });
   if (worth !== shown(e.weight)) actions.push({ worth: typed(worth) });
@@ -191,8 +193,12 @@ const Form = ({ entry: e, offered, close }: { entry: Entry; offered?: When; clos
           </button>
         )}
         {e.need && !e.need.later && (
-          <button type="button" className="link reach" onClick={() => void one({ later: true }, `${e.title || "Question"}: no date yet`)}>
-            No date yet
+          <button
+            type="button"
+            className="link reach"
+            onClick={() => void one({ later: true }, `${e.title || "Question"}: ${lower(noMore(e))}`)}
+          >
+            {noMore(e)}
           </button>
         )}
         <span className="flex-1" />

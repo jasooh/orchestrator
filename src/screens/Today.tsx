@@ -30,7 +30,6 @@ import {
   place,
   questions,
   sameTime,
-  told,
   unknown,
   unsure,
   updateText,
@@ -60,15 +59,10 @@ export const Today = () => {
   // Of what is done, all that doesn't stand somewhere here already.
   const done = [...dated].reverse().filter((e) => e.done && !doneToday.includes(e) && !ticked.includes(e.id));
   const asked = questions(undated, saved.sources);
-  // What isn't confirmed stands here also for today and tomorrow.
-  const possible = asked.flatMap((e) => maybe(e, now)).filter((e) => e.when!.day <= week);
-  // An announcement may have it sooner than the calendar.
-  const sooner = open.flatMap((e) => {
-    const days = told(e, now).flatMap((t) => t.days.map((when) => ({ ...e, when, room: t.room, seat: null })));
-    return days.filter(({ when }) => when.day < e.when!.day && when.day <= week && !over(when, now)).slice(0, 1);
-  });
-  const next = [...open.filter((e) => e.when!.day > tomorrow && e.when!.day <= week), ...possible, ...sooner].sort(inOrder);
-  const later = open.filter((e) => e.when!.day > week);
+  // Another day that it may be on stands here also for today and tomorrow.
+  const other = saved.entries.flatMap((e) => maybe(e, now));
+  const next = [...open.filter((e) => e.when!.day > tomorrow), ...other].filter((e) => e.when!.day <= week).sort(inOrder);
+  const later = [...open, ...other.filter((e) => e.test)].filter((e) => e.when!.day > week).sort(inOrder);
   // Three weeks and the rest of the last one, and every exam.
   const soonest = plus(mondayOf(plus(now.day, 21)), 6);
   const few = later.filter((e) => e.test || e.when!.day <= soonest);
@@ -105,7 +99,7 @@ export const Today = () => {
   const owed = [...new Set(today.filter((i) => i.kind === "late").map((i) => i.title.replace(/ late$/, "")))];
   // On the phone what is due stands right below, and the time between in the Calendar.
   const seen = phone ? rest.filter((i) => i.kind !== "free" && i.kind !== "due") : rest;
-  const further = phone && dated.find((e) => e.test && !e.closing && e.when!.day > now.day);
+  const further = phone && nextExam(dated, saved, now).find((e) => !e.closing && e.when!.day > now.day);
   const notUsed = unused.map((site) => {
     const leave = (out: boolean) => api.leaveOut(site, out);
     return (
@@ -179,7 +173,7 @@ export const Today = () => {
               <span className="block truncate text-[14px] text-mid">
                 {[full(further.when!, now.day), place(further)].filter(Boolean).join(", ")}
               </span>
-              {(doubt(further, now) || further.unlisted) && (
+              {(doubt(further, now) || unsure(further) || further.unlisted) && (
                 <span className="block text-[14px] text-mid">
                   <Marks entry={further} />
                 </span>
@@ -420,6 +414,9 @@ const SameTime = ({ entry, named }: { entry: Entry; named?: boolean }) => {
   );
 };
 
+/** The exams that aren't over, also on another day that they may be on. */
+const nextExam = (dated: Entry[], saved: Saved, now: { day: string; time: string }) =>
+  [...dated.filter((e) => !over(e.when!, now)), ...saved.entries.flatMap((e) => maybe(e, now))].filter((e) => e.test).sort(inOrder);
 const examIn = (e: Entry, today: string) => {
   const days = between(today, e.when!.day);
   return days === 0 ? "Today" : days === 1 ? "1 day" : `${days} days`;
@@ -457,7 +454,7 @@ const Rows = ({ entries, keep }: { entries: Entry[]; keep?: (id: string) => () =
     return (
       <ul>
         {entries.map((e) => (
-          <li key={`${e.id} ${e.when!.day}`} className="flex min-h-[52px] items-center border-t border-line">
+          <li key={`${e.id} ${at(e)}`} className="flex min-h-[52px] items-center border-t border-line">
             <div className="-ml-[13px] shrink-0">
               <Tick entry={e} onTick={keep?.(e.id)} />
             </div>
@@ -479,7 +476,7 @@ const Rows = ({ entries, keep }: { entries: Entry[]; keep?: (id: string) => () =
   return (
     <ul>
       {entries.map((e) => (
-        <li key={`${e.id} ${e.when!.day}`} className="flex min-h-[41px] items-center border-t border-line">
+        <li key={`${e.id} ${at(e)}`} className="flex min-h-[41px] items-center border-t border-line">
           <div className="-ml-[11px] shrink-0">
             <Tick entry={e} onTick={keep?.(e.id)} />
           </div>
@@ -541,7 +538,8 @@ const Panel = () => {
   const { saved, now, edit } = usePlanner();
   const { dated, undated } = useEntries();
   const notes = [...outlineNotes(saved), ...oldNotes(saved)];
-  const exam = dated.find((e) => e.test && !over(e.when!, now));
+  const [exam] = nextExam(dated, saved, now);
+  const sure = exam && (unsure(exam) ? "Not confirmed" : doubt(exam, now));
   const asked = questions(undated, saved.sources);
   // As many as leave room for the buttons below them.
   const room = Math.max(2, Math.min(5, Math.floor((innerHeight - 532) / 56)));
@@ -553,9 +551,13 @@ const Panel = () => {
           <strong className="block truncate font-semibold">{examName(exam)}</strong>
           <span className="block text-mid">{[full(exam.when!, now.day), place(exam)].filter(Boolean).join(", ")}</span>
           <SameTime entry={exam} named />
-          {doubt(exam, now) && (
-            <button type="button" className="link reach font-semibold text-alert" onClick={() => edit(exam.id)}>
-              {doubt(exam, now)}
+          {sure && (
+            <button
+              type="button"
+              className={`link reach ${unsure(exam) ? "" : "font-semibold text-alert"}`}
+              onClick={() => edit(exam.id, unsure(exam) ? exam.when! : undefined)}
+            >
+              {sure}
             </button>
           )}
           {exam.unlisted && <span className="block text-mid">{NOT_LISTED}</span>}

@@ -43,6 +43,8 @@ pub struct Item {
     pub often: Option<String>,
     /// Its site stops taking it then.
     pub closes: bool,
+    /// What isn't confirmed is an exam.
+    pub exam: bool,
 }
 
 /// Shorter gaps than this are not worth showing.
@@ -85,22 +87,22 @@ pub fn items(day: NaiveDate, entries: &[Entry], lessons: &[Lesson], events: &[Ev
         });
     }
     for e in entries.iter().filter(|e| !e.gone && !e.done) {
-        if e.by().is_some_and(|w| w.day == day) {
-            continue;
-        }
-        let asked = e.need.as_ref().filter(|n| !n.later && !n.old && n.noted.is_empty());
-        let offered = asked.and_then(|n| n.days.iter().find(|s| s.day == day));
-        // An announcement may have moved it here.
-        let moved = e.told.iter().flat_map(|t| &t.days).find(|w| w.day == day);
-        let Some(start) = offered.map(|s| &s.time).or(moved.map(|w| &w.time)) else {
+        let other = e.maybe.iter().find(|m| m.when.day == day);
+        // An announcement may have put it off until then.
+        let known = e.by().is_some_and(|w| w.day == day);
+        let mut told = e.told.iter().flat_map(|t| &t.days);
+        let moved = told.find(|w| w.day == day).filter(|_| !known);
+        let Some(when) = other.map(|m| &m.when).or(moved) else {
             continue;
         };
-        let words = asked.and_then(|n| n.says.as_ref()).filter(|_| e.title.is_empty());
+        let words = e.need.as_ref().and_then(|n| n.says.as_ref());
         all.push(Item {
-            start: start.clone(),
-            title: words.unwrap_or(&e.title).clone(),
+            start: when.time.clone(),
+            title: words.filter(|_| e.title.is_empty()).unwrap_or(&e.title).clone(),
             course: Some(e.course.clone()),
+            place: other.and_then(|m| m.room.clone()),
             id: Some(e.id.clone()),
+            exam: e.test,
             ..Item::new(Kind::Maybe)
         });
     }
@@ -167,6 +169,7 @@ impl Item {
             done: false,
             often: None,
             closes: false,
+            exam: false,
         }
     }
 }
@@ -215,8 +218,7 @@ fn free(all: &[Item]) -> Vec<Item> {
 mod tests {
     use super::*;
     use crate::lessons::Meeting;
-    use crate::own::{Need, Told, When};
-    use crate::suggest::Suggestion;
+    use crate::own::{Maybe, Need, Told, When};
 
     fn d(text: &str) -> NaiveDate {
         format!("2027-{text}").parse().unwrap()
@@ -373,55 +375,55 @@ mod tests {
         let lessons = [class("STAT 230", "14:30", "15:50"), class("CS 136", "10:00", "11:20")];
         let mut test = entry("Test", "02-04", None, false);
         test.when = None;
+        let may = |day: &str| Maybe {
+            when: When {
+                day: d(day),
+                time: Some("16:30".into()),
+                until: None,
+            },
+            room: Some("STC 0010".into()),
+            seat: None,
+        };
+        test.maybe = ["02-04", "02-09"].map(may).into();
         test.need = Some(Need {
             says: Some("The test is on Feb 4 or Feb 9 at 4:30 pm".into()),
-            days: ["02-04", "02-09"]
-                .map(|day| Suggestion {
-                    day: d(day),
-                    time: Some("16:30".into()),
-                    until: None,
-                })
-                .into(),
-            later: false,
+            days: vec![],
+            later: true,
             old: false,
             line: true,
             noted: vec![],
+            each: false,
+            made: 0,
         });
         let on = |e: &Entry| brief(&items(d("02-04"), std::slice::from_ref(e), &lessons, &[], &[]));
         let classes = "10:00-11:20 CS 136 lecture, 14:30-15:50 STAT 230 lecture";
         assert_eq!(on(&test).join(", "), format!("{classes}, 16:30- Test"));
-        assert_eq!(items(d("02-09"), &[test.clone()], &[], &[], &[])[0].kind, Kind::Maybe);
+        let only = |e: &Entry| items(d("02-09"), std::slice::from_ref(e), &[], &[], &[]).remove(0);
+        assert_eq!((only(&test).kind, only(&test).exam), (Kind::Maybe, false));
+        test.test = true;
+        assert_eq!((only(&test).kind, only(&test).exam), (Kind::Maybe, true));
+        assert_eq!(only(&test).place.as_deref(), Some("STC 0010"));
+        // It is on this day, and may be on another.
+        let mut two = test.clone();
+        two.when = Some(two.maybe.remove(0).when);
+        assert_eq!(only(&two).kind, Kind::Maybe);
+        assert_eq!(on(&two).iter().filter(|i| i.ends_with("Test")).count(), 1);
         // Without a name it goes by its words.
         test.title.clear();
         assert!(on(&test)[2].ends_with("The test is on Feb 4 or Feb 9 at 4:30 pm"));
-        // It has been answered, or it is on the calendar as something else.
         let free = "10:00-11:20 CS 136 lecture, 11:20-14:30 Free, 14:30-15:50 STAT 230 lecture";
-        let answered: [fn(&mut Entry); 5] = [
-            |e| e.need.as_mut().unwrap().later = true,
-            |e| e.need.as_mut().unwrap().noted = vec!["LEARN/1".into()],
-            |e| e.gone = true,
-            |e| e.done = true,
-            // Many of them, which are the topics of its classes.
-            |e| e.need.as_mut().unwrap().old = true,
-        ];
+        let answered: [fn(&mut Entry); 3] = [|e| e.maybe.clear(), |e| e.gone = true, |e| e.done = true];
         for answer in answered {
             let mut e = test.clone();
             answer(&mut e);
             assert_eq!(on(&e).join(", "), free);
         }
-        // It closes on one of the days.
-        test.closing = true;
-        test.closes = Some(When {
-            day: d("02-04"),
-            time: Some("23:59".into()),
-            until: None,
+        // Another time of the day that it is on.
+        test.when = Some(When {
+            time: Some("19:00".into()),
+            ..may("02-04").when
         });
-        let kinds = |day: &str| -> Vec<Kind> {
-            let all = items(d(day), std::slice::from_ref(&test), &[], &[], &[]);
-            all.iter().map(|i| i.kind).collect()
-        };
-        assert_eq!(kinds("02-04"), [Kind::Due]);
-        assert_eq!(kinds("02-09"), [Kind::Maybe]);
+        assert_eq!(on(&test).len(), 4);
     }
 
     #[test]

@@ -8,7 +8,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::exam;
-use crate::noted::STEP;
+use crate::noted::{COUNT, STEP};
 use crate::outline::WORK;
 use crate::types::{split_old_date, Deadline, Source, UNSURE};
 
@@ -334,7 +334,14 @@ pub fn agree(a: &SourceDate, b: &SourceDate) -> bool {
 type Key = (String, String);
 
 pub fn key(d: &Deadline) -> Key {
-    key_of(&d.course, &d.title)
+    // "Homework (6)" without a date is all six of them, and not the sixth.
+    let all = d.source == Source::Outline && d.due_at.is_none();
+    let title = if all {
+        COUNT.replace(&d.title, "")
+    } else {
+        (&d.title).into()
+    };
+    key_of(&d.course, &title)
 }
 
 /// A course's code is no part of the name of its work.
@@ -678,6 +685,20 @@ mod tests {
             let m = merge(vec![learn("1", a, FEB3_LATE)], vec![outline("o1", b, Some(FEB3_DAY))]);
             assert_eq!(m.len(), 2, "{a} / {b}");
         }
+    }
+
+    #[test]
+    fn a_count_in_brackets_is_no_number() {
+        let titles = |row: Deadline| -> Vec<String> {
+            let six = learn("6", "WileyPLUS HW 6 due", FEB3_LATE);
+            let all = merge(vec![six], vec![row]);
+            all.into_iter().map(|m| m.deadline.title).collect()
+        };
+        // It says how many there are, and what all of them count.
+        let row = |day| outline("a", "WileyPLUS homework (6)", day);
+        assert_eq!(titles(row(None)).len(), 2);
+        assert_eq!(titles(row(Some(FEB3_DAY))).len(), 1);
+        assert_eq!(titles(outline("a", "WileyPLUS homework 6", None)).len(), 1);
     }
 
     #[test]

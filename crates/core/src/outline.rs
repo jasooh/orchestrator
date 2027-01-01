@@ -1461,12 +1461,13 @@ fn split_label(line: &str) -> (Option<&str>, &str) {
     }
 }
 
-fn singular(word: &str) -> String {
-    match word.strip_suffix("zzes") {
-        Some(stem) => format!("{stem}z"),
-        None if word.ends_with("ss") => word.to_owned(),
-        None => word.strip_suffix('s').unwrap_or(word).to_owned(),
+pub(crate) fn singular(word: &str) -> String {
+    for (many, one) in [("zzes", "z"), ("udies", "udy"), ("ss", "ss"), ("s", "")] {
+        if let Some(stem) = word.strip_suffix(many) {
+            return format!("{stem}{one}");
+        }
     }
+    word.to_owned()
 }
 
 /// "A01" in the row "Assignments #1-5" is "Assignment 1".
