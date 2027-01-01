@@ -523,13 +523,17 @@ impl Books {
         let study = to.way.pace.study;
         let wanted = study.map_or(0, |s| a_payday(s - at.cards.minimums()).max(0));
 
-        // The first thing to go without is what cards get beyond the minimums,
-        // and then a part of the budget, the same each day.
+        // What was bought with a card was spent then, as with cash. The first
+        // thing to go without is what cards get beyond that and the minimums, and
+        // then a part of the budget, the same each day.
         let paid = (-at.saved).max(0);
         let (chequing, saved) = (at.chequing - paid, at.saved + paid);
-        let over = chequing + saved - costs - costs_later - to_pay - budget - budget_later;
+        let there = chequing + saved - costs - costs_later - to_pay;
+        let bought = if open.extra { at.bought.min(there.max(0)) } else { 0 };
+        let over = there - bought - budget - budget_later;
+        let wanted = wanted.min(over.max(0) / times);
         let extra = if open.extra {
-            dollars((wanted + at.bought).min(over.max(0) / times)).min(cards.owed())
+            dollars(bought + wanted).min(cards.owed())
         } else {
             0
         };

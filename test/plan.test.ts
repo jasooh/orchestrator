@@ -243,9 +243,13 @@ test("the cards have a term to be paid off by", async () => {
   const by = box(page, "Paid off by");
   await by.getByRole("combobox", { name: "Paid off by" }).selectOption({ label: "Fall 2027" });
   await by.getByText("Owed then").waitFor();
-  const owed = by.getByText("$707", { exact: true });
-  assert.equal(await red(owed), true);
-  const { needed } = (await view()).debt.graduation;
+  // Nobody said what the last term is, so it is taken for one without pay.
+  const { terms, debt } = await view();
+  assert.equal(terms.find((t: any) => t.name === "Fall 2027").plan.doing, "study");
+  const { needed, owed } = debt.graduation;
+  assert.ok(owed > 500_000);
+  const then = by.getByText(`$${Math.round(owed / 100).toLocaleString("en-US")}`, { exact: true });
+  assert.equal(await red(then), true);
   // More than there is.
   assert.equal(await red(by.getByText(/a month$/)), true);
   assert.match(await flat(by), new RegExp(`Needed in work terms \\$${(needed / 100).toLocaleString("en-US")} a month`));

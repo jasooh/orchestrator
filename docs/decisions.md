@@ -76,7 +76,7 @@ Six reviewers tried the app as its user. In Money the figures were right one by 
 
 - on every payday all the money in chequing gets a purpose, in the order of the design: bills and minimums, this budget, the next study term, extra on the cards, the emergency fund. The same function does it for today and for every payday ahead, so that the plan and the graph can't disagree — cost: a change to the order changes everything at once.
 - "Left to spend" is what is left of that. Ticking something off never changes it; only spending does — tested with thousands of random planners.
-- what is bought with a card comes off "Left to spend" as "On cards", and is paid with the next pay — otherwise a card is a way around the budget — cost: someone who pays the card at once sees it for a moment as both.
+- what is bought with a card comes off "Left to spend" as "On cards", and is paid back in full on the next payday, in a study term too, where savings cover it — otherwise a card is a way around the budget — cost: someone who pays the card at once sees it for a moment as both.
 - there are two calculations: a sure one, for what is short and for the next payday, and a hoped one that counts unconfirmed OSAP and jobs, for the debt-free date and the graphs. What is only short until something is confirmed is said in black, not red — cost: the graph is too hopeful if a job falls through.
 - a minimum is paid on its day, and the extra goes beyond it. A tick on a card asks how much it was — paying more than the minimum is the point.
 - in a work term, savings pay what the next pays can't before the budget is cut.

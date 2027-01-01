@@ -981,6 +981,29 @@ fn what_is_bought_with_a_card_since_is_for_the_next_payday() {
 }
 
 #[test]
+fn a_card_is_paid_back_like_cash_in_a_study_term() {
+    // More than enough for the term, just enough, and too little.
+    for savings in [230_000, 180_000, 120_000] {
+        // Before the first payday that the planner knows, and after it.
+        for (day, payday) in [("02-05", "02-18"), ("02-19", "03-04")] {
+            let with = |card: Option<&str>| {
+                let db = student();
+                typed(&db, TODAY, "Savings", savings);
+                for name in ["Spotify", "RBC", "Phone plan", "CIBC"] {
+                    tick(&db, "02-04", name);
+                }
+                spend(&db, 20_000, "Food", day, card.map(|name| id(&db, name)));
+                let v = on(&db, payday);
+                let left = (on(&db, day).left, v.left);
+                (left, row(&v, "Extra on RBC").unwrap_or(0))
+            };
+            let (cash, card) = (with(None), with(Some("RBC")));
+            assert_eq!(card, (cash.0, cash.1 + 20_000), "{savings} {day}");
+        }
+    }
+}
+
+#[test]
 fn tuition_that_savings_are_too_little_for_is_paid_with_the_pay() {
     let row = |v: &View, name: &str| v.coming.iter().find(|c| c.name == name).map(|c| c.cents);
     // $1,500 is due on the payday, and there is $1,000 for it. With the $3,985.95
@@ -2018,10 +2041,11 @@ fn what_is_done_never_changes_what_is_left() {
             s.spawn(move || {
                 // Those that were wrong once are always looked at. In the first
                 // two, more came out of savings than was needed. In the second, a
-                // card was paid before the pay for it was there. In the last, a
-                // move that was nearly all done was open again.
+                // card was paid before the pay for it was there. In the third, a
+                // move that was nearly all done was open again. In the last, a
+                // minimum paid for what was bought after the card was paid off.
                 (from..from + rounds)
-                    .chain([13551, 4040, 9992])
+                    .chain([13551, 4040, 9992, 20424])
                     .filter(|r| r % 4 == n)
                     .flat_map(a_round)
                     .collect::<Vec<_>>()
@@ -2114,7 +2138,12 @@ fn a_round(round: u64) -> Vec<String> {
             let more = after.left - before.left;
             // Savings that are only offered make up for what is missing.
             let offer = what == USE && before.left < 0 && (before.left..200).contains(&after.left);
-            if what != PAY && !too_much && !offer && (more > 300 + let_go || (more < -300 && !early)) {
+            // If far more came from savings than was needed, it isn't asked back
+            // but stays for later. What was spent too much comes out of that.
+            let asks = |m: &View| m.coming.iter().any(|c| c.name == "To savings");
+            let stays = before.left < 0 && after.left == 0 && asks(&before) && !asks(&after);
+            let fine = what == PAY || too_much || offer || stays;
+            if !fine && (more > 300 + let_go || (more < -300 && !early)) {
                 wrong.push(format!(
                     "{round} {day} {done:?}: left {} -> {}\n   {:?}\n   {:?}\n   {:?}",
                     before.left, after.left, before.set, after.set, before.terms[0].plan

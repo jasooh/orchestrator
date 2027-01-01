@@ -248,6 +248,8 @@ pub(super) struct Slots {
     pub paid: bool,
     /// The times before that, up to a month back, and whether they had pay.
     pub before: Vec<(NaiveDate, NaiveDate, bool)>,
+    /// When the last of them began, or the planner did in it.
+    pub last: NaiveDate,
     /// Pay that should be there by now, and isn't. It is planned as if it came
     /// today, in one.
     pub waits: Vec<(NaiveDate, Cents)>,
@@ -400,6 +402,7 @@ impl Books {
         let month = first.day - Days::new(LATE);
         let ago = days.windows(2).filter(|w| w[0].day >= month.max(since));
         let before = ago.map(|w| (w[0].day, w[1].day, w[0].sure > 0)).collect();
+        let last = days.iter().rev().nth(1).map_or(since, |s| s.day.max(since));
         all.insert(0, first);
         for n in 1..all.len() {
             all[n - 1].until = all[n].day;
@@ -431,6 +434,7 @@ impl Books {
             all,
             paid: !days.is_empty(),
             before,
+            last,
             waits: waits.into_iter().map(|s| (s.day, s.sure)).collect(),
             shown,
         }
@@ -653,25 +657,30 @@ impl Books {
         let extra: Cents = sent.iter().map(|s| s.1.extra_since(since)).sum();
         // Only what the chequing account shows can be put back into it.
         let extra_out = extra.min(moved.cards.max(0));
-        let before = match slots.before.last() {
-            Some((from, ..)) if !by_itself => {
-                let owed = sent.iter().map(|s| self.owed_at(s.0, payday));
-                let bought = self.bought(*from, payday).into_iter().map(|b| b.1);
-                bought.zip(owed).map(|(bought, owed)| bought.min(owed)).sum()
-            }
-            _ => 0,
+        let before = if by_itself {
+            0
+        } else {
+            let owed = sent.iter().map(|s| self.owed_at(s.0, payday));
+            let bought = self.bought(slots.last, payday).into_iter().map(|b| b.1);
+            bought.zip(owed).map(|(bought, owed)| bought.min(owed)).sum()
         };
         // What was owed before that. The minimum of a card that owed less than it
         // has paid some of what was bought since.
+        // Nor is what was paid beyond all of that an extra.
         let mut old: Vec<Cents> = vec![];
+        let mut by_extra: Vec<Cents> = vec![];
         let mut by_minimums = 0;
         for ((a, paid), (_, cents)) in sent.iter().zip(&mut bought) {
-            let owed = (paid.extra_since(since) - self.balance(a)).max(0);
+            let extra = paid.extra_since(since);
+            let owed = (extra - self.balance(a)).max(0);
             by_minimums += (*cents - owed).max(0);
             *cents = owed.min(*cents);
             old.push(owed - *cents);
+            by_extra.push((extra - (owed - *cents)).clamp(0, *cents));
+            *cents -= by_extra[by_extra.len() - 1];
         }
         let by_minimums = by_minimums.min(moved.cards - extra_out).max(0);
+        let for_bought: Cents = by_extra.iter().sum();
         let missed = |done: &dyn Fn(NaiveDate, NaiveDate) -> bool| {
             // If this pay came early, what was done since is for this one.
             let not = |b: &&(NaiveDate, NaiveDate, bool)| b.2 && !done(b.0, b.1.min(payday));
@@ -698,11 +707,15 @@ impl Books {
                 chequing: total - missing + moved.spent + moved.fees - moved.on_cards
                     + by_minimums
                     + if open.save { moved.out } else { to_goals }
-                    + if open.extra { extra_out } else { 0 },
+                    + if open.extra {
+                        extra_out
+                    } else {
+                        for_bought.min(extra_out)
+                    },
                 saved: saved - moved.fees - if open.save { moved.into - to_goals - to_fund } else { 0 },
                 emergency: self.basics.emergency - if open.save { to_fund } else { 0 },
                 cards,
-                paid: if open.extra { 0 } else { extra },
+                paid: if open.extra { 0 } else { extra - for_bought },
                 bought: before,
                 missed,
             }
@@ -752,7 +765,7 @@ impl Books {
         }
         // The extra is what is left after what was really saved. More than that
         // has paid for what was bought.
-        let all_extra: Cents = sent.iter().map(|s| s.1.extra_since(payday)).sum();
+        let all_extra = sent.iter().map(|s| s.1.extra_since(payday)).sum::<Cents>() - for_bought;
         let mut over = all_extra - step.extra;
         let mut parts = slot.split(&from.cards, step.extra);
         let all = parts.len();
@@ -777,10 +790,12 @@ impl Books {
             _ => todo.push((Some(USE.into()), "From savings".into(), save)),
         }
         if open.extra {
-            let mut rest = step.extra - extra_out;
+            let mut rest = step.extra - (extra_out - for_bought).max(0);
             for (id, cents) in slot.split(&from.cards, step.extra) {
-                let on = sent.iter().find(|s| s.0.id == id).expect("a card");
-                let cents = (cents - on.1.extra_since(since)).clamp(0, rest.max(0));
+                let mut all = sent.iter().zip(&by_extra);
+                let (on, for_bought) = all.find(|s| s.0 .0.id == id).expect("a card");
+                let done = on.1.extra_since(since) - for_bought;
+                let cents = (cents - done).clamp(0, rest.max(0));
                 rest -= cents;
                 let what = format!("{EXTRA} {id}");
                 if cents > 0 && !ticked(&what) {
