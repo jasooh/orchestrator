@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, siteNames, why, type Action, type Day, type Done, type Entry, type New, type Saved, type Site } from "./api.ts";
 import { inWaterloo, type When } from "./dates.ts";
+import { sweep, useLeaving } from "./motion.tsx";
 import { sync, type State } from "./sync.ts";
 
 export type Screen = "today" | "school" | "money" | "calendar" | "relationship" | "settings";
@@ -186,6 +187,7 @@ export function Provider({
       const leave = () => {
         ask.current = null;
         edit(null);
+        if (to !== screen) sweep();
         setScreen({ screen: to, at });
       };
       if (to === screen || !ask.current || ask.current(leave)) leave();
@@ -210,24 +212,39 @@ export function Provider({
     signedIn,
     setup,
   };
+  const [bubble, leaving] = useLeaving(
+    useMemo<(Toast & { press?: () => void; button?: string }) | null>(
+      () =>
+        toast ?? (signingIn && { text: `${siteNames[signingIn]} sign-in open`, button: "Cancel", press: () => void api.cancelSignIn() }),
+      [toast, signingIn],
+    ),
+    150,
+  );
   const shown = (
     <div
       role="status"
       className="fixed bottom-6 left-32 z-40 phone:inset-x-4 phone:bottom-[80px] phone:in-[body:has([data-bar=low])]:bottom-[152px] phone:in-[body:has([data-bar=tall])]:bottom-[214px] phone:low:in-[body:has([data-bar=tall])]:bottom-[152px]"
     >
-      {signingIn && !toast ? (
-        <Bubble text={`${siteNames[signingIn]} sign-in open`} button="Cancel" press={() => void api.cancelSignIn()} />
-      ) : (
-        toast && <Bubble text={toast.text} bad={toast.bad} button={toast.undo && "Undo"} press={undo} />
+      {bubble && (
+        <Bubble
+          key={bubble.text}
+          text={bubble.text}
+          bad={bubble.bad}
+          button={bubble.button ?? (bubble.undo && "Undo")}
+          press={bubble.press ?? undo}
+          leaving={leaving}
+        />
       )}
     </div>
   );
   return <Context value={planner}>{children(planner, shown)}</Context>;
 }
 
-const Bubble = ({ text, bad, button, press }: { text: string; bad?: boolean; button?: string; press: () => void }) => (
+type BubbleProps = { text: string; bad?: boolean; button?: string; press: () => void; leaving: boolean };
+const Bubble = ({ text, bad, button, press, leaving }: BubbleProps) => (
   <div
-    className={`flex min-h-11 items-center gap-5 phone:justify-between rounded px-4 font-semibold text-white shadow-[0_6px_20px_rgb(17_17_17/0.25)] ${bad ? "bg-alert" : "bg-ink"}`}
+    inert={leaving}
+    className={`bubble flex min-h-11 items-center gap-5 phone:justify-between rounded px-4 font-semibold text-white shadow-[0_6px_20px_rgb(17_17_17/0.25)] ${bad ? "bg-alert" : "bg-ink"}`}
   >
     {text}
     {button && (

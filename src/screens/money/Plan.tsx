@@ -24,6 +24,7 @@ export const Plan = () => {
     <div className="grid shrink-0 gap-4 pb-6">
       <Box title="Terms">
         <Plot
+          id="money terms"
           label="Term savings and card debt over five terms"
           height={190}
           series={series}
@@ -133,7 +134,13 @@ const Budget = () => {
               <span className={`mb-1 block text-[14px] ${left < 0 ? "font-semibold text-alert" : "text-mid"}`}>
                 {left < 0 ? `${about(-left)} over` : `${about(left)} left`}
               </span>
-              <Bar part={l.spent} of={l.monthly} bad={left < 0} label={`${about(l.spent)} of ${about(l.monthly)} spent this month`} />
+              <Bar
+                id={`line ${l.id}`}
+                part={l.spent}
+                of={l.monthly}
+                bad={left < 0}
+                label={`${about(l.spent)} of ${about(l.monthly)} spent this month`}
+              />
             </div>
             <Cash
               label={`${l.name} a month`}

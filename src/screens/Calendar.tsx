@@ -6,6 +6,7 @@ import { clock, dayNumber, firstOf, lastOf, long, mondayOf, monthDay, monthName,
 import { DayList } from "../parts/DayList.tsx";
 import { Field, Input } from "../parts/fields.tsx";
 import { Typed } from "../parts/Typed.tsx";
+import { useSlide } from "../motion.tsx";
 import { phone } from "../phone.ts";
 import { Figure, Screen } from "../parts/Shell.tsx";
 import { useDays, usePlanner } from "../state.tsx";
@@ -68,6 +69,7 @@ export const Calendar = () => {
     setDay(d);
     if (firstOf(d) !== month) setMonth(firstOf(d));
   };
+  const grid = useSlide(month, (was, now) => now.localeCompare(was));
   const before = plus(month, -1),
     after = plus(month, 32);
   const year = month.slice(0, 4) !== now.day.slice(0, 4) ? ` ${month.slice(0, 4)}` : "";
@@ -120,6 +122,7 @@ export const Calendar = () => {
         ))}
       </div>
       <div
+        ref={grid}
         className={`grid min-h-0 flex-1 grid-cols-7 phone:flex-none phone:auto-rows-[52px] ${low ? "auto-rows-[minmax(99px,143px)]" : "auto-rows-[minmax(112px,143px)]"}`}
         onKeyDown={move}
       >
@@ -135,6 +138,7 @@ export const Calendar = () => {
             <button
               key={d}
               type="button"
+              data-flat=""
               data-day={d}
               tabIndex={on ? 0 : -1}
               aria-pressed={on}

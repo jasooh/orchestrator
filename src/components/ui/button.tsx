@@ -3,7 +3,7 @@ import type { ComponentProps } from "react";
 import { cn } from "../../lib/utils.ts";
 
 const look = cva(
-  "inline-flex shrink-0 items-center justify-center rounded border font-semibold whitespace-nowrap transition-colors duration-100 disabled:cursor-default",
+  "inline-flex shrink-0 items-center justify-center rounded border font-semibold whitespace-nowrap disabled:cursor-default",
   {
     variants: {
       variant: {

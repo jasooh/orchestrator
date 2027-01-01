@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { between, monthDay } from "../dates.ts";
+import { useDraw } from "../motion.tsx";
 import { phone } from "../phone.ts";
 import { about } from "../money.ts";
 
@@ -18,7 +19,15 @@ type Band = {
   on: boolean;
   press: () => void;
 };
-type Props = { label: string; height: number; series: Series[]; ticks: [day: string, text: string][]; bands?: Band[]; cells?: boolean };
+type Props = {
+  id: string;
+  label: string;
+  height: number;
+  series: Series[];
+  ticks: [day: string, text: string][];
+  bands?: Band[];
+  cells?: boolean;
+};
 
 const LEFT = phone ? 46 : 48,
   BOTTOM = 24;
@@ -45,7 +54,7 @@ const value = (s: Series, day: string) => {
 };
 
 /** Amounts over days. Pointing at it tells the amounts of a day. */
-export const Plot = ({ label, height, series, ticks, bands = [], cells }: Props) => {
+export const Plot = ({ id, label, height, series, ticks, bands = [], cells }: Props) => {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(700);
   const [at, setAt] = useState<string | null>(null);
@@ -54,6 +63,7 @@ export const Plot = ({ label, height, series, ticks, bands = [], cells }: Props)
     watch.observe(box.current!);
     return () => watch.disconnect();
   }, []);
+  const drawn = useDraw(id, JSON.stringify(series.map((s) => s.points)));
   const points = series.flatMap((s) => s.points);
   const days = [...points.map((p) => p[0]), ...bands.flatMap((b) => [b.from, b.to])].sort();
   const first = days[0],
@@ -86,6 +96,7 @@ export const Plot = ({ label, height, series, ticks, bands = [], cells }: Props)
           <button
             key={b.from}
             type="button"
+            data-flat=""
             aria-pressed={b.on}
             aria-label={`${b.title}, ${b.bad ? `${b.bad} short` : b.text}${b.guess ? ", guess" : ""}`}
             onClick={b.press}
@@ -113,6 +124,8 @@ export const Plot = ({ label, height, series, ticks, bands = [], cells }: Props)
             {t}
           </text>
         ))}
+      </svg>
+      <svg ref={drawn} aria-hidden className="pointer-events-none absolute inset-0 size-full overflow-visible">
         {series.map((s) => (
           <g key={s.name}>
             {s.area && s.points.length > 1 && (

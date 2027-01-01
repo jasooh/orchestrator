@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Moving, usePop } from "../motion.tsx";
 import { phone } from "../phone.ts";
 import { usePlanner, type Screen as Name } from "../state.tsx";
 
@@ -19,9 +20,11 @@ const icons: Record<Name, ReactNode> = {
 
 const Tab = ({ name }: { name: Name }) => {
   const { screen, go } = usePlanner();
+  const icon = usePop("tab", name, screen === name);
   return (
     <button
       type="button"
+      data-flat=""
       onClick={() => go(name)}
       aria-current={screen === name ? "page" : undefined}
       data-back={name === "today" && screen !== "today" ? "" : undefined}
@@ -30,6 +33,7 @@ const Tab = ({ name }: { name: Name }) => {
       }`}
     >
       <svg
+        ref={icon}
         aria-hidden
         viewBox="0 0 24 24"
         className="mx-auto mb-1 size-6 fill-none stroke-current stroke-[1.8]"
@@ -45,7 +49,7 @@ const Tab = ({ name }: { name: Name }) => {
 
 const Nav = () =>
   phone ? (
-    <nav aria-label="Screens" className="flex shrink-0 border-t border-line bg-white px-1 short:hidden">
+    <nav aria-label="Screens" className="relative z-10 flex shrink-0 border-t border-line bg-white px-1 short:hidden">
       <Tab name="today" />
       <Tab name="school" />
       <Tab name="money" />
@@ -53,7 +57,7 @@ const Nav = () =>
       <Tab name="relationship" />
     </nav>
   ) : (
-    <nav aria-label="Screens" className="absolute inset-y-0 left-0 flex w-24 flex-col border-r border-line pt-5 pb-3">
+    <nav aria-label="Screens" className="absolute inset-y-0 left-0 z-10 flex w-24 flex-col border-r border-line bg-white pt-5 pb-3">
       <Tab name="today" />
       <Tab name="school" />
       <Tab name="money" />
@@ -95,7 +99,7 @@ export const Screen = ({ title, actions, panel, nav = true, children, below = pa
   phone ? (
     <div className="flex h-full flex-col">
       {/* The last row can be moved above a message. */}
-      <main className="flex min-h-0 flex-1 flex-col scrolls px-5 pt-3 pb-16">
+      <Moving as="main" className="enter flex min-h-0 flex-1 flex-col scrolls px-5 pt-3 pb-16">
         <div className="mb-3 flex h-11 shrink-0 items-center justify-between gap-3">
           <h1 className="truncate font-head text-[19px] leading-[1.2] font-bold tracking-[-0.03em] uppercase">{title}</h1>
           <div className="flex shrink-0 items-center gap-1">
@@ -121,7 +125,7 @@ export const Screen = ({ title, actions, panel, nav = true, children, below = pa
             {below}
           </aside>
         )}
-      </main>
+      </Moving>
       {bar}
       {nav && <Nav />}
     </div>
@@ -129,14 +133,14 @@ export const Screen = ({ title, actions, panel, nav = true, children, below = pa
     <div className="relative h-full">
       <div aria-hidden className="slant absolute inset-0 bg-panel" />
       {nav && <Nav />}
-      <main className="absolute inset-y-0 right-[460px] left-24 flex flex-col scrolls pt-[34px] pr-[30px] pb-6 pl-8">
+      <Moving as="main" className="enter absolute inset-y-0 right-[460px] left-24 flex flex-col scrolls pt-[34px] pr-[30px] pb-6 pl-8">
         <div className="mb-[18px] flex h-10 shrink-0 items-center justify-between gap-4">
           <h1 className="truncate font-head text-[25px] leading-[1.2] font-bold tracking-[-0.03em] uppercase">{title}</h1>
           {actions && <div className="flex shrink-0 items-center gap-3">{actions}</div>}
         </div>
         {children}
-      </main>
-      <aside aria-label="Details" className="absolute inset-y-0 right-0 w-[378px] scrolls pt-10 pr-10 pb-6 pl-7">
+      </Moving>
+      <aside aria-label="Details" className="enter absolute z-10 inset-y-0 right-0 w-[378px] scrolls pt-10 pr-10 pb-6 pl-7">
         {panel}
       </aside>
     </div>
@@ -146,8 +150,9 @@ export const Screen = ({ title, actions, panel, nav = true, children, below = pa
 export const SlantButton = ({ press, children }: { press: () => void; children: ReactNode }) => (
   <button
     type="button"
+    data-flat=""
     onClick={press}
-    className="h-full shrink-0 bg-ink pr-5 pl-9 font-semibold text-white [clip-path:polygon(16px_0,100%_0,100%_100%,0_100%)] focus-visible:-outline-offset-4 focus-visible:outline-white"
+    className="h-full shrink-0 bg-ink active:bg-[#444] pr-5 pl-9 font-semibold text-white [clip-path:polygon(16px_0,100%_0,100%_100%,0_100%)] focus-visible:-outline-offset-4 focus-visible:outline-white"
   >
     {children}
   </button>

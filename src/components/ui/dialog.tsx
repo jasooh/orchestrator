@@ -11,20 +11,25 @@ export const Dialog = ({ title, open, onClose, children, fixed }: Props) => {
     was = useRef(false);
   if (open && !was.current) opener.current = document.activeElement;
   was.current = open;
+  // It says the same until it is gone.
+  const last = useRef({ title, children });
+  if (open) last.current = { title, children };
   return (
     <Base.Root open={open} onOpenChange={(o) => !o && onClose()}>
       <Base.Portal>
-        <Base.Overlay className="fixed inset-0 z-20 bg-[#111]/35" />
+        <Base.Overlay className="shade fixed inset-0 z-20 bg-[#111]/35" />
         <Base.Content
           aria-describedby={undefined}
+          // A second Enter isn't for it any more.
+          inert={!open}
           onCloseAutoFocus={(e) => {
             e.preventDefault();
             if (opener.current instanceof HTMLElement && opener.current.isConnected) opener.current.focus();
           }}
-          className="fixed top-1/2 left-1/2 z-30 max-h-[calc(100vh-48px)] w-[480px] -translate-x-1/2 -translate-y-1/2 scrolls rounded-box bg-white p-6 shadow-[0_12px_40px_rgb(17_17_17/0.22)] outline-none phone:top-auto phone:bottom-0 phone:left-0 phone:max-h-[94dvh] phone:w-full phone:translate-x-0 phone:translate-y-0 phone:rounded-b-none phone:p-5"
+          className="window fixed top-1/2 left-1/2 z-30 max-h-[calc(100vh-48px)] w-[480px] -translate-x-1/2 -translate-y-1/2 scrolls rounded-box bg-white p-6 shadow-[0_12px_40px_rgb(17_17_17/0.22)] outline-none phone:top-auto phone:bottom-0 phone:left-0 phone:max-h-[94dvh] phone:w-full phone:translate-x-0 phone:translate-y-0 phone:rounded-b-none phone:p-5"
         >
           <div className="mb-4 flex items-center justify-between gap-4">
-            <Base.Title className="head">{title}</Base.Title>
+            <Base.Title className="head">{last.current.title}</Base.Title>
             {!fixed && (
               <Base.Close
                 aria-label="Close"
@@ -37,7 +42,7 @@ export const Dialog = ({ title, open, onClose, children, fixed }: Props) => {
               </Base.Close>
             )}
           </div>
-          {children}
+          {last.current.children}
         </Base.Content>
       </Base.Portal>
     </Base.Root>

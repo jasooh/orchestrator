@@ -1,5 +1,6 @@
 import type { DayItem } from "../api.ts";
 import { bare, clock, length, minutes } from "../dates.ts";
+import { Moving } from "../motion.tsx";
 import { usePlanner } from "../state.tsx";
 import { examName } from "../words.ts";
 
@@ -22,7 +23,7 @@ const side = (i: DayItem) => {
 export const DayList = ({ items, day, wide }: { items: DayItem[]; day: string; wide?: boolean }) => {
   const { now: today, edit, go } = usePlanner();
   return (
-    <ul>
+    <Moving as="ul" rows>
       {items.map((i, n) => {
         const free = i.kind === "free",
           maybe = i.kind === "maybe";
@@ -52,6 +53,7 @@ export const DayList = ({ items, day, wide }: { items: DayItem[]; day: string; w
             {opens ? (
               <button
                 type="button"
+                data-flat=""
                 className={`${row} phone:min-h-11 hover:[&>span:nth-child(3)]:underline`}
                 onClick={() =>
                   i.kind === "date" ? go("relationship") : money ? go("money") : edit(i.id, maybe ? { day, time: i.start } : undefined)
@@ -65,6 +67,6 @@ export const DayList = ({ items, day, wide }: { items: DayItem[]; day: string; w
           </li>
         );
       })}
-    </ul>
+    </Moving>
   );
 };

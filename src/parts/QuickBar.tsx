@@ -3,6 +3,7 @@ import { api, why } from "../api.ts";
 import { Button } from "../components/ui/button.tsx";
 import { Dialog } from "../components/ui/dialog.tsx";
 import { amount, exact, quick, type Quick, type QuickButton } from "../money.ts";
+import { confirm } from "../motion.tsx";
 import { Cash } from "../screens/money/parts.tsx";
 import { usePlanner } from "../state.tsx";
 import { Input, Select } from "./fields.tsx";
@@ -33,9 +34,10 @@ export const QuickBar = () => {
       say({ text: why(e), bad: true });
     }
   };
-  const add = (name: string, cents: number, category: string) =>
+  const add = (name: string, cents: number, category: string, by?: HTMLElement) =>
     run(async () => {
       const id = await quick.spend(name, cents, category, now.day);
+      if (by) confirm(by);
       say({ text: `${name || category} ${exact(cents)} added`, undo: back(() => quick.back(id)) });
     });
   const none = () =>
@@ -50,8 +52,8 @@ export const QuickBar = () => {
           <button
             key={i}
             type="button"
-            onClick={() => (b.cents ? void add(b.name, b.cents, b.category) : setPad(b.name))}
-            className="min-w-0 rounded border border-edge bg-white px-1 py-[5px] text-[14px] leading-[18px]"
+            onClick={(e) => (b.cents ? void add(b.name, b.cents, b.category, e.currentTarget) : setPad(b.name))}
+            className="relative min-w-0 overflow-hidden rounded border border-edge bg-white px-1 py-[5px] text-[14px] leading-[18px]"
           >
             <span className="block truncate font-semibold">{b.name}</span>
             <span className="block text-mid">{b.cents ? exact(b.cents) : "Enter"}</span>

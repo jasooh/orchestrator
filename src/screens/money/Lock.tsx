@@ -1,15 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { why } from "../../api.ts";
 import { Button } from "../../components/ui/button.tsx";
 import { Dialog } from "../../components/ui/dialog.tsx";
 import { money, type LockState } from "../../money.ts";
+import { shake, unlocking } from "../../motion.tsx";
 import { Field, Input } from "../../parts/fields.tsx";
 import { sync, thisOne } from "../../sync.ts";
 import { Screen } from "../../parts/Shell.tsx";
 
 const Padlock = ({ className }: { className: string }) => (
   <svg aria-hidden viewBox="0 0 24 24" className={`fill-none stroke-current stroke-2 ${className}`} strokeLinejoin="round">
-    <path d="M5 11h14v9H5zM8 11V8a4 4 0 0 1 8 0v3" />
+    <path d="M5 11h14v9H5z" />
+    <path data-shackle="" className="origin-[16px_11px]" d="M8 11V8a4 4 0 0 1 8 0v3" />
   </svg>
 );
 export const LockButton = ({ press }: { press: () => void }) => (
@@ -37,7 +39,9 @@ export const Pin = ({ label, value, set, auto }: { label: string; value: string;
   </Field>
 );
 
-export const Locked = ({ state, opened, refresh }: { state: LockState; opened: () => void; refresh: () => void }) => {
+export const Locked = ({ state, opened: open, refresh }: { state: LockState; opened: () => void; refresh: () => void }) => {
+  const form = useRef<HTMLFormElement>(null);
+  const opened = () => unlocking(form.current?.querySelector("[data-shackle]") ?? null).then(open);
   const [pin, setPin] = useState("");
   const [again, setAgain] = useState("");
   const [wrong, setWrong] = useState<string | null>(null);
@@ -78,11 +82,12 @@ export const Locked = ({ state, opened, refresh }: { state: LockState; opened: (
     setBusy(true);
     try {
       await (state.pin ? money.unlock(pin) : money.setPin(null, pin));
-      opened();
+      await opened();
     } catch (e) {
       const s = await money.lock().catch(() => null);
       setWait(s?.wait ?? 0);
       setWrong(why(e));
+      shake(form.current);
       setPin("");
       setBusy(false);
     }
@@ -90,7 +95,7 @@ export const Locked = ({ state, opened, refresh }: { state: LockState; opened: (
   const said = wait > 0 ? `Try again in ${wait >= 60 ? `${Math.ceil(wait / 60)} min` : `${wait} s`}` : wrong;
   return (
     <Screen title="Money" panel={null}>
-      <form onSubmit={submit} className="m-auto flex w-[240px] flex-col items-center gap-4 pb-16">
+      <form ref={form} onSubmit={submit} className="m-auto flex w-[240px] flex-col items-center gap-4 pb-16">
         <Padlock className="size-14" />
         <h2 className="head text-[17px]">{state.pin ? "Locked" : "New PIN"}</h2>
         <div className="w-full">

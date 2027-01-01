@@ -6,6 +6,7 @@ import { Slider } from "../components/ui/slider.tsx";
 import { full, monthDay, near, over, short, since } from "../dates.ts";
 import { Add } from "../parts/Add.tsx";
 import { ChooseOutline } from "../parts/Outline.tsx";
+import { Count, Grow, Moving } from "../motion.tsx";
 import { phone } from "../phone.ts";
 import { Figure, Heading, Screen, ToCalendar, ToSettings } from "../parts/Shell.tsx";
 import { SignIn } from "../parts/SignIn.tsx";
@@ -146,12 +147,12 @@ const Deleted = () => {
   );
   if (!gone.length && !events.length) return null;
   return (
-    <section aria-label="Deleted" className="mt-6">
+    <Moving as="section" rows aria-label="Deleted" className="mt-6">
       <button type="button" className="link reach text-[14px]" aria-expanded={open} onClick={() => setOpen(!open)}>
         Deleted: {gone.length + events.length}
       </button>
       {open && (
-        <ul className="mt-2.5">
+        <Moving as="ul" rows className="mt-2.5">
           {gone.map((e) => {
             const name = e.title || e.need?.says || "Question";
             const about = [e.course, e.when && full(e.when, now.day)].filter(Boolean).join(", ");
@@ -165,9 +166,9 @@ const Deleted = () => {
               }),
             ),
           )}
-        </ul>
+        </Moving>
       )}
-    </section>
+    </Moving>
   );
 };
 
@@ -179,13 +180,13 @@ const GradeRow = ({ course, on, press }: { course: string; on: boolean; press: (
   const day = next && (next.when!.day === now.day ? "today" : short(next.when!.day, now.day));
   if (phone)
     return (
-      <button type="button" onClick={press} className="block w-full border-t border-line px-2.5 pt-2.5 pb-3 text-left">
+      <button type="button" data-flat="" onClick={press} className="block w-full border-t border-line px-2.5 pt-2.5 pb-3 text-left">
         <span className="flex justify-between font-semibold">
           <span>{course}</span>
           <span>{aim ? percent(aim.now.average) : "–"}</span>
         </span>
         <span aria-hidden className="mt-1.5 block h-2 bg-rule">
-          {aim && <span className="block h-2 bg-ink" style={{ width: `${Math.min(100, aim.now.average)}%` }} />}
+          {aim && <Grow id={`average ${course}`} part={Math.min(100, aim.now.average)} className="h-2 bg-ink" />}
         </span>
         <span className="mt-1 block truncate text-[14px] text-mid">{next ? `${next.title}, ${day}` : none(saved, "Nothing due")}</span>
       </button>
@@ -193,6 +194,7 @@ const GradeRow = ({ course, on, press }: { course: string; on: boolean; press: (
   return (
     <button
       type="button"
+      data-flat=""
       onClick={press}
       aria-pressed={on}
       className={`flex h-11 w-full items-center rounded px-2.5 text-left focus-visible:-outline-offset-2 ${on ? "bg-panel" : "hover:bg-row"}`}
@@ -201,9 +203,10 @@ const GradeRow = ({ course, on, press }: { course: string; on: boolean; press: (
       <span aria-hidden className="relative h-4 flex-1 border-x border-rule">
         <span className="absolute inset-y-0 left-1/2 w-px bg-rule" />
         {aim && (
-          <span
-            className={`relative block h-4 rounded-r-[3px] ${on ? "bg-ink" : "bg-bar"}`}
-            style={{ width: `${Math.min(100, aim.now.average)}%` }}
+          <Grow
+            id={`average ${course}`}
+            part={Math.min(100, aim.now.average)}
+            className={`relative h-4 rounded-r-[3px] transition-colors ${on ? "bg-ink" : "bg-bar"}`}
           />
         )}
       </span>
@@ -230,7 +233,7 @@ const Questions = () => {
   return (
     <>
       {missing.length > 0 && (
-        <section aria-label="Needs a date" className="mt-6">
+        <Moving as="section" rows aria-label="Needs a date" className="mt-6">
           <h2 className="head mb-2">Needs a date</h2>
           {missing.map((e) => (
             <div
@@ -293,23 +296,23 @@ const Questions = () => {
               </button>
             </div>
           ))}
-        </section>
+        </Moving>
       )}
       {two.length > 0 && (
-        <section aria-label="Two dates" className="mt-6">
+        <Moving as="section" rows aria-label="Two dates" className="mt-6">
           <h2 className="head mb-2">Two dates</h2>
           {two.map((e) => (
             <Two key={e.id} entry={e} />
           ))}
-        </section>
+        </Moving>
       )}
       {changed.length > 0 && (
-        <section aria-label="Changes" className="mt-6">
+        <Moving as="section" rows aria-label="Changes" className="mt-6">
           <h2 className="head mb-2">Changes</h2>
           {changed.map((e) => (
             <Changed key={e.id} entry={e} />
           ))}
-        </section>
+        </Moving>
       )}
     </>
   );
@@ -485,7 +488,7 @@ const Course = ({ course }: { course: string }) => {
   const longest = Math.max(50, ...left.map((e) => e.weight ?? 0));
   return (
     <>
-      <Figure label={phone ? "Average" : course} big={aim ? percent(aim.now.average) : "–"}>
+      <Figure label={phone ? "Average" : course} big={<Count id="average">{aim ? percent(aim.now.average) : "–"}</Count>}>
         <strong className="font-semibold">
           {aim ? `${percent(aim.now.graded)} of course graded` : marks.length ? "No average" : none(saved, "No grades")}
         </strong>
@@ -515,7 +518,7 @@ const Course = ({ course }: { course: string }) => {
       )}
       <section aria-label="Remaining">
         <Heading side={<ToCalendar day={left.find((e) => e.when && e.when.day >= now.day)?.when!.day} />}>Remaining</Heading>
-        <ul className="mt-2">
+        <Moving as="ul" rows className="mt-2">
           {left.map((e) => (
             <li key={e.id} className="min-h-12 border-t border-rule pt-2 pb-1.5">
               <div className="flex items-baseline">
@@ -531,12 +534,12 @@ const Course = ({ course }: { course: string }) => {
                 <strong className="w-12 shrink-0 text-right font-semibold">{worth(e)}</strong>
               </div>
               {e.weight !== null && (
-                <div aria-hidden className="mt-1.5 h-1.5 rounded-r-[3px] bg-ink" style={{ width: `${(e.weight / longest) * 96}%` }} />
+                <Grow id={`worth ${e.id}`} part={(e.weight / longest) * 96} className="mt-1.5 h-1.5 rounded-r-[3px] bg-ink" />
               )}
             </li>
           ))}
           {!left.length && <li className="border-t border-rule pt-2.5 text-mid">{none(saved)}</li>}
-        </ul>
+        </Moving>
       </section>
       {marks.length > 0 && (
         <section aria-label="Graded" className="mt-7">

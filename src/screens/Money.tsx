@@ -11,6 +11,7 @@ import { Import } from "./money/Import.tsx";
 import { Locked, LockButton } from "./money/Lock.tsx";
 import { NewTerm } from "./money/NewTerm.tsx";
 import { Overview } from "./money/Overview.tsx";
+import { forget, useSlide } from "../motion.tsx";
 import { phone } from "../phone.ts";
 import { Below, Calculator, LeftBar, Panel } from "./money/Panel.tsx";
 import { Context, type Tab } from "./money/parts.tsx";
@@ -35,9 +36,13 @@ export const Money = () => {
   const [buying, setBuying] = useState(false);
   const [term, setTerm] = useState<string | null>(null);
 
+  const order = tabs.map(([t]) => t);
+  const shown = useSlide(tab, (was, now) => order.indexOf(now) - order.indexOf(was));
+
   const look = useCallback(async () => {
     const state = await money.lock();
     if (!state.open) {
+      forget();
       setView(null);
       setFile(null);
       setTerm(null);
@@ -128,7 +133,9 @@ export const Money = () => {
           <div className="mb-3.5 shrink-0 phone:grid">
             <Segments name="Show" value={tab} options={tabs} onChange={setTab} />
           </div>
-          <Shown pick={setFile} />
+          <div ref={shown} className="shrink-0">
+            <Shown pick={setFile} />
+          </div>
         </Screen>
       )}
     </Context>

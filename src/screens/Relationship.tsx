@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, type Dated, type Line, type Saved } from "../api.ts";
 import { between, weekday } from "../dates.ts";
 import { Notes } from "../parts/Notes.tsx";
+import { Count, Moving, ring } from "../motion.tsx";
 import { phone } from "../phone.ts";
 import { Figure, Heading, Screen, SlantBar, ToCalendar } from "../parts/Shell.tsx";
 import { Typed, written } from "../parts/Typed.tsx";
@@ -13,7 +14,7 @@ export const Relationship = () => {
   return (
     <Screen title="Relationship" panel={<Panel />} bar={<NextBar />}>
       <Notes />
-      <section aria-label="Watch out for" className="mt-7 shrink-0">
+      <Moving as="section" rows aria-label="Watch out for" className="mt-7 shrink-0">
         <h2 className="head mb-2">Watch out for</h2>
         {saved.watch.map((l) => (
           <div key={l.id} className="flex h-[45px] border-t border-line">
@@ -23,7 +24,7 @@ export const Relationship = () => {
         <div key={`new ${saved.watch.length}`} className="flex h-[45px] border-t border-line">
           <Typed text="" name="Line" empty="New line" save={(now) => save(null, now)} />
         </div>
-      </section>
+      </Moving>
     </Screen>
   );
 };
@@ -64,7 +65,7 @@ const NextBar = () => {
   const { go } = usePlanner();
   const { next, big } = useDates();
   return (
-    <SlantBar big={big} action="Calendar" press={() => go("calendar", next?.next)}>
+    <SlantBar big={<Count id="next date">{big}</Count>} action="Calendar" press={() => go("calendar", next?.next)}>
       <strong className="line-clamp-2 font-semibold">{next ? next.title : "Dates"}</strong>
     </SlantBar>
   );
@@ -78,12 +79,12 @@ const Panel = () => {
     <>
       {!phone && (
         <section aria-label="Next date">
-          <Figure label="Next date" big={big}>
+          <Figure label="Next date" big={<Count id="next date">{big}</Count>}>
             {next && <strong className="block truncate font-semibold">{next.title}</strong>}
           </Figure>
         </section>
       )}
-      <section aria-label="Dates">
+      <Moving as="section" rows aria-label="Dates">
         <Heading className="mb-2" side={<ToCalendar day={next?.next} />}>
           Dates
         </Heading>
@@ -104,7 +105,10 @@ const Panel = () => {
                 type="button"
                 aria-label={`Reminder: ${d.text}`}
                 aria-pressed={d.remind}
-                onClick={() => void attempt(() => api.remind(d.id, !d.remind))}
+                onClick={(e) => {
+                  if (!d.remind) ring(e.currentTarget.firstElementChild);
+                  void attempt(() => api.remind(d.id, !d.remind));
+                }}
                 className={`flex size-10 shrink-0 items-center phone:size-11 justify-center rounded border ${
                   d.remind ? "border-ink bg-ink text-white" : "border-edge hover:border-ink"
                 }`}
@@ -125,7 +129,7 @@ const Panel = () => {
         <div key={`new ${dates.length}`} className="flex h-[45px] border-t border-rule">
           <Typed text="" name="Date" empty="New date" save={(now) => save(null, now)} />
         </div>
-      </section>
+      </Moving>
     </>
   );
 };

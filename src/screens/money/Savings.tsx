@@ -38,7 +38,7 @@ export const Savings = () => {
           <p className="mb-2 text-[19px] font-semibold">
             {about(next.saved)} of {about(next.total)}
           </p>
-          <Bar part={next.saved} of={next.total} label={`${about(next.saved)} of ${about(next.total)} saved`} />
+          <Bar id="next term" part={next.saved} of={next.total} label={`${about(next.saved)} of ${about(next.total)} saved`} />
           <p className="mt-2 mb-3 text-[14px] text-mid">
             {next.each > 0
               ? `${about(next.each)} a payday${next.paydays ? `, ${next.paydays} ${next.paydays === 1 ? "payday" : "paydays"}` : ""}`
@@ -53,7 +53,7 @@ export const Savings = () => {
               </Button>
             </div>
           )}
-          {next.parts.map(([name, have, need]) => (
+          {next.parts.map(([name, have, need], i) => (
             <div key={name} className="border-t border-line pt-[7px] pb-2.5">
               <div className="mb-1.5 flex justify-between gap-3">
                 <span className="truncate font-semibold">{name}</span>
@@ -61,7 +61,7 @@ export const Savings = () => {
                   {about(have)} of {about(need)}
                 </span>
               </div>
-              <Bar part={have} of={need} label={`${name}, ${about(have)} of ${about(need)}`} />
+              <Bar id={`part ${i}`} part={have} of={need} label={`${name}, ${about(have)} of ${about(need)}`} />
             </div>
           ))}
         </Box>
@@ -80,6 +80,7 @@ export const Savings = () => {
         <div className="border-t border-line pt-2 pb-3">
           <span className="font-semibold">Emergency fund</span>
           <Kept
+            id="emergency"
             name="Emergency fund"
             saved={basics.emergency}
             goal={basics.emergency_goal}
@@ -108,6 +109,7 @@ export const Savings = () => {
             </div>
             {g.cents !== null && (
               <Kept
+                id={`goal ${g.id}`}
                 name={g.title}
                 saved={g.saved}
                 goal={g.cents}
@@ -157,13 +159,13 @@ const Bought = ({ goal, close }: { goal: Goal; close: () => void }) => {
   );
 };
 
-type KeptProps = { name: string; saved: number; goal: number; save: (cents: number) => void; aim?: (cents: number) => void };
-const Kept = ({ name, saved, goal, save, aim }: KeptProps) => (
+type KeptProps = { id: string; name: string; saved: number; goal: number; save: (cents: number) => void; aim?: (cents: number) => void };
+const Kept = ({ id, name, saved, goal, save, aim }: KeptProps) => (
   <>
     <div className="my-2 flex items-center gap-2 text-mid">
       <Cash label={`${name}, saved`} cents={saved} onSave={save} className="h-[34px] w-[100px] text-ink" />
       of {aim ? <Cash label={`${name}, goal`} cents={goal} onSave={aim} className="h-[34px] w-[100px] text-ink" /> : exact(goal)}
     </div>
-    <Bar part={saved} of={goal} label={`${name}, ${about(saved)} of ${about(goal)}`} />
+    <Bar id={id} part={saved} of={goal} label={`${name}, ${about(saved)} of ${about(goal)}`} />
   </>
 );

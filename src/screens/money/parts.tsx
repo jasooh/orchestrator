@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { between, monthDay } from "../../dates.ts";
 import { amount, plain, type Account, type Act, type View } from "../../money.ts";
+import { Count, Grow, Moving } from "../../motion.tsx";
 import { Input } from "../../parts/fields.tsx";
 import { usePlanner } from "../../state.tsx";
 
@@ -30,13 +31,18 @@ export const Box = ({
   className?: string;
   children: ReactNode;
 }) => (
-  <section aria-label={title} className={`min-w-0 rounded-box border border-line px-4 pt-[15px] pb-3.5 phone:px-3.5 ${className}`}>
+  <Moving
+    as="section"
+    rows
+    aria-label={title}
+    className={`min-w-0 rounded-box border border-line px-4 pt-[15px] pb-3.5 phone:px-3.5 ${className}`}
+  >
     <div className="mb-2 flex min-h-[23px] items-baseline justify-between gap-3">
       <h2 className="head">{title}</h2>
       <span className="shrink-0 text-[14px] text-mid">{side}</span>
     </div>
     {children}
-  </section>
+  </Moving>
 );
 
 /** A name and an amount. */
@@ -47,11 +53,12 @@ export const Row = ({ name, children, strong }: { name: ReactNode; children: Rea
   </div>
 );
 
-export const Bar = ({ part, of, label, bad }: { part: number; of: number; label: string; bad?: boolean }) => (
+export const Bar = ({ id, part, of, label, bad }: { id: string; part: number; of: number; label: string; bad?: boolean }) => (
   <div role="img" aria-label={label} className="h-1.5 overflow-hidden rounded bg-rule">
-    <div
-      className={`h-full transition-[width] duration-200 ${bad ? "bg-alert" : "bg-ink"}`}
-      style={{ width: `${of > 0 ? Math.min(Math.max(part / of, 0), 1) * 100 : 0}%` }}
+    <Grow
+      id={`money ${id}`}
+      part={of > 0 ? Math.min(Math.max(part / of, 0), 1) * 100 : 0}
+      className={`h-full ${bad ? "bg-alert" : "bg-ink"}`}
     />
   </div>
 );
@@ -60,7 +67,9 @@ export const Bar = ({ part, of, label, bad }: { part: number; of: number; label:
 export const Stat = ({ name, children, bad }: { name: string; children: ReactNode; bad?: boolean }) => (
   <div className="min-w-0">
     <span className="block text-[14px] text-mid">{name}</span>
-    <span className={`block text-[19px] font-semibold ${bad ? "text-alert" : ""}`}>{children}</span>
+    <span className={`block text-[19px] font-semibold ${bad ? "text-alert" : ""}`}>
+      {typeof children === "string" && name !== "Debt-free by" ? <Count id={`money ${name}`}>{children}</Count> : children}
+    </span>
   </div>
 );
 

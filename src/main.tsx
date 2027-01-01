@@ -13,6 +13,7 @@ import { School } from "./screens/School.tsx";
 import { Settings } from "./screens/Settings.tsx";
 import { Restore } from "./screens/settings/Devices.tsx";
 import { Setup, type From } from "./screens/Setup.tsx";
+import { sweep } from "./motion.tsx";
 import { sync } from "./sync.ts";
 import { Today } from "./screens/Today.tsx";
 import { Provider } from "./state.tsx";
@@ -78,13 +79,20 @@ const App = () => {
       <Setup
         from={setup}
         done={(s) => {
+          sweep();
           setSaved(s);
           setSetup(null);
         }}
       />
     );
   return (
-    <Provider first={saved} setup={(next) => setSetup(next ? "next" : "courses")}>
+    <Provider
+      first={saved}
+      setup={(next) => {
+        sweep();
+        setSetup(next ? "next" : "courses");
+      }}
+    >
       {({ screen }, toast) => {
         const Shown = screens[screen];
         return (

@@ -11,6 +11,7 @@ import { SignIn } from "../parts/SignIn.tsx";
 import { Spend } from "../parts/Spend.tsx";
 import { Name, Tick } from "../parts/Tick.tsx";
 import { Button } from "../components/ui/button.tsx";
+import { Count, Grow, Moving } from "../motion.tsx";
 import { phone } from "../phone.ts";
 import { troubles } from "../sync.ts";
 import { useDays, useEntries, usePlanner, useRefused, useSync } from "../state.tsx";
@@ -143,7 +144,7 @@ export const Today = () => {
         <div>
           <div className="flex items-baseline gap-2.5">
             <span className="big text-[76px] phone:text-[60px]">
-              {exams > 1 ? exams : exams ? "Exam" : !mustDo.length && none(saved, "") ? "–" : left}
+              <Count id="left today">{exams > 1 ? `${exams}` : exams ? "Exam" : !mustDo.length && none(saved, "") ? "–" : `${left}`}</Count>
             </span>
             <span className="text-[17px] font-semibold">
               {[
@@ -160,10 +161,7 @@ export const Today = () => {
             aria-label={`${mustDo.length - left} of ${mustDo.length} done`}
             className="mt-3.5 h-2 overflow-hidden rounded bg-rule"
           >
-            <div
-              className="h-2 bg-ink transition-[width] duration-200"
-              style={{ width: `${mustDo.length ? ((mustDo.length - left) / mustDo.length) * 100 : 0}%` }}
-            />
+            <Grow id="done today" part={mustDo.length ? ((mustDo.length - left) / mustDo.length) * 100 : 0} className="h-2 bg-ink" />
           </div>
         </div>
         {further && (
@@ -206,7 +204,7 @@ export const Today = () => {
         refused ||
         sync?.stopped ||
         done.length > 0) && (
-        <section aria-label="To do" className="mt-[26px] phone:mt-5">
+        <Moving as="section" rows aria-label="To do" className="mt-[26px] phone:mt-5">
           <h2 className="head mb-2">To do</h2>
           {soon.map((e) => {
             const red = !e.done && e.when!.day <= now.day;
@@ -315,7 +313,7 @@ export const Today = () => {
               <Rows entries={done} />
             </div>
           )}
-        </section>
+        </Moving>
       )}
       <ChooseSection course={choosing.section ?? null} close={() => choose({})} />
       <ChooseOutline course={choosing.outline ?? null} close={() => choose({})} />
@@ -452,7 +450,7 @@ const Rows = ({ entries, keep }: { entries: Entry[]; keep?: (id: string) => () =
   if (!entries.length) return <p className="flex h-[41px] items-center border-t border-line text-mid">{none(saved, "Nothing due")}</p>;
   if (phone)
     return (
-      <ul>
+      <Moving as="ul" rows>
         {entries.map((e) => (
           <li key={`${e.id} ${at(e)}`} className="flex min-h-[52px] items-center border-t border-line">
             <div className="-ml-[13px] shrink-0">
@@ -470,11 +468,11 @@ const Rows = ({ entries, keep }: { entries: Entry[]; keep?: (id: string) => () =
             </span>
           </li>
         ))}
-      </ul>
+      </Moving>
     );
   const marked = (e: Entry) => !!doubt(e, now) || e.unlisted || !!closes(e, now) || unsure(e);
   return (
-    <ul>
+    <Moving as="ul" rows>
       {entries.map((e) => (
         <li key={`${e.id} ${at(e)}`} className="flex min-h-[41px] items-center border-t border-line">
           <div className="-ml-[11px] shrink-0">
@@ -495,7 +493,7 @@ const Rows = ({ entries, keep }: { entries: Entry[]; keep?: (id: string) => () =
           <span className="min-w-0 flex-1 truncate text-mid max-[1300px]:hidden">{place(e)}</span>
         </li>
       ))}
-    </ul>
+    </Moving>
   );
 };
 
@@ -547,7 +545,7 @@ const Panel = () => {
   return (
     <>
       {exam && (
-        <Figure label="Next exam" big={examIn(exam, now.day)}>
+        <Figure label="Next exam" big={<Count id="next exam">{examIn(exam, now.day)}</Count>}>
           <strong className="block truncate font-semibold">{examName(exam)}</strong>
           <span className="block text-mid">{[full(exam.when!, now.day), place(exam)].filter(Boolean).join(", ")}</span>
           <SameTime entry={exam} named />

@@ -169,6 +169,17 @@ What the reviewers found in School, Today, Calendar and the alerts was of one ki
 - a damaged file is put aside as "planner 2027-02-04.db", never deleted, and only after "Recovery code" or "Start over" has worked.
 - a file without its key counts as damaged, and so does a key without its file — cost: deleting only the app's folder shows that page once.
 
+## Motion
+
+All of it is in `src/motion.tsx`, and the windows and the parts of a screen in `src/theme.css`.
+
+- nothing waits for a motion, except the lock, which opens for 0.2 seconds: what is new is there at once and can be pressed, and only a copy of the old one is covered or slides out.
+- most is over in about a third of a second, graphs and counting figures take 0.45 when they are first seen, and the tick on a quick button 0.7.
+- graphs, bars and figures play once after the app is opened, and then only when they change.
+- figures from Money are forgotten when it locks, so one that changed meanwhile doesn't count.
+- a system that asks for less motion gets none at all.
+- what closes keeps what it said and takes nothing more, so Enter pressed twice saves once.
+
 ## Small faults left
 
 - choosing a file for longer than a minute locks Money, and the file has to be chosen again

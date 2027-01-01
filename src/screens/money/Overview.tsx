@@ -5,6 +5,7 @@ import { Dialog } from "../../components/ui/dialog.tsx";
 import { between, dayNumber, monthDay, plus, short } from "../../dates.ts";
 import { about, exact, kinds, type Account, type Coming } from "../../money.ts";
 import { Field, Select } from "../../parts/fields.tsx";
+import { Grow, Moving } from "../../motion.tsx";
 import { phone } from "../../phone.ts";
 import { Plot } from "../../parts/Plot.tsx";
 import { ToCalendar } from "../../parts/Shell.tsx";
@@ -33,7 +34,7 @@ export const Overview = ({ pick }: { pick: (file: string) => void }) => {
   const term = view.terms.find((t) => t.code === view.new_term);
   const days = between(now.day, view.payday);
   return (
-    <div className="grid shrink-0 gap-4 pb-6">
+    <Moving rows className="grid shrink-0 gap-4 pb-6">
       {term && <Notice text={`${term.name} isn't planned`} action="Plan term" press={() => planTerm(term.code)} />}
       <CheckIn />
       {view.tax && (
@@ -48,6 +49,7 @@ export const Overview = ({ pick }: { pick: (file: string) => void }) => {
       {phone && <Due />}
       <Box title="Chequing balance" side={`Forecast to ${monthDay(view.payday)}`}>
         <Plot
+          id="money balance"
           label={`Chequing balance, ${about(view.forecast[0][1])} today and ${about(view.forecast.at(-1)![1])} on ${monthDay(view.payday)}`}
           height={136}
           cells
@@ -90,7 +92,7 @@ export const Overview = ({ pick }: { pick: (file: string) => void }) => {
       ))}
       <Accounts pick={pick} />
       <Transactions />
-    </div>
+    </Moving>
   );
 };
 
@@ -154,9 +156,10 @@ const Due = () => {
       {view.coming.map((c, i) => {
         const text = c.cents > 0 ? `+${about(c.cents)}` : exact(-c.cents);
         const of = `${named(c)}, ${monthDay(c.day)}`;
+        const same = view.coming.slice(0, i).filter((x) => x.name === c.name && x.day === c.day).length;
         const near = c.day.slice(0, 7) === now.day.slice(0, 7);
         return (
-          <div key={`${c.what ?? i} ${c.day}`} className="flex min-h-[39px] items-center border-t border-line">
+          <div key={`${c.what ?? `${c.name} ${same}`} ${c.day}`} className="flex min-h-[39px] items-center border-t border-line">
             {c.what ? (
               <Checkbox
                 className="-ml-2.5"
@@ -232,7 +235,7 @@ const Spending = () => {
   const compared = all.some((s) => s.average !== null);
   return (
     <Box title="Spending" side="Last 30 days">
-      {all.map((s) => {
+      {all.map((s, i) => {
         const above = s.category && s.average !== null && s.cents > s.average;
         return (
           <div key={s.category} className="flex h-[34px] items-center gap-3">
@@ -242,9 +245,10 @@ const Spending = () => {
               aria-label={`${about(s.cents)}${!s.category || s.average === null ? "" : `, ${about(s.average)} on average`}`}
               className="relative h-3.5 flex-1"
             >
-              <i
+              <Grow
+                id={`money spending ${i}`}
+                part={(s.cents / most) * 100}
                 className={`absolute inset-y-0 left-0 rounded-r-[3px] ${above ? "bg-alert" : "bg-ink"}`}
-                style={{ width: `${(s.cents / most) * 100}%` }}
               />
               {s.category && s.average !== null && (
                 <i

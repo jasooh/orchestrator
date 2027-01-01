@@ -57,7 +57,7 @@ export const Debt = () => {
                 {!planned.free ? "$0" : minimum.free ? about(minimum.interest - planned.interest) : "Minimum never ends"}
               </Stat>
             </div>
-            <Plot label="Card debt until it is paid off" height={220} series={series} ticks={ticks} />
+            <Plot id="money debt" label="Card debt until it is paid off" height={220} series={series} ticks={ticks} />
             <div className="mt-2 mb-3">
               <Legend of={[series[1], series[0]]} />
             </div>

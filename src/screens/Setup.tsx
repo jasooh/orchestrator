@@ -6,6 +6,7 @@ import { Switch } from "../components/ui/switch.tsx";
 import { Select } from "../parts/fields.tsx";
 import { Section } from "../parts/Sections.tsx";
 import { Figure, Screen } from "../parts/Shell.tsx";
+import { sweep } from "../motion.tsx";
 import { phone } from "../phone.ts";
 import { Restore, Scan } from "./settings/Devices.tsx";
 
@@ -56,7 +57,11 @@ export const Setup = (props: SetupProps) => (phone ? <Fresh done={props.done} />
 /** From nothing to a filled planner. Later on only for its courses. */
 const Collect = ({ from, done }: SetupProps) => {
   const first = from === "accounts";
-  const [step, setStep] = useState<Step>(first ? "accounts" : "courses");
+  const [step, setShown] = useState<Step>(first ? "accounts" : "courses");
+  const setStep = (to: Step) => {
+    if (to !== step) sweep();
+    setShown(to);
+  };
   const [connected, setConnected] = useState<Site[]>([]);
   const [restoring, setRestoring] = useState(false);
   const [busy, setBusy] = useState<Site | "list" | null>(null);
@@ -179,7 +184,7 @@ const Collect = ({ from, done }: SetupProps) => {
 
   if (step === "accounts")
     return (
-      <Screen title="Accounts" nav={false} panel={panel}>
+      <Screen key={step} title="Accounts" nav={false} panel={panel}>
         {sites.map((site) => (
           <div key={site} className={row}>
             <span className="flex-1 font-semibold">{siteNames[site]}</span>
@@ -230,6 +235,7 @@ const Collect = ({ from, done }: SetupProps) => {
   if (step === "courses")
     return (
       <Screen
+        key={step}
         title="Courses"
         nav={false}
         panel={panel}
@@ -285,7 +291,7 @@ const Collect = ({ from, done }: SetupProps) => {
   if (step === "alerts" && saved) return <Alerts done={() => done(saved)} panel={panel} />;
 
   return (
-    <Screen title="Checking" nav={false} panel={panel}>
+    <Screen key={step} title="Checking" nav={false} panel={panel}>
       {(progress.all.length ? progress.all : picked.map((c) => c.code)).map((c) => (
         <div key={c} className={row}>
           <span className="flex-1 font-semibold">{c}</span>

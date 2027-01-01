@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "../../components/ui/button.tsx";
 import { between, monthDay } from "../../dates.ts";
 import { about, exact, money } from "../../money.ts";
+import { Count } from "../../motion.tsx";
 import { phone } from "../../phone.ts";
 import { Heading, Figure, SlantBar } from "../../parts/Shell.tsx";
 import { usePlanner } from "../../state.tsx";
@@ -22,7 +23,9 @@ const Lines = () => {
   const chequing = view.accounts.find((a) => a.kind === "chequing");
   return (
     <>
-      <Line name="In chequing">{exact(view.chequing)}</Line>
+      <Line name="In chequing">
+        <Count id="money chequing">{exact(view.chequing)}</Count>
+      </Line>
       {chequing && chequing.known < now.day && (
         <p className="-mt-1 mb-1 text-[14px]">
           <AsOf account={chequing} />
@@ -35,7 +38,9 @@ const Lines = () => {
         </Line>
       ))}
       <div className="mt-2 border-t border-rule pt-2">
-        <Line name="Term savings">{exact(view.savings)}</Line>
+        <Line name="Term savings">
+          <Count id="money savings">{exact(view.savings)}</Count>
+        </Line>
       </div>
     </>
   );
@@ -48,7 +53,11 @@ const Until = () => {
 };
 
 // Never more than there is.
-const big = (left: number) => <span className={left < 0 ? "text-alert" : ""}>{about(left < 0 ? left : Math.floor(left / 100) * 100)}</span>;
+const big = (left: number) => (
+  <span className={left < 0 ? "text-alert" : ""}>
+    <Count id="money left">{about(left < 0 ? left : Math.floor(left / 100) * 100)}</Count>
+  </span>
+);
 
 /** What the phone has at the bottom of Money. */
 export const LeftBar = ({ press }: { press: () => void }) => {
@@ -99,10 +108,17 @@ const CardDebt = () => {
     <>
       {cards.length > 0 && (
         <section aria-label="Card debt" className="mt-9">
-          <Heading className="mb-3" side={<strong className="font-semibold">{exact(view.debt.now)}</strong>}>
+          <Heading
+            className="mb-3"
+            side={
+              <strong className="font-semibold">
+                <Count id="money owed">{exact(view.debt.now)}</Count>
+              </strong>
+            }
+          >
             Card debt
           </Heading>
-          <Bar part={paid} of={view.debt.most} label={`${about(paid)} of ${about(view.debt.most)} paid off`} />
+          <Bar id="paid off" part={paid} of={view.debt.most} label={`${about(paid)} of ${about(view.debt.most)} paid off`} />
           <div className="mt-2 mb-2 flex justify-between text-[14px] text-mid">
             <span>Paid off</span>
             <span>
@@ -153,7 +169,7 @@ export const Calculator = () => {
       {cents > 0 && (
         <>
           <div className="my-2.5">
-            <Bar part={Math.max(after, 0)} of={Math.max(view.left, 1)} label={`${exact(after)} left`} />
+            <Bar id="price" part={Math.max(after, 0)} of={Math.max(view.left, 1)} label={`${exact(after)} left`} />
           </div>
           <Line name="Left to spend">
             {exact(view.left)} → <span className={after < 0 ? "text-alert" : ""}>{exact(after)}</span>

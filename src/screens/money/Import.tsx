@@ -182,7 +182,7 @@ export const Import = ({ file, close }: { file: string; close: () => void }) => 
                     <span className="truncate">{c}</span>
                     <span className="font-semibold">{about(cents)}</span>
                   </div>
-                  <Bar part={cents} of={by[0][1]} label={`${c}, ${about(cents)}`} />
+                  <Bar id="import" part={cents} of={by[0][1]} label={`${c}, ${about(cents)}`} />
                 </div>
               ))}
             </section>

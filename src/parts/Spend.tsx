@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, why } from "../api.ts";
 import { full, weekdayLetter } from "../dates.ts";
 import { exact, quick, type Quick } from "../money.ts";
+import { confirm } from "../motion.tsx";
 import { Cash } from "../screens/money/parts.tsx";
 import { usePlanner } from "../state.tsx";
 
@@ -14,10 +15,11 @@ export const Spend = () => {
   const look = () => quick.look(now.day).then(setKnown);
   useEffect(() => void look().catch(() => {}), [now.day]);
   if (!known) return null;
-  const add = async (category: string) => {
+  const add = async (category: string, by: HTMLElement) => {
     if (!cents) return;
     try {
       const id = await quick.spend("", cents, category, now.day);
+      confirm(by);
       setCents(0);
       await look();
       say({
@@ -43,8 +45,8 @@ export const Spend = () => {
             key={l}
             type="button"
             disabled={!cents}
-            onClick={() => void add(l)}
-            className="h-10 truncate rounded border border-edge bg-white px-2 text-[14px] font-semibold enabled:hover:border-ink disabled:text-mid"
+            onClick={(e) => void add(l, e.currentTarget)}
+            className="relative h-10 truncate rounded border border-edge bg-white px-2 text-[14px] font-semibold enabled:hover:border-ink disabled:text-mid"
           >
             {l}
           </button>
@@ -61,7 +63,7 @@ export const Spend = () => {
             >
               <span aria-hidden>{weekdayLetter(day)}</span>
               <span
-                className={`size-4 rounded-[3px] border ${on ? "border-ink bg-ink" : day === now.day ? "border-ink bg-white" : "border-edge"}`}
+                className={`size-4 rounded-[3px] border transition-colors duration-300 ${on ? "border-ink bg-ink" : day === now.day ? "border-ink bg-white" : "border-edge"}`}
               />
             </span>
           ))}
