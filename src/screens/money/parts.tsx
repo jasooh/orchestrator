@@ -137,7 +137,7 @@ export const Cash = ({ label, cents, onSave, onType, className = "h-10", before 
   return (
     <span
       data-box=""
-      className={`flex items-center rounded border bg-white phone:h-11 px-2.5 focus-within:border-ink hover:border-ink has-focus-visible:outline-2 has-focus-visible:outline-ink ${bad ? "border-alert" : "border-edge"} ${className}`}
+      className={`flex items-center rounded border bg-white phone:h-11 px-2.5 transition-colors focus-within:border-ink hover:border-ink has-focus-visible:outline-2 has-focus-visible:outline-ink ${bad ? "border-alert" : "border-edge"} ${className}`}
     >
       <span aria-hidden className="mr-1 shrink-0 text-mid">
         {before}

@@ -105,12 +105,13 @@ const Panel = () => {
                 type="button"
                 aria-label={`Reminder: ${d.text}`}
                 aria-pressed={d.remind}
+                onPointerEnter={(e) => void (e.pointerType === "mouse" && ring(e.currentTarget.firstElementChild))}
                 onClick={(e) => {
                   if (!d.remind) ring(e.currentTarget.firstElementChild);
                   void attempt(() => api.remind(d.id, !d.remind));
                 }}
                 className={`flex size-10 shrink-0 items-center phone:size-11 justify-center rounded border ${
-                  d.remind ? "border-ink bg-ink text-white" : "border-edge hover:border-ink"
+                  d.remind ? "border-ink bg-ink text-white" : "border-edge wipe hover:border-ink"
                 }`}
               >
                 <svg

@@ -39,7 +39,7 @@ export const DayList = ({ items, day, wide }: { items: DayItem[]; day: string; w
               className={`my-0.5 mr-3 w-1 shrink-0 self-stretch rounded-sm ${now ? "bg-alert" : free ? "bg-rule" : i.start && !maybe ? "bg-ink" : "bg-bar"}`}
             />
             <span
-              className={`min-w-0 flex-1 truncate text-left ${free ? "text-mid" : "font-semibold"} ${i.done ? "text-quiet line-through" : ""}`}
+              className={`min-w-0 flex-1 truncate text-left ${i.done ? "" : "under"} ${free ? "text-mid" : "font-semibold"} ${i.done ? "text-quiet line-through" : ""}`}
             >
               {name(i)}
             </span>
@@ -54,7 +54,7 @@ export const DayList = ({ items, day, wide }: { items: DayItem[]; day: string; w
               <button
                 type="button"
                 data-flat=""
-                className={`${row} phone:min-h-11 hover:[&>span:nth-child(3)]:underline`}
+                className={`${row} phone:min-h-11`}
                 onClick={() =>
                   i.kind === "date" ? go("relationship") : money ? go("money") : edit(i.id, maybe ? { day, time: i.start } : undefined)
                 }

@@ -22,7 +22,7 @@ export const Name = ({ entry: e, className = "", text }: { entry: Entry; classNa
       type="button"
       onClick={() => edit(e.id, (unsure(e) && e.when) || undefined)}
       title={e.title}
-      className={`max-w-full truncate text-left font-semibold phone:relative phone:-my-3 phone:w-full phone:py-3 hover:underline hover:underline-offset-3 ${e.done ? "text-quiet line-through" : ""} ${className}`}
+      className={`max-w-full truncate text-left font-semibold phone:relative phone:-my-3 phone:w-full phone:py-3 ${e.done ? "text-quiet line-through hover:text-ink" : "under"} ${className}`}
     >
       {text ?? (e.title || e.need?.says || "Unnamed")}
     </button>

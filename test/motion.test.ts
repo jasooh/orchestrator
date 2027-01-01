@@ -208,3 +208,133 @@ test("a quick tap says on its button that it was added", async () => {
   await quiet(page);
   assert.deepEqual(wrong, []);
 });
+
+test("everything that can be pressed answers the mouse", async () => {
+  await bench.call("shut_money");
+  // Without motion, so that it is there at once.
+  const { page, wrong } = await bench.open();
+  /** How it and all in it looks. */
+  const look = (n: number) =>
+    page.evaluate((n) => {
+      const it = document.querySelector(`[data-n="${n}"]`)!,
+        e = it.closest("[data-box]") ?? it;
+      return [e, ...e.querySelectorAll("*")]
+        .map((x) => {
+          const s = getComputedStyle(x);
+          return [
+            s.color,
+            s.borderColor,
+            s.backgroundPosition,
+            s.backgroundSize,
+            s.backgroundColor,
+            s.textDecoration,
+            s.textUnderlineOffset,
+            s.translate,
+            s.scale,
+            s.rotate,
+          ].join();
+        })
+        .join("|");
+    }, n);
+  const dull: string[] = [];
+  const all = async (where: string) => {
+    const names = await page.evaluate(() => {
+      for (const e of document.querySelectorAll("[data-n]")) e.removeAttribute("data-n");
+      const css =
+        "button:not(:disabled):not([aria-pressed=true]):not([aria-current]):not([tabindex='-1']), [role=slider], input:not([type=hidden]), select";
+      return [...document.querySelectorAll<HTMLElement>(css)]
+        .filter((e) => e.checkVisibility() && !e.closest("[inert]"))
+        .map((e, n) => ((e.dataset.n = String(n)), e.ariaLabel || e.textContent || e.tagName));
+    });
+    assert.ok(names.length > 2, where);
+    for (const [n, name] of names.entries()) {
+      const e = page.locator(`[data-n="${n}"]`);
+      await page.mouse.move(0, 0);
+      const before = await look(n);
+      await e.evaluate((e) => e.scrollIntoView({ block: "center" }));
+      await e.hover({ force: true });
+      if ((await look(n)) === before) dull.push(`${where}: ${name}`);
+    }
+  };
+  for (const name of ["Today", "School", "Calendar", "Relationship", "Settings"]) {
+    await nav(page, name);
+    await all(name);
+  }
+  await nav(page, "Money");
+  await page.getByLabel("PIN", { exact: true }).fill(PIN);
+  await page.keyboard.press("Enter");
+  await box(page, "Accounts").waitFor();
+  for (const name of ["Overview", "Plan", "Savings", "Debt", "Bills"]) {
+    await page.getByRole("button", { name, exact: true }).click();
+    await all(`Money, ${name}`);
+  }
+  assert.deepEqual(dull, []);
+  assert.deepEqual(wrong, []);
+  await page.close();
+});
+
+test("the fill of a button slides in, and a finger leaves none", async () => {
+  const { page } = await bench.open({ motion: true });
+  const add = page.getByRole("button", { name: "Add", exact: true });
+  await add.hover();
+  const moving = await add.evaluate((e) => e.getAnimations().map((a) => (a as CSSTransition).transitionProperty));
+  assert.ok(
+    moving.some((p) => p.startsWith("background-position")),
+    moving.join(),
+  );
+  await page.close();
+  const phone = await bench.open({ motion: true, phone: true });
+  assert.equal(await phone.page.evaluate(() => matchMedia("(hover: hover)").matches), false);
+  await phone.page.close();
+});
+
+test("a motion that is interrupted goes on from where it is", async () => {
+  await bench.call("shut_money");
+  const { page } = await bench.open({ motion: true });
+  await page.waitForTimeout(600);
+  /** Where the sheet is before and after another screen is opened `ms` into the sweep. */
+  const twice = (ms: number, first: string, second: string) =>
+    page.evaluate(
+      async ([ms, first, second]) => {
+        const press = (name: unknown) =>
+          [...document.querySelectorAll<HTMLElement>("nav button")].find((b) => b.textContent === name)!.click();
+        const sheets = () => [...document.querySelectorAll("[data-moving=sheet]")];
+        press(first);
+        for (const a of document.getAnimations()) (a.pause(), (a.currentTime = ms as number));
+        const before = sheets()[0].getBoundingClientRect().left;
+        press(second);
+        const now = sheets();
+        const r = { jump: Math.round(Math.abs(now[0].getBoundingClientRect().left - before)), sheets: now.length };
+        for (const a of document.getAnimations()) a.finish();
+        await new Promise((r) => setTimeout(r, 700));
+        return { ...r, left: sheets().length, title: document.querySelector("#root h1")!.textContent };
+      },
+      [ms, first, second],
+    );
+  assert.deepEqual(await twice(80, "school", "relationship"), { jump: 0, sheets: 1, left: 0, title: "Relationship" });
+  assert.deepEqual(await twice(230, "calendar", "school"), { jump: 0, sheets: 1, left: 0, title: "School" });
+
+  await nav(page, "Money");
+  await page.getByLabel("PIN", { exact: true }).fill(PIN);
+  await page.keyboard.press("Enter");
+  await box(page, "Accounts").waitFor();
+  await page.waitForTimeout(700);
+  const jump = await page.evaluate(async () => {
+    const drawn = () => new Promise((r) => setTimeout(r));
+    const group = document.querySelector("main [role=group]")!;
+    const press = (name: string) => [...group.querySelectorAll("button")].find((b) => b.textContent === name)!.click();
+    const thumb = () => group.querySelector("span[aria-hidden]")!;
+    press("Bills");
+    await drawn();
+    const a = thumb().getAnimations()[0];
+    a.pause();
+    a.currentTime = 60;
+    const before = thumb().getBoundingClientRect();
+    press("Plan");
+    await drawn();
+    const now = thumb().getBoundingClientRect();
+    return Math.round(Math.abs(now.left - before.left) + Math.abs(now.width - before.width));
+  });
+  assert.ok(jump <= 1, `${jump}`);
+  await page.close();
+});

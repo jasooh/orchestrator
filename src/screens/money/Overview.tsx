@@ -300,9 +300,9 @@ const Accounts = ({ pick }: { pick: (file: string) => void }) => {
           key={a.id}
           type="button"
           onClick={() => setOpen(a)}
-          className="group flex min-h-[41px] phone:min-h-11 w-full items-center gap-4 border-t border-line text-left focus-visible:-outline-offset-2"
+          className="flex min-h-[41px] phone:min-h-11 w-full items-center gap-4 border-t border-line text-left focus-visible:-outline-offset-2"
         >
-          <span className="w-[34%] truncate font-semibold group-hover:underline group-hover:underline-offset-3 phone:w-auto phone:min-w-0 phone:flex-1 phone:py-1.5">
+          <span className="w-[34%] truncate font-semibold under phone:w-auto phone:min-w-0 phone:flex-1 phone:py-1.5">
             {a.name}
             {phone && (
               <span className="flex gap-2.5 text-[14px] font-normal text-mid">

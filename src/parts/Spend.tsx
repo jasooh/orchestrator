@@ -46,7 +46,7 @@ export const Spend = () => {
             type="button"
             disabled={!cents}
             onClick={(e) => void add(l, e.currentTarget)}
-            className="relative h-10 truncate rounded border border-edge bg-white px-2 text-[14px] font-semibold enabled:hover:border-ink disabled:text-mid"
+            className="relative h-10 truncate rounded border border-edge bg-white px-2 text-[14px] font-semibold wipe enabled:hover:border-ink disabled:text-mid"
           >
             {l}
           </button>

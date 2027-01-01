@@ -14,7 +14,7 @@ export const Checkbox = ({ className, ...rest }: ComponentProps<typeof Base.Root
     )}
     {...rest}
   >
-    <span className="flex size-[18px] items-center justify-center rounded border-[1.5px] border-[#6b7079] bg-white group-hover:border-ink group-data-[state=checked]:border-ink group-data-[state=checked]:bg-ink">
+    <span className="moves flex size-[18px] items-center justify-center rounded border-[1.5px] border-[#6b7079] bg-white group-hover:scale-115 group-hover:border-ink group-data-[state=checked]:border-ink group-data-[state=checked]:bg-ink">
       <Base.Indicator asChild>
         <svg aria-hidden viewBox="0 0 12 12" className="size-3 fill-none stroke-white stroke-2">
           <path pathLength="1" d="M2 6.5 4.7 9 10 3" />

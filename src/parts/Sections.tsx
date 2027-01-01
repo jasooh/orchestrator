@@ -19,7 +19,7 @@ export const Section = ({ of: s, name, pick }: { of: Sections; name: string; pic
           type="button"
           aria-pressed={s.chosen === name}
           onClick={() => pick(name)}
-          className={`min-h-12 rounded border px-3 py-1.5 text-left leading-[1.35] ${s.chosen === name ? "border-ink bg-ink text-white" : "border-edge hover:border-ink"}`}
+          className={`min-h-12 rounded border px-3 py-1.5 text-left leading-[1.35] ${s.chosen === name ? "border-ink bg-ink text-white" : "border-edge wipe hover:border-ink"}`}
         >
           <span className="block font-semibold">{name}</span> <span className="text-[14px]">{times(meetings)}</span>
         </button>

@@ -43,6 +43,8 @@ const scale = (most: number, least: number) => {
   return all;
 };
 
+const to = (x: number, y: number) => ({ transform: `translate(${x}px, ${y}px)` });
+
 const value = (s: Series, day: string) => {
   const after = s.points.findIndex((p) => p[0] > day);
   if (after === 0) return null;
@@ -100,7 +102,7 @@ export const Plot = ({ id, label, height, series, ticks, bands = [], cells }: Pr
             aria-pressed={b.on}
             aria-label={`${b.title}, ${b.bad ? `${b.bad} short` : b.text}${b.guess ? ", guess" : ""}`}
             onClick={b.press}
-            className={`absolute top-0 flex flex-col overflow-hidden border-l border-line pt-0.5 text-left whitespace-nowrap focus-visible:-outline-offset-2 ${wide < 70 ? "px-px" : "px-2"} ${b.on ? "bg-row" : "hover:bg-row"}`}
+            className={`absolute top-0 flex flex-col overflow-hidden border-l border-line pt-0.5 text-left whitespace-nowrap focus-visible:-outline-offset-2 ${wide < 70 ? "px-px" : "px-2"} ${b.on ? "bg-row" : "wipe [--wipe:var(--color-row)]"}`}
             style={{ left: x(b.from), width: wide, height: height - BOTTOM }}
           >
             <span className={`block truncate font-semibold ${narrow ? small : ""}`}>{narrow ? b.short : b.title}</span>
@@ -146,17 +148,17 @@ export const Plot = ({ id, label, height, series, ticks, bands = [], cells }: Pr
         ))}
         {at && told.length > 0 && (
           <g>
-            <line x1={mid(at)} x2={mid(at)} y1={top} y2={height - BOTTOM} className="stroke-ink" strokeWidth={1} />
+            <line style={to(mid(at), 0)} className="glides stroke-ink" y1={top} y2={height - BOTTOM} strokeWidth={1} />
             {told.map(([s, v]) => (
-              <circle key={s.name} cx={mid(at)} cy={y(v!)} r={4} className="fill-ink stroke-white stroke-2" />
+              <circle key={s.name} style={to(mid(at), y(v!))} r={4} className="glides fill-ink stroke-white stroke-2" />
             ))}
           </g>
         )}
       </svg>
       {at && told.length > 0 && (
         <div
-          className="pointer-events-none absolute z-10 rounded bg-ink px-2.5 py-1.5 text-[13px] leading-[18px] whitespace-nowrap text-white"
-          style={{ top, ...(x(at) > width / 2 ? { right: width - x(at) + 10 } : { left: x(at) + 10 }) }}
+          className="glides pointer-events-none absolute left-0 z-10 rounded bg-ink px-2.5 py-1.5 text-[13px] leading-[18px] whitespace-nowrap text-white"
+          style={{ top, transform: `translateX(${mid(at)}px) translateX(${mid(at) > width / 2 ? "calc(-100% - 10px)" : "10px"})` }}
         >
           <span className="block">{monthDay(at) + (long > 330 ? ` ${at.slice(0, 4)}` : "")}</span>
           {told.map(([s, v]) => (

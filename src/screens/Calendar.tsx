@@ -145,7 +145,7 @@ export const Calendar = () => {
               aria-label={[long(d), ...items.map(name)].join(", ")}
               onClick={() => pick(d)}
               className={`flex min-w-0 flex-col items-stretch pt-2 pl-1.5 text-left focus-visible:-outline-offset-2 ${n >= 7 ? "border-t border-line" : ""} ${
-                on ? "rounded border-transparent bg-ink text-white focus-visible:outline-white" : "hover:bg-row"
+                on ? "rounded border-transparent bg-ink text-white focus-visible:outline-white" : "wipe [--wipe:var(--color-row)]"
               }`}
             >
               <span className={`mb-1 ${on ? "" : d === now.day ? "font-bold text-alert" : outside ? "text-quiet" : ""}`}>

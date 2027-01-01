@@ -29,7 +29,7 @@ export const ChooseOutline = ({ course, close }: { course: string | null; close:
             type="button"
             aria-pressed={of.chosen === c.id}
             onClick={() => void choose(of, c.id).then((done) => done && close())}
-            className={`min-h-12 rounded border px-3 py-1.5 text-left font-semibold ${of.chosen === c.id ? "border-ink bg-ink text-white" : "border-edge hover:border-ink"}`}
+            className={`min-h-12 rounded border px-3 py-1.5 text-left font-semibold ${of.chosen === c.id ? "border-ink bg-ink text-white" : "border-edge wipe hover:border-ink"}`}
           >
             {c.label}
           </button>

@@ -280,10 +280,10 @@ const Times = ({ name, value, evening, of = hours, set }: TimesProps) => {
               <button
                 type="button"
                 aria-label={`Remove ${stops[i][0]}, ${name}`}
-                className="relative flex h-7 w-7 items-center justify-center text-mid phone:after:absolute phone:after:-inset-2 hover:text-ink focus-visible:-outline-offset-2"
+                className="group relative flex h-7 w-7 items-center justify-center text-mid phone:after:absolute phone:after:-inset-2 hover:text-ink focus-visible:-outline-offset-2"
                 onClick={() => put(at.filter((x) => x !== i))}
               >
-                <svg aria-hidden viewBox="0 0 10 10" className="size-2.5 fill-none stroke-current stroke-[1.3]">
+                <svg aria-hidden viewBox="0 0 10 10" className="moves size-2.5 group-hover:rotate-90 fill-none stroke-current stroke-[1.3]">
                   <path d="M1 1 9 9M9 1 1 9" />
                 </svg>
               </button>

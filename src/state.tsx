@@ -248,7 +248,11 @@ const Bubble = ({ text, bad, button, press, leaving }: BubbleProps) => (
   >
     {text}
     {button && (
-      <button type="button" onClick={press} className="reach font-semibold underline underline-offset-3 focus-visible:outline-white">
+      <button
+        type="button"
+        onClick={press}
+        className="reach font-semibold underline underline-offset-3 hover:underline-offset-5 focus-visible:outline-white"
+      >
         {button}
       </button>
     )}

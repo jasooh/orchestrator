@@ -28,15 +28,15 @@ const Tab = ({ name }: { name: Name }) => {
       onClick={() => go(name)}
       aria-current={screen === name ? "page" : undefined}
       data-back={name === "today" && screen !== "today" ? "" : undefined}
-      className={`h-[78px] w-full pt-3.5 text-center text-[13px] capitalize focus-visible:-outline-offset-4 phone:h-[68px] phone:w-auto phone:flex-1 phone:pt-2.5 phone:text-[12px] ${
-        screen === name ? "font-bold text-ink" : "font-medium text-quiet hover:text-ink"
+      className={`group h-[78px] w-full pt-3.5 text-center text-[13px] capitalize focus-visible:-outline-offset-4 phone:h-[68px] phone:w-auto phone:flex-1 phone:pt-2.5 phone:text-[12px] ${
+        screen === name ? "font-bold text-ink" : "wipe font-medium text-quiet hover:text-ink"
       }`}
     >
       <svg
         ref={icon}
         aria-hidden
         viewBox="0 0 24 24"
-        className="mx-auto mb-1 size-6 fill-none stroke-current stroke-[1.8]"
+        className="moves mx-auto mb-1 size-6 group-hover:-translate-y-0.5 group-hover:scale-110 fill-none stroke-current stroke-[1.8]"
         strokeLinecap="round"
         strokeLinejoin="round"
       >

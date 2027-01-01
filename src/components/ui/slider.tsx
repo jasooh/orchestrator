@@ -32,7 +32,7 @@ export const Slider = ({ names, say, filled, ticks = [], className, ...rest }: P
           key={i}
           aria-label={names[i] ?? names[0]}
           aria-valuetext={say(v)}
-          className="block h-6 w-4 cursor-grab rounded border-2 border-ink bg-white focus-visible:bg-ink active:cursor-grabbing"
+          className="moves block h-6 w-4 cursor-grab hover:scale-115 active:scale-105 rounded border-2 border-ink bg-white focus-visible:bg-ink active:cursor-grabbing"
         />
       ))}
     </Base.Root>

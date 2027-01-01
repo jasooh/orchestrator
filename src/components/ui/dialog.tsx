@@ -34,9 +34,9 @@ export const Dialog = ({ title, open, onClose, children, fixed }: Props) => {
               <Base.Close
                 aria-label="Close"
                 data-back=""
-                className="reach -mr-1 p-1 text-mid hover:text-ink phone:-my-3 phone:-mr-3.5 phone:p-[15px] phone:after:hidden"
+                className="group reach -mr-1 p-1 text-mid hover:text-ink phone:-my-3 phone:-mr-3.5 phone:p-[15px] phone:after:hidden"
               >
-                <svg aria-hidden viewBox="0 0 14 14" className="size-3.5 fill-none stroke-current stroke-[1.6]">
+                <svg aria-hidden viewBox="0 0 14 14" className="moves size-3.5 group-hover:rotate-90 fill-none stroke-current stroke-[1.6]">
                   <path d="M1 1 13 13M13 1 1 13" />
                 </svg>
               </Base.Close>

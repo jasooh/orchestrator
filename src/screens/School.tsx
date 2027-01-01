@@ -197,7 +197,7 @@ const GradeRow = ({ course, on, press }: { course: string; on: boolean; press: (
       data-flat=""
       onClick={press}
       aria-pressed={on}
-      className={`flex h-11 w-full items-center rounded px-2.5 text-left focus-visible:-outline-offset-2 ${on ? "bg-panel" : "hover:bg-row"}`}
+      className={`group flex h-11 w-full items-center rounded px-2.5 text-left focus-visible:-outline-offset-2 ${on ? "bg-panel" : "wipe [--wipe:var(--color-row)]"}`}
     >
       <span className="w-[100px] shrink-0 truncate pr-2 font-semibold">{course}</span>
       <span aria-hidden className="relative h-4 flex-1 border-x border-rule">
@@ -206,7 +206,7 @@ const GradeRow = ({ course, on, press }: { course: string; on: boolean; press: (
           <Grow
             id={`average ${course}`}
             part={Math.min(100, aim.now.average)}
-            className={`relative h-4 rounded-r-[3px] transition-colors ${on ? "bg-ink" : "bg-bar"}`}
+            className={`relative h-4 rounded-r-[3px] transition-colors ${on ? "bg-ink" : "bg-bar group-hover:bg-mid"}`}
           />
         )}
       </span>
@@ -255,7 +255,7 @@ const Questions = () => {
                     <button
                       key={full(d, now.day)}
                       type="button"
-                      className="h-8 rounded border border-edge px-2.5 phone:h-11 text-[14px] font-semibold hover:border-ink"
+                      className="h-8 rounded border border-edge px-2.5 phone:h-11 text-[14px] font-semibold wipe hover:border-ink"
                       onClick={() => {
                         const when = { day: d.day, time: d.time, until: d.until };
                         // A sentence needs a name first.
@@ -269,7 +269,7 @@ const Questions = () => {
                   {e.need!.each && e.need!.days.length > 1 && (
                     <button
                       type="button"
-                      className="h-8 rounded border border-edge px-2.5 phone:h-11 text-[14px] font-semibold hover:border-ink"
+                      className="h-8 rounded border border-edge px-2.5 phone:h-11 text-[14px] font-semibold wipe hover:border-ink"
                       onClick={() => {
                         const all = e.need!.days.map(({ day, time, until }) => ({ date: { when: { day, time, until } } }));
                         void changeEach(e, all, `${e.title}: ${all.length} dates`);
@@ -342,7 +342,7 @@ const Two = ({ entry: e }: { entry: Entry }) => {
         <button
           key={`${c.from} ${c.text}`}
           type="button"
-          className="min-h-11 rounded border border-edge px-3 py-1 text-left leading-[1.3] hover:border-ink phone:flex-1"
+          className="min-h-11 rounded border border-edge px-3 py-1 text-left leading-[1.3] wipe hover:border-ink phone:flex-1"
           onClick={() => void change(e, c.action, `${e.title}: ${c.text}`)}
         >
           <span className="block font-semibold">{c.text}</span>
@@ -548,7 +548,7 @@ const Course = ({ course }: { course: string }) => {
             {marks.map((g) => (
               <li key={g.id} className="flex min-h-[38px] items-center border-t border-rule phone:min-h-11">
                 {g.entry ? (
-                  <button type="button" className="reach min-w-0 flex-1 truncate text-left hover:underline" onClick={() => edit(g.entry!)}>
+                  <button type="button" className="reach min-w-0 flex-1 truncate text-left under" onClick={() => edit(g.entry!)}>
                     {g.title}
                   </button>
                 ) : (

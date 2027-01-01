@@ -22,6 +22,9 @@ const time = () => Number(document.timeline.currentTime ?? 0);
 let uncovered = 0;
 const delay = () => Math.max(0, uncovered - time());
 
+/** Where a motion has brought it by now. */
+const shift = (e: Element) => new DOMMatrix(getComputedStyle(e).transform);
+
 /** A copy that is only looked at. */
 const copy = (of: HTMLElement, kind: string) => {
   const c = of.cloneNode(true) as HTMLElement;
@@ -42,6 +45,11 @@ const SLANT = 460,
 export const sweep = () => {
   const main = document.querySelector<HTMLElement>("#root main");
   if (still() || !main) return;
+  const before = document.querySelector("[data-moving=sheet]");
+  const at = Number(before?.getAnimations()[0]?.currentTime ?? SWEEP);
+  // On its way already, and the new screen is still below it.
+  if (at < COVERED) return;
+  const start = before ? `translateX(${shift(before).e}px)` : "none";
   for (const e of document.querySelectorAll("[data-moving=sheet], [data-moving=screen]")) e.remove();
   // On the phone with the bar below it, down to the icons.
   const of = phone ? main.parentElement! : main;
@@ -70,6 +78,7 @@ export const sweep = () => {
     background: "var(--color-panel)",
     clipPath: `polygon(${LEAN}px 0, 100% 0, 100% 100%, 0 100%)`,
     pointerEvents: "none",
+    willChange: "transform",
   });
   document.body.append(old, sheet);
   inner.scrollTop = main.scrollTop;
@@ -78,7 +87,7 @@ export const sweep = () => {
   old.animate([{ opacity: 1 }, { opacity: 0 }], { duration: COVERED, easing: "steps(1, end)", fill: "forwards" });
   sheet.animate(
     [
-      { transform: "none", easing: "cubic-bezier(0.5, 0, 0.9, 0.6)" },
+      { transform: start, easing: "cubic-bezier(0.5, 0, 0.9, 0.6)" },
       { transform: covers, offset: (COVERED - 15) / SWEEP },
       { transform: covers, offset: (COVERED + 15) / SWEEP, easing: OUT },
       { transform: "none" },
@@ -125,10 +134,13 @@ export const Count = ({ id, children: text }: { id: string; children: string }) 
       from = was === null ? { n: 0, rest: to?.rest ?? "" } : (read(last.current) ?? read(was));
     if (!to || !from || sign(from.rest) !== sign(to.rest) || from.n === to.n) return setShown(null);
     cancelAnimationFrame(frame.current);
-    const start = time() + delay(),
+    const wait = delay(),
       long = was === null ? DRAW : CHANGE;
-    const step = () => {
-      const t = Math.min(Math.max((time() - start) / long, 0), 1);
+    // From its first frame on, as drawing a new screen takes a while.
+    let start: number | null = null;
+    const step = (first?: unknown) => {
+      if (first !== undefined) start ??= time() + wait;
+      const t = start === null ? 0 : Math.min(Math.max((time() - start) / long, 0), 1);
       const n = from.n + (to.n - from.n) * (1 - (1 - t) ** 3);
       const digits = { minimumFractionDigits: to.after, maximumFractionDigits: to.after };
       setShown(t < 1 ? text.replace(NUMBER, n.toLocaleString("en-US", digits)) : null);
@@ -144,15 +156,22 @@ export const Count = ({ id, children: text }: { id: string; children: string }) 
 /** A bar that grows to its part, in percent. */
 export const Grow = ({ id, part, className }: { id: string; part: number; className: string }) => {
   const bar = useRef<HTMLElement>(null);
+  const moving = useRef<Animation>(null);
   const width = `${part}%`;
   usePlay(id, width, (was) => {
     const e = bar.current!;
-    const [running] = e.getAnimations();
-    const from = running ? getComputedStyle(e).width : (was ?? "0%");
-    running?.cancel();
-    e.animate([{ width: from }, { width }], { duration: was === null ? DRAW : CHANGE, delay: delay(), easing: OUT, fill: "backwards" });
+    let from = parseFloat(was ?? "0");
+    if (moving.current?.playState === "running") from *= shift(e).a;
+    moving.current?.cancel();
+    if (!part) return;
+    moving.current = e.animate([{ transform: `scaleX(${from / part})` }, { transform: "none" }], {
+      duration: was === null ? DRAW : CHANGE,
+      delay: delay(),
+      easing: OUT,
+      fill: "backwards",
+    });
   });
-  return <i ref={bar} className={`block ${className}`} style={{ width }} />;
+  return <i ref={bar} className={`block origin-left ${className}`} style={{ width }} />;
 };
 
 /** Draws from left to right, for a graph. */
@@ -174,14 +193,19 @@ export const useDraw = (id: string, of: string): RefObject<SVGSVGElement | null>
 export const useSlide = <T,>(at: T, side: (was: T, now: T) => number) => {
   const box = useRef<HTMLDivElement>(null);
   const last = useRef(at);
+  const moving = useRef<Animation>(null);
   useLayoutEffect(() => {
     const was = last.current;
     last.current = at;
     if (was === at || still()) return;
-    const x = side(was, at) > 0 ? 36 : -36;
-    box.current!.animate(
+    const e = box.current!;
+    // The next one comes before this one is there: it doesn't start over.
+    const seen = moving.current?.playState === "running" ? Number(getComputedStyle(e).opacity) : 0;
+    moving.current?.cancel();
+    const x = (side(was, at) > 0 ? 36 : -36) * (1 - seen);
+    moving.current = e.animate(
       [
-        { transform: `translateX(${x}px)`, opacity: 0 },
+        { transform: `translateX(${x}px)`, opacity: seen },
         { transform: "none", opacity: 1 },
       ],
       { duration: 260, easing: OUT },
@@ -190,7 +214,13 @@ export const useSlide = <T,>(at: T, side: (was: T, now: T) => number) => {
   return box;
 };
 
-const thumbs = new WeakMap<Element, { left: number; width: number }>();
+type Lies = { left: number; width: number };
+const thumbs = new WeakMap<Element, { from: Lies; to: Lies; moving?: Animation }>();
+/** Where the last one is by now. */
+const reached = ({ from, to, moving }: { from: Lies; to: Lies; moving?: Animation }) => {
+  const part = moving?.effect?.getComputedTiming().progress ?? 1;
+  return { left: from.left + (to.left - from.left) * part, width: from.width + (to.width - from.width) * part };
+};
 /** Lies behind the chosen one of a group, and glides there from the last. */
 export const Thumb = ({ className }: { className: string }) => {
   const box = useRef<HTMLSpanElement>(null);
@@ -198,13 +228,22 @@ export const Thumb = ({ className }: { className: string }) => {
     const e = box.current!,
       group = e.closest("[role=group]")!;
     const { left, width } = e.getBoundingClientRect(),
-      was = thumbs.get(group);
-    thumbs.set(group, { left, width });
-    if (!was || still()) return;
-    const from = { transform: `translateX(${was.left - left}px)`, width: `${was.width}px` };
-    e.animate([from, { transform: "none", width: `${width}px` }], { duration: 240, easing: OUT });
+      last = thumbs.get(group),
+      to = { left, width },
+      from = last && !still() ? reached(last) : to;
+    const moving =
+      from === to
+        ? undefined
+        : e.animate(
+            [{ transform: `translateX(${from.left - left}px) scaleX(${from.width / width})` }, { transform: "translateX(0) scaleX(1)" }],
+            {
+              duration: 240,
+              easing: OUT,
+            },
+          );
+    thumbs.set(group, { from, to, moving });
   }, []);
-  return <span ref={box} aria-hidden className={`absolute inset-0 -z-10 ${className}`} />;
+  return <span ref={box} aria-hidden className={`absolute inset-0 -z-10 origin-left ${className}`} />;
 };
 
 /** A short jump, such as of an icon that is chosen. */
@@ -313,7 +352,9 @@ type MovingProps = {
   "aria-label"?: string;
 };
 type Place = { top: number; left: number; width: number; height: number };
-type Before = { width: number; all: Map<Element, Place> } | null;
+/** Its place, and how far it is from it. */
+type Seen = Place & { x: number; y: number };
+type Before = { width: number; all: Map<Element, Seen> } | null;
 const MOST = 6,
   LEAVE = 220;
 
@@ -323,11 +364,14 @@ export class Moving extends Component<MovingProps> {
   places(): Before {
     const box = this.box;
     if (!box || still()) return null;
-    const all = new Map<Element, Place>();
+    const all = new Map<Element, Seen>();
     for (const e of box.children) {
       if (!(e instanceof HTMLElement) || e.dataset.moving) continue;
       const own = e.offsetParent === box;
+      const { e: x, f: y } = e.getAnimations().length ? shift(e) : { e: 0, f: 0 };
       all.set(e, {
+        x,
+        y,
         top: e.offsetTop - (own ? 0 : box.offsetTop + box.clientTop),
         left: e.offsetLeft - (own ? 0 : box.offsetLeft + box.clientLeft),
         width: e.offsetWidth,
@@ -347,7 +391,7 @@ export class Moving extends Component<MovingProps> {
       const was = before.all.get(e);
       if (!was) added.push(e as HTMLElement);
       else if (was.top !== at.top || was.left !== at.left)
-        e.animate([{ transform: `translate(${was.left - at.left}px, ${was.top - at.top}px)` }, { transform: "none" }], {
+        e.animate([{ transform: `translate(${was.left - at.left + was.x}px, ${was.top - at.top + was.y}px)` }, { transform: "none" }], {
           duration: CHANGE,
           easing: OUT,
         });
@@ -375,7 +419,7 @@ export class Moving extends Component<MovingProps> {
       box.style.position = "relative";
       setTimeout(() => box.querySelector(":scope > [data-moving]") || (box.style.position = ""), LEAVE + 30);
     }
-    for (const [e, p] of left) {
+    for (const [e, { x: _, y: __, ...p }] of left) {
       const c = copy(e as HTMLElement, "row");
       Object.assign(c.style, { position: "absolute", margin: 0, pointerEvents: "none" });
       for (const [k, v] of Object.entries(p)) c.style.setProperty(k, `${v}px`);

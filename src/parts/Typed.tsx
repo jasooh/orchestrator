@@ -47,7 +47,7 @@ export const Typed = ({ text, name, empty, example = empty, save, className = "h
           e.currentTarget.blur();
         }
       }}
-      className={`w-full min-w-0 flex-1 bg-transparent font-semibold focus-visible:outline-0 ${className}`}
+      className={`w-full min-w-0 flex-1 drawn font-semibold focus-visible:outline-0 ${className}`}
     />
   );
 };

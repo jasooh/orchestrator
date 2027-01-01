@@ -15,12 +15,7 @@ const Padlock = ({ className }: { className: string }) => (
   </svg>
 );
 export const LockButton = ({ press }: { press: () => void }) => (
-  <button
-    type="button"
-    aria-label="Lock"
-    onClick={press}
-    className="flex size-10 items-center phone:size-11 justify-center rounded hover:bg-row"
-  >
+  <button type="button" aria-label="Lock" onClick={press} className="flex size-10 items-center phone:size-11 justify-center rounded wipe">
     <Padlock className="size-5" />
   </button>
 );

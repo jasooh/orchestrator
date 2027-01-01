@@ -178,6 +178,8 @@ All of it is in `src/motion.tsx`, and the windows and the parts of a screen in `
 - graphs, bars and figures play once after the app is opened, and then only when they change.
 - figures from Money are forgotten when it locks, so one that changed meanwhile doesn't count.
 - a system that asks for less motion gets none at all.
+- what is interrupted goes on from where it is: a second press during the sweep, the tabs, the months and the lists never jump back.
+- all that a mouse can press answers it, which a test checks on every screen. Buttons fill up behind a diagonal (`wipe`), names get a line (`under`), lines to type in are underlined (`drawn`) and icons move (`moves`). A finger leaves none of it behind.
 - what closes keeps what it said and takes nothing more, so Enter pressed twice saves once.
 
 ## Small faults left
