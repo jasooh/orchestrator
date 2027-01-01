@@ -41,8 +41,10 @@ android {
         getByName("release") {
             // It never goes to a store. Each computer signs with its own key.
             signingConfig = signingConfigs.getByName("debug")
+            // Nothing is taken out to make it smaller. Libraries look some of their
+            // classes up by name, and only this build would lack them.
             optimization {
-               enable = true
+               enable = false
             }
             proguardFiles(
                 *fileTree(".") {

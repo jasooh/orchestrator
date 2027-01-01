@@ -66,9 +66,12 @@ Each with why, and what it costs if it is wrong.
 - alerts about changes wait until the quiet hours end.
 - a finger opens Money only after the PIN was typed on that phone, and again after the PIN changes.
 - the phone trusts Mozilla's list of certificates instead of Android's — Android's can't be asked while the app is closed — cost: the list only changes with a new build.
+- nothing is taken out of the phone app to make it smaller — libraries look some of their classes up by name. Without them the app closed at its start and the scanner couldn't have worked, and only in the finished build, not in the one for developing — cost: about 14 MB.
 - portrait only, Android 9 or later.
 
 Tried on a simulated phone (Android 14): joining, changes both ways, the PIN, the back button, an alert with the app closed, the alarm after a restart, and a change from the laptop while the app is closed. It could make no pictures, so how it looks was checked in a browser of the same size. Not tried: the camera, a finger, the keyboard, a real phone's battery saving, and how fast it is. `docs/phone-check.md` covers those.
+
+The finished builds were started too, not only the ones for developing: on the simulated phone the start, the scanner's camera, an alert with the app closed, and Money after a restart; on a Linux desktop the set-up, Today, and Money with a PIN after a restart. Before a phone app is handed out, its finished build has to be started once.
 
 ## Money, after the review
 
