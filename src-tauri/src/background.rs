@@ -40,7 +40,8 @@ fn is_over(saved: &Saved, today: NaiveDate) -> bool {
     for e in saved.entries.iter().filter(|e| !e.gone && !e.done) {
         let days = e.days();
         let asked = |n: &Need| !n.later && !n.old && n.noted.is_empty();
-        if days.iter().any(|m| m.when.day >= today) || (e.test && days.is_empty() && e.need.as_ref().is_some_and(asked)) {
+        if days.iter().any(|m| m.when.day >= today) || (e.test && days.is_empty() && e.need.as_ref().is_some_and(asked))
+        {
             return false;
         }
         finals |= e.is_exam() && days.iter().any(|m| m.when.day > last);

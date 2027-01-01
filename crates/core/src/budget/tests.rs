@@ -92,6 +92,9 @@ fn on(db: &Connection, day: &str) -> View {
 }
 /// Types what is in an account, or owed on it, on some day.
 fn typed(db: &Connection, day: &str, name: &str, cents: Cents) {
+    typed_at(db, d(day), name, cents, noon(d(day)));
+}
+fn typed_at(db: &Connection, day: NaiveDate, name: &str, cents: Cents, at: DateTime<Utc>) {
     let a = all::<Account>(db)
         .unwrap()
         .into_iter()
@@ -106,7 +109,7 @@ fn typed(db: &Connection, day: &str, name: &str, cents: Cents) {
         minimum: a.minimum,
         due: a.due,
     };
-    act(db, again, d(day), noon(d(day))).unwrap();
+    act(db, again, day, at).unwrap();
 }
 fn spend(db: &Connection, cents: Cents, category: &str, day: &str, account: Option<i64>) {
     let (name, category) = ("".into(), category.into());
@@ -298,6 +301,9 @@ fn working() -> Connection {
     let db = student();
     plan(&db, "1275", |p| (p.pay, p.pay_sure) = (125_000, true));
     plan(&db, "1279", |p| p.tuition = 280_000);
+    for name in ["RBC", "CIBC"] {
+        tick(&db, "05-16", name);
+    }
     for (name, cents) in [
         ("Chequing", 30_000),
         ("Savings", 220_000),
@@ -1532,6 +1538,325 @@ fn something_that_was_given_back_was_not_spent() {
     assert_eq!(get(900_000, "Food"), (0, None));
 }
 
+// ---- What a typed balance says ----
+
+/// What the planner has for an account, as it would be typed.
+fn has(db: &Connection, day: &str, name: &str) -> Cents {
+    let v = on(db, day);
+    let a = v.accounts.iter().find(|a| a.name == name).unwrap();
+    if matches!(a.kind, Kind::Card | Kind::Loan) {
+        -a.balance
+    } else {
+        a.balance
+    }
+}
+/// Types a balance that is so much more than that, or less.
+fn off_by(db: &Connection, day: &str, name: &str, cents: Cents) {
+    typed(db, day, name, has(db, day, name) + cents);
+}
+/// The payday of February 12 is dealt with, and the phone.
+fn paid_up(db: &Connection) {
+    for name in ["Pay", "To savings", "Extra on RBC", "Phone"] {
+        tick(db, "02-12", name);
+    }
+}
+fn late(v: &View) -> Vec<&str> {
+    let late = v.coming.iter().filter(|c| c.late);
+    late.map(|c| c.name.as_str()).collect()
+}
+
+#[test]
+fn a_minimum_that_was_not_paid_stays_whatever_is_typed() {
+    let db = worker();
+    paid_up(&db);
+    tick(&db, "02-26", "Pay");
+    // They were due on March 2 and 3.
+    let before = on(&db, "03-05");
+    assert_eq!(late(&before), ["RBC", "CIBC"]);
+    for name in ["Chequing", "RBC", "CIBC"] {
+        off_by(&db, "03-05", name, 0);
+        let v = on(&db, "03-05");
+        assert_eq!((v.left, late(&v)), (before.left, vec!["RBC", "CIBC"]), "{name}");
+    }
+    let books = Books::read(&db).unwrap();
+    let all = books.on_calendar(d("03-02"), d("03-03"), d("03-05"));
+    assert_eq!(all.iter().map(|x| x.2).collect::<Vec<_>>(), [false, false]);
+    let said = books.to_say(d("03-05"));
+    assert_eq!(said.iter().filter(|s| s.1 == Say::Card && s.0 < d("03-05")).count(), 2);
+}
+
+/// Ticked after a balance was typed that has it already.
+#[test]
+fn what_is_ticked_late_is_not_paid_twice() {
+    let db = worker();
+    paid_up(&db);
+    for name in ["Pay", "To savings", "Extra on RBC"] {
+        tick(&db, "02-26", name);
+    }
+    let before = on(&db, "03-07");
+    let (there, owed) = (before.chequing, [has(&db, "03-07", "RBC"), has(&db, "03-07", "CIBC")]);
+    // Both were paid, and interest was charged on one. There was a coffee too.
+    off_by(&db, "03-07", "Chequing", -30_000 - 600);
+    off_by(&db, "03-07", "RBC", -17_000);
+    off_by(&db, "03-07", "CIBC", -13_000 + 11_500);
+    assert_eq!(late(&on(&db, "03-07")), ["RBC", "CIBC"]);
+    for name in ["RBC", "CIBC"] {
+        tick(&db, "03-08", name);
+    }
+    let v = on(&db, "03-08");
+    assert_eq!((v.left, late(&v)), (before.left - 600, vec![]));
+    assert_eq!(v.chequing, there - 30_600);
+    let now = [has(&db, "03-08", "RBC"), has(&db, "03-08", "CIBC")];
+    assert_eq!(now, [owed[0] - 17_000, owed[1] - 13_000 + 11_500]);
+    // One that is paid after it is paid after it.
+    let db = worker();
+    paid_up(&db);
+    tick(&db, "02-26", "Pay");
+    off_by(&db, "03-07", "Chequing", -2000);
+    let there = on(&db, "03-08").chequing;
+    assert_eq!(tick(&db, "03-08", "RBC").chequing, there - 17_000);
+}
+
+/// The same for what a payday is for, and for something that was bought.
+#[test]
+fn what_was_done_before_a_balance_is_in_it() {
+    let db = worker();
+    tick(&db, "02-12", "Pay");
+    let before = on(&db, "02-14");
+    off_by(&db, "02-14", "Chequing", -96_500 - 23_000 - 3000);
+    // What was kept for later is gone too.
+    let later = 5447;
+    assert!(before.set.contains(&("For later".into(), later)));
+    assert_eq!(on(&db, "02-14").left, before.left + later - 122_500);
+    let there = on(&db, "02-14").chequing;
+    tick(&db, "02-14", "To savings");
+    tick(&db, "02-15", "Extra on RBC");
+    spend(&db, 3000, "Dates", "02-13", None);
+    let v = on(&db, "02-15");
+    assert_eq!((v.chequing, v.left), (there, before.left - 3000));
+    assert_eq!((v.savings, v.debt.now), (196_500, 1_600_000 - 23_000));
+    // What is bought now isn't.
+    spend(&db, 3000, "Dates", "02-15", None);
+    assert_eq!(on(&db, "02-15").chequing, there - 3000);
+}
+
+/// It was paid on Monday, and the savings were typed on Wednesday.
+#[test]
+fn tuition_is_not_paid_twice_either() {
+    for (name, left) in [("Savings", 0), ("Chequing", 480_000)] {
+        let db = worker();
+        typed(&db, TODAY, "Savings", 700_000);
+        plan(&db, "1275", |p| {
+            (p.doing, p.tuition, p.tuition_due) = (Doing::Study, 480_000, Some(d("02-08")))
+        });
+        if name == "Chequing" {
+            typed(&db, TODAY, "Chequing", 500_000);
+        }
+        let other = if name == "Savings" { "Chequing" } else { "Savings" };
+        // What has to come from savings, without what goes there.
+        let net = |day| {
+            let v = on(&db, day);
+            row(&v, "From savings").unwrap_or_default() - row(&v, "To savings").unwrap_or_default()
+        };
+        let before = net("02-11");
+        let (there, others) = (has(&db, "02-10", name), has(&db, "02-10", other));
+        off_by(&db, "02-10", name, -480_000);
+        tick(&db, "02-11", "Tuition");
+        assert_eq!(has(&db, "02-11", name), there - 480_000, "{name}");
+        assert_eq!(has(&db, "02-11", other), others, "{name}");
+        assert!(
+            (net("02-11") - before - left).abs() < 100,
+            "{name} {before} {}",
+            net("02-11")
+        );
+    }
+}
+
+/// Nobody knows what was paid on a card before it was added.
+#[test]
+fn nothing_is_asked_about_the_time_before_a_card() {
+    let db = worker();
+    paid_up(&db);
+    for day in ["02-14", "02-21"] {
+        off_by(&db, day, "Chequing", 0);
+        off_by(&db, day, "RBC", 2000);
+    }
+    assert_eq!(late(&on(&db, "02-21")), Vec::<&str>::new());
+}
+
+/// However the money was spent, and whatever is still to do.
+#[test]
+fn a_balance_that_is_right_changes_nothing() {
+    for (work, done) in [(None, 1), (None, 3), (Some(80_000), 2), (Some(80_000), 3)] {
+        let db = worker();
+        let study = Some(30_000);
+        go(&db, Act::Payments { work, study });
+        for name in ["Pay", "To savings", "Extra on RBC"].into_iter().take(done) {
+            tick(&db, "02-12", name);
+        }
+        tick(&db, "02-12", "Phone");
+        let left = on(&db, "02-13").left;
+        spend(&db, 8000, "Food", "02-13", Some(id(&db, "RBC")));
+        spend(&db, 6000, "Food", "02-13", None);
+        assert_eq!(on(&db, "02-13").left, left - 14_000);
+        for day in ["02-14", "02-21"] {
+            let before = on(&db, day);
+            assert!(before.set.contains(&("On cards".into(), 8000)));
+            for name in ["Chequing", "Savings", "RBC", "CIBC"] {
+                off_by(&db, day, name, 0);
+                let v = on(&db, day);
+                assert_eq!(
+                    (v.left, &v.set),
+                    (before.left, &before.set),
+                    "{work:?} {done} {day} {name}"
+                );
+                assert_eq!(listed(&v), listed(&before));
+            }
+        }
+    }
+}
+
+/// What is missing was spent, also if nobody wrote it down.
+#[test]
+fn a_balance_with_less_was_spent_from() {
+    for done in [1, 3] {
+        let db = worker();
+        for name in ["Pay", "To savings", "Extra on RBC"].into_iter().take(done) {
+            tick(&db, "02-12", name);
+        }
+        let before = on(&db, "02-19");
+        off_by(&db, "02-19", "Chequing", -5000);
+        let v = on(&db, "02-19");
+        assert_eq!((v.left, listed(&v)), (before.left - 5000, listed(&before)), "{done}");
+    }
+}
+
+#[test]
+fn a_balance_has_the_pay_that_came_early() {
+    let db = worker();
+    paid_up(&db);
+    // Friday the 26th is a payday, and it comes on Thursday.
+    off_by(&db, "02-25", "Chequing", 170_000);
+    let v = on(&db, "02-25");
+    let there = v.chequing;
+    assert_eq!((v.until, listed(&v)[0].0), (d("03-12"), "To savings"));
+    for day in ["02-26", "02-27"] {
+        let v2 = on(&db, day);
+        assert_eq!((v2.chequing, v2.left, v2.until), (there, v.left, v.until), "{day}");
+        assert!(!v2.coming.iter().any(|c| c.name == "Pay" && c.day < d("03-12")));
+    }
+    // On the Sunday before it was something else, and so is half of that.
+    for (day, cents) in [("02-21", 170_000), ("02-25", 80_000), ("02-25", 400_000)] {
+        let db = worker();
+        paid_up(&db);
+        off_by(&db, day, "Chequing", cents);
+        let pay = on(&db, "02-26").coming.into_iter().find(|c| c.name == "Pay").unwrap();
+        assert_eq!((pay.day, pay.what.as_deref()), (d("02-26"), Some(PAY)), "{day} {cents}");
+    }
+}
+
+/// It can be ticked off on those days too.
+#[test]
+fn pay_has_a_box_some_days_before() {
+    let db = worker();
+    paid_up(&db);
+    let pay = |day: &str| on(&db, day).coming.into_iter().find(|c| c.name == "Pay").unwrap();
+    assert_eq!((pay("02-20").what, pay("02-21").what.as_deref()), (None, Some(PAY)));
+    let v = tick(&db, "02-25", "Pay");
+    assert_eq!((v.until, v.coming.last().unwrap().day), (d("03-12"), d("03-12")));
+}
+
+#[test]
+fn a_balance_without_the_pay_does_not_hide_that_it_is_late() {
+    let db = worker();
+    paid_up(&db);
+    spend(&db, 75_000, "Other", "02-20", None);
+    let before = on(&db, "02-28");
+    assert_eq!(late(&before), ["Pay"]);
+    off_by(&db, "02-28", "Chequing", 0);
+    let v = on(&db, "02-28");
+    assert_eq!((v.left, late(&v)), (before.left, vec!["Pay"]));
+    // It comes on March 4.
+    let there = v.chequing;
+    assert_eq!(tick(&db, "03-04", "Pay").chequing, there + 170_000);
+    // The one after that is late too. That doesn't take back the first.
+    for (day, more) in [("03-05", -165_000), ("03-14", -2000)] {
+        off_by(&db, day, "Chequing", more);
+    }
+    let waits: Vec<_> = on(&db, "03-14")
+        .coming
+        .into_iter()
+        .filter(|c| c.name == "Pay" && c.late)
+        .collect();
+    assert_eq!((waits.len(), waits[0].day), (1, d("03-12")));
+    // A balance that has it says so, also if nobody ticks.
+    let db = worker();
+    paid_up(&db);
+    off_by(&db, "03-07", "Chequing", 170_000 - 9000);
+    off_by(&db, "03-10", "Chequing", -230_000);
+    assert_eq!(late(&on(&db, "03-10")), ["RBC", "CIBC"]);
+}
+
+// ---- Too much was spent ----
+
+#[test]
+fn savings_are_offered_if_chequing_can_not_pay_its_bills() {
+    let db = worker();
+    paid_up(&db);
+    let before = on(&db, "02-15");
+    // $54.47 of it is for later, so there is nothing to worry about yet.
+    spend(&db, before.left + 3000, "Other", "02-15", None);
+    let v = on(&db, "02-15");
+    assert_eq!((v.left, row(&v, "From savings")), (0, None));
+    assert_eq!(v.set, [("For later".into(), 2447)]);
+    spend(&db, 7050, "Other", "02-15", None);
+    let v = on(&db, "02-15");
+    // It isn't counted before it is done.
+    assert_eq!((v.left, row(&v, "From savings")), (2447 - 7050, Some(4700)));
+    assert_eq!(v.set, []);
+    off_by(&db, "02-16", "Chequing", 0);
+    assert_eq!(row(&on(&db, "02-16"), "From savings"), Some(4700));
+    let done = tick(&db, "02-16", "From savings");
+    assert_eq!((done.left, row(&done, "From savings")), (0, None));
+    assert!(done.chequing >= done.due);
+    // No more than there is, and what is for a goal isn't.
+    let db = worker();
+    let text = "Laptop $990 by Dec 1".into();
+    go(&db, Act::Goal { id: None, text });
+    let goal = all::<Goal>(&db).unwrap()[0].id;
+    paid_up(&db);
+    go(&db, Act::Saved(goal, has(&db, "02-12", "Savings") - 4000));
+    spend(&db, on(&db, "02-15").chequing + 15_000, "Other", "02-15", None);
+    assert_eq!(row(&on(&db, "02-15"), "From savings"), Some(4000));
+}
+
+// ---- The last terms ----
+
+#[test]
+fn the_last_term_is_a_study_term() {
+    let db = worker();
+    plan(&db, "1275", |p| {
+        (p.doing, p.tuition, p.osap, p.osap_sure) = (Doing::Study, 480_000, 200_000, true)
+    });
+    let doing = |db: &Connection| -> Vec<Doing> { view(db).terms.iter().map(|t| t.plan.doing).collect() };
+    let (w, s) = (Doing::Work, Doing::Study);
+    assert_eq!(doing(&db), [w, s, w, s, w]);
+    let one = view(&db).next_study.unwrap();
+    // Nobody graduates from a job, and after that there is only work.
+    go(&db, Act::Graduation(Some(1279)));
+    assert_eq!(doing(&db), [w, s, s, w, w]);
+    let both = view(&db).next_study.unwrap();
+    assert_eq!(
+        (one.name.as_str(), both.name.as_str()),
+        ("Spring 2027", "Spring 2027 and Fall 2027")
+    );
+    assert!(both.total > one.total + 280_000, "{} {}", both.total, one.total);
+    assert!(both.each > one.each);
+    // Unless it is typed that it is one.
+    plan(&db, "1279", |p| p.doing = Doing::Work);
+    assert_eq!(doing(&db), [w, s, w, w, w]);
+}
+
 /// Any planner, on any day: doing what the list says changes where money is,
 /// never what is left to spend, and it isn't listed again.
 #[test]
@@ -1633,7 +1958,9 @@ fn a_round(round: u64) -> Vec<String> {
                 _ => 0,
             };
             let more = after.left - before.left;
-            if what != PAY && !too_much && (more > 300 + let_go || (more < -300 && !early)) {
+            // Savings that are only offered make up for what is missing.
+            let offer = what == USE && before.left < 0 && (before.left..200).contains(&after.left);
+            if what != PAY && !too_much && !offer && (more > 300 + let_go || (more < -300 && !early)) {
                 wrong.push(format!(
                     "{round} {day} {done:?}: left {} -> {}\n   {:?}\n   {:?}\n   {:?}",
                     before.left, after.left, before.set, after.set, before.terms[0].plan
@@ -1643,6 +1970,25 @@ fn a_round(round: u64) -> Vec<String> {
                 wrong.push(format!("{round} {day} {done:?}: listed again"));
             }
             before = after;
+        }
+        // Typing what there is changes nothing either. Only a bill that nobody
+        // ticked is taken as paid by then.
+        let bill = |c: &Coming| c.what.as_ref().is_some_and(|w| w.starts_with("bill")) && c.day < day;
+        if !before.coming.iter().any(bill) {
+            for a in all::<Account>(&db).unwrap() {
+                let at = noon(day) + chrono::TimeDelta::hours(1);
+                typed_at(&db, day, &a.name, has(&db, &text, &a.name), at);
+            }
+            let after = on(&db, &text);
+            if (after.left, listed(&after)) != (before.left, listed(&before)) {
+                wrong.push(format!(
+                    "{round} {day} typed: left {} -> {}\n   {:?}\n   {:?}",
+                    before.left,
+                    after.left,
+                    listed(&before),
+                    listed(&after)
+                ));
+            }
         }
         day = day + Days::new(3 + any(20) as u64);
     }

@@ -37,6 +37,8 @@ pub(super) struct Due {
     pub day: NaiveDate,
     pub cents: Cents,
     pub paid: bool,
+    /// Nobody said so, but a bill takes itself.
+    pub taken: bool,
     pub pays: Pays,
 }
 
@@ -82,6 +84,7 @@ impl Books {
                     day,
                     cents: r.cents.unwrap_or_default(),
                     paid: false,
+                    taken: false,
                     pays: Pays::Bill,
                 });
             }
@@ -94,6 +97,7 @@ impl Books {
                     day,
                     cents,
                     paid: false,
+                    taken: false,
                     pays: Pays::Rent,
                 });
             }
@@ -106,6 +110,7 @@ impl Books {
                     day,
                     cents: a.minimum,
                     paid: false,
+                    taken: false,
                     pays: Pays::Card(a.id),
                 });
             }
@@ -119,20 +124,27 @@ impl Books {
     pub(super) fn dues(&self, from: NaiveDate, to: NaiveDate) -> Vec<Due> {
         let of = |p: &TermPlan| Some((Term::from_code(&p.id.to_string())?, rent(p)));
         let mut all = self.schedule(from, to, self.terms.iter().filter_map(of));
-        let typed = chequing(&self.accounts).map(|a| a.on);
+        let account = chequing(&self.accounts);
         for d in &mut all {
-            // A balance that was typed later has it already.
-            d.paid = self.ticked(&d.what, d.day) || typed.is_some_and(|on| d.day < on);
+            // Nobody knows what was done before the first balance was typed.
+            let known = d.pays == Pays::Bill || account.is_none_or(|a| d.day >= a.first().on);
+            d.paid = self.ticked(&d.what, d.day) || !known;
         }
         for a in self.accounts.iter().filter(|a| a.kind == Kind::Card) {
             let (sent, owed) = (self.paid_on(a), (-self.balance(a)).max(0));
             for d in all.iter_mut().filter(|d| d.pays == Pays::Card(a.id)) {
                 let there = sent.least.get(&d.day).copied().unwrap_or_default();
-                d.paid = self.ticked(&d.what, d.day) || d.day < a.on || as_planned(there, d.cents);
+                d.paid = self.ticked(&d.what, d.day) || d.day < a.first().on || as_planned(there, d.cents);
                 d.cents = (d.cents - there).min(owed);
             }
         }
         self.look_up(&mut all, from, to);
+        // A balance that was typed later doesn't have a bill any more. Anything
+        // else has to be done by somebody.
+        for d in all.iter_mut().filter(|d| !d.paid && d.pays == Pays::Bill) {
+            d.taken = account.is_some_and(|a| d.day < a.on);
+            d.paid = d.taken;
+        }
         all.retain(|d| d.paid || d.cents > 0 || d.pays == Pays::Bill);
         all
     }
@@ -190,7 +202,7 @@ impl Books {
                 Some((what, _)) if what.starts_with(EXTRA) => vec![],
                 _ => {
                     let days = months_from(e.day - Months::new(1)).map(|m| in_month(m, a.due));
-                    let open = |d: &NaiveDate| (*d - e.day).num_days() >= -(LATE as i64) && *d >= a.on;
+                    let open = |d: &NaiveDate| (*d - e.day).num_days() >= -(LATE as i64) && *d >= a.first().on;
                     days.take(4)
                         .filter(|d| (*d - e.day).num_days() <= EARLY && open(d))
                         .collect()
@@ -213,6 +225,20 @@ impl Books {
 
 // ---- Paydays ----
 
+/// The day that a pay came, and the day that a balance which shows it was typed
+/// on, if nobody wrote it down.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Came {
+    pub day: NaiveDate,
+    pub by: Option<NaiveDate>,
+}
+
+impl Came {
+    pub fn on(day: NaiveDate) -> Came {
+        Came { day, by: None }
+    }
+}
+
 /// The time that has begun, and each payday after it.
 pub(super) struct Slots {
     pub all: Vec<Slot>,
@@ -225,6 +251,8 @@ pub(super) struct Slots {
     /// Pay that should be there by now, and isn't. It is planned as if it came
     /// today, in one.
     pub waits: Vec<(NaiveDate, Cents)>,
+    /// The balances that show a pay which nobody wrote down, and how much.
+    pub shown: Vec<(NaiveDate, Cents)>,
 }
 
 impl Books {
@@ -276,9 +304,9 @@ impl Books {
     }
 
     /// The day that its pay came in.
-    fn came(&self, s: &Slot) -> Option<NaiveDate> {
+    fn came(&self, s: &Slot) -> Option<Came> {
         let Some(a) = chequing(&self.accounts) else {
-            return Some(s.day);
+            return Some(Came::on(s.day));
         };
         let ticked = |e: &&Entry| e.pays.as_ref().is_some_and(|p| p.0 == PAY && p.1 == s.day);
         let other =
@@ -288,7 +316,11 @@ impl Books {
             near && e.cents * 2 >= s.sure && !other(e) && belongs(e, a, &self.accounts)
         };
         let ticked = self.entries.iter().find(ticked);
-        ticked.or_else(|| self.entries.iter().find(is_it)).map(|e| e.day)
+        let written = ticked.or_else(|| self.entries.iter().find(is_it));
+        match written {
+            Some(e) => Some(Came::on(e.day)),
+            None => self.shown(s).filter(|_| self.payday_known()),
+        }
     }
 
     pub(super) fn slots(&self, today: NaiveDate, plans: &[Planned]) -> Slots {
@@ -329,12 +361,9 @@ impl Books {
             worked = works;
         }
 
-        let account = chequing(&self.accounts);
         let there = |s: &Slot| {
             let old = (today - s.day).num_days() > LATE as i64;
-            // A balance that was typed later has it, or on that day, if it is enough.
-            let typed = account.is_none_or(|a| a.on > s.day || (a.on == s.day && a.balance >= s.sure));
-            s.sure == 0 || old || typed || !self.payday_known() || self.came(s).is_some()
+            s.sure == 0 || old || !self.payday_known() || self.came(s).is_some()
         };
         let mut begun = days.partition_point(|s| s.day <= today);
         let early = |s: &Slot| s.sure > 0 && (s.day - today).num_days() <= NEAR && self.came(s).is_some();
@@ -355,7 +384,7 @@ impl Books {
             );
         }
 
-        let since = account.map_or(today, |a| a.on);
+        let since = chequing(&self.accounts).map_or(today, |a| a.first().on);
         let first = match (days.last(), all.first()) {
             (Some(last), _) => last.clone(),
             // As the next one is, but without its pay.
@@ -366,6 +395,8 @@ impl Books {
             },
             (None, None) => unreachable!("there is always a next one"),
         };
+        let shown = days.iter().filter(|s| s.sure > 0);
+        let shown = shown.filter_map(|s| Some((self.came(s)?.by?, s.sure))).collect();
         let month = first.day - Days::new(LATE);
         let ago = days.windows(2).filter(|w| w[0].day >= month.max(since));
         let before = ago.map(|w| (w[0].day, w[1].day, w[0].sure > 0)).collect();
@@ -380,20 +411,26 @@ impl Books {
         let mut dues = self.unpaid(today, near);
         let rents = plans.iter().map(|p| (p.term, rent(&p.plan)));
         dues.extend(self.schedule(near + Days::new(1), plans[plans.len() - 1].term.last(), rents));
+        // Who waits for a pay can't count on it for the bills of the next days.
+        let first = match all.get(1).filter(|_| !waits.is_empty()) {
+            Some(next) => next.until.min(today + Days::new(NEAR as u64 + 1)),
+            None => all[0].until,
+        };
         let mut n = 0;
         for due in dues {
-            while n + 1 < all.len() && due.day >= all[n].until {
+            while n + 1 < all.len() && due.day >= if n == 0 { first } else { all[n].until } {
                 n += 1;
             }
             all[n].dues.push(due);
         }
         let came = days.last().filter(|s| s.sure > 0).and_then(|s| self.came(s));
         Slots {
-            came: came.map_or(all[0].day, |d| d.min(all[0].day)),
+            came: came.map_or(all[0].day, |c| c.day.min(all[0].day)),
             all,
             paid: !days.is_empty(),
             before,
             waits: waits.into_iter().map(|s| (s.day, s.sure)).collect(),
+            shown,
         }
     }
 }
@@ -518,7 +555,7 @@ impl Books {
     /// Owed on a card when a day began.
     fn owed_at(&self, a: &Account, day: NaiveDate) -> Cents {
         let since = self.entries.iter();
-        let since = since.filter(|e| e.day >= day && counts(e, a, &self.accounts));
+        let since = since.filter(|e| e.day >= day && known(e, a, &self.accounts));
         (since.map(|e| e.cents).sum::<Cents>() - self.balance(a)).max(0)
     }
 
@@ -548,7 +585,7 @@ impl Books {
     pub(super) fn now(&self, today: NaiveDate, slots: &Slots, tuition: &Tuition, way: Way) -> Now {
         let slot = &slots.all[0];
         let payday = slots.came.min(today);
-        let since = chequing(&self.accounts).map_or(payday, |a| a.on.max(payday));
+        let since = chequing(&self.accounts).map_or(payday, |a| a.first().on.max(payday));
         let (saved, missing) = self.savings();
         let total = self.total(Kind::Chequing);
         let chosen = if slot.works { way.pace.work } else { way.pace.study }.is_some();
@@ -558,7 +595,8 @@ impl Books {
         let tomorrow = today + Days::new(1);
         let mut bought = self.bought(if by_itself { since } else { payday }, tomorrow);
         let end = NaiveDate::MAX;
-        let moved = self.moved(since, end, counts);
+        let mut moved = self.moved(since, end, known);
+        moved.spent += self.gone(since, &slots.shown);
         let sent: Vec<(&Account, PaidOn)> = self
             .accounts
             .iter()
@@ -716,15 +754,16 @@ impl Books {
                 cards.owe(*id, *cents);
             }
         }
-        // Savings could help out if there is too little here, but nobody said so.
-        let later = (step.later + kept).max(0);
         let on_cards = (bought.iter().map(|b| b.1).sum::<Cents>() - in_due - over.max(0)).max(0);
+        // Nothing is kept for later that isn't there.
+        let there = total - due - missing - on_cards - todo.iter().map(|t| t.2).sum::<Cents>();
+        let later = (step.later + kept).clamp(0, there.max(0));
         for (name, cents) in [("On cards", on_cards), ("For later", later), ("Goals", missing)] {
             if cents != 0 {
                 todo.push((None, name.into(), cents));
             }
         }
-        let left = total - due - todo.iter().map(|t| t.2).sum::<Cents>();
+        let left = there - later;
         // Nobody moves cents.
         let rows = todo
             .iter()
@@ -736,7 +775,28 @@ impl Books {
                 cents: -t.2,
                 late: false,
             });
-        let rows = rows.collect();
+        let mut rows: Vec<Coming> = rows.collect();
+        // Chequing can't pay what is due, even if nothing else is done. Savings
+        // can, but it isn't counted on before it is moved.
+        let (mut out, mut back) = (0, 0);
+        for c in &rows {
+            *if c.cents < 0 { &mut out } else { &mut back } += c.cents.abs();
+        }
+        if self.saves() && total + back < due {
+            let most = (saved - moved.fees).max(0) / 100 * 100 - back;
+            let cents = dollars_up(-left - out).min(most);
+            match rows.iter_mut().find(|c| c.cents > 0) {
+                _ if cents <= 0 => {}
+                Some(c) => c.cents += cents,
+                None => rows.push(Coming {
+                    what: Some(USE.into()),
+                    name: "From savings".into(),
+                    day: slot.day,
+                    cents,
+                    late: false,
+                }),
+            }
+        }
         let aside = todo.into_iter().map(|t| (t.1, t.2)).collect();
 
         // How it goes on from here.

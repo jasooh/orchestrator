@@ -12,8 +12,10 @@ use crate::term::Term;
 
 mod ahead;
 mod paydays;
+mod typed;
 use ahead::{least, part_of, paydays_before, Ahead, Cards, Pace, Tuition, Walk, Way};
 use paydays::{before, following, Now, Pays, Slots};
+pub use typed::Since;
 
 /// How many terms are shown, with this one.
 const TERMS: usize = 5;
@@ -419,8 +421,8 @@ impl Books {
     }
 
     /// Each term from this one on. Those that weren't planned are guessed: work
-    /// after study, and what the last such term cost. After graduation it is all
-    /// work.
+    /// after study, and what the last such term cost. The last one before
+    /// graduation is a study term, and after it there is only work.
     fn plans(&self, today: NaiveDate, count: usize) -> Vec<Planned> {
         let mut term = Term::at(noon(today));
         let mut last = self.typed(before(term)).map(|p| p.doing);
@@ -429,9 +431,10 @@ impl Books {
             let id: i64 = term.code().parse().expect("a number");
             let there = self.typed(term);
             let plan = there.cloned().unwrap_or_else(|| {
-                let doing = match last {
-                    _ if self.basics.graduation.is_some_and(|g| id > g) => Doing::Work,
-                    Some(Doing::Study) => Doing::Work,
+                let doing = match (last, self.basics.graduation) {
+                    (_, Some(g)) if id > g => Doing::Work,
+                    (_, Some(g)) if id == g => Doing::Study,
+                    (Some(Doing::Study), _) => Doing::Work,
                     _ => Doing::Study,
                 };
                 let mut new = unplanned(term, doing);
@@ -586,10 +589,13 @@ impl Books {
         // What comes from savings is known of the very next one only.
         let there = p.slots.waits.is_empty();
         let from_savings = if there { each.from_savings } else { 0 };
-        for (name, cents) in [("Pay", next.sure), ("From savings", from_savings)] {
+        // Pay can come before a weekend or a holiday.
+        let soon = there && (payday - today).num_days() <= NEAR;
+        let pay = soon.then(|| PAY.to_owned());
+        for (what, name, cents) in [(pay, "Pay", next.sure), (None, "From savings", from_savings)] {
             if cents > 0 {
                 coming.push(Coming {
-                    what: None,
+                    what,
                     name: name.into(),
                     day: payday,
                     cents,

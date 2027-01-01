@@ -11,7 +11,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::budget::Books;
+use crate::budget::{Books, Since};
 use crate::statement::{self, Bank, Row};
 use crate::term::Term;
 use crate::{changes, lines, store};
@@ -28,6 +28,8 @@ pub type Cents = i64;
 
 /// How many days before it is due something can be paid.
 pub(crate) const EARLY: i64 = 21;
+/// For so many days it is kept what was typed.
+const KEPT: u64 = 60;
 /// How many days a bank can be off.
 pub(crate) const NEAR: i64 = 5;
 
@@ -40,6 +42,22 @@ pub enum Kind {
     Loan,
 }
 
+/// A balance that was typed.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Typed {
+    /// Everything of that day is in it already.
+    pub on: NaiveDate,
+    pub set: DateTime<Utc>,
+    pub balance: Cents,
+}
+
+impl Typed {
+    /// Whether something came after it.
+    pub(crate) fn is_before(&self, e: &Entry) -> bool {
+        e.logged.map_or(e.day > self.on, |at| at >= self.set)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Account {
     pub id: i64,
@@ -49,6 +67,11 @@ pub struct Account {
     pub balance: Cents,
     pub on: NaiveDate,
     pub set: DateTime<Utc>,
+    /// What was typed on other days before that: the first, and those of the
+    /// last weeks. What is different from what was written down since then says
+    /// what nobody wrote down.
+    #[serde(default)]
+    pub before: Vec<Typed>,
     /// Interest in hundredths of a percent a year.
     #[serde(default)]
     pub rate: i64,
@@ -65,6 +88,21 @@ pub struct Account {
     /// What its bank files look like, to know it again.
     #[serde(default)]
     pub file: Option<(Bank, Option<String>)>,
+}
+
+impl Account {
+    pub(crate) fn typed(&self) -> Typed {
+        Typed {
+            on: self.on,
+            set: self.set,
+            balance: self.balance,
+        }
+    }
+
+    /// Nothing is known of the time before that.
+    pub(crate) fn first(&self) -> Typed {
+        self.before.first().copied().unwrap_or(self.typed())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -798,6 +836,7 @@ pub fn act(db: &Connection, act: Act, today: NaiveDate, now: DateTime<Utc>) -> R
                     balance: 0,
                     on: today,
                     set: now,
+                    before: vec![],
                     rate: 0,
                     minimum: 0,
                     due: 1,
@@ -808,6 +847,7 @@ pub fn act(db: &Connection, act: Act, today: NaiveDate, now: DateTime<Utc>) -> R
                 // What was there is owed now, or the other way round.
                 if owed(kind) != owed(account.kind) {
                     account.balance = -account.balance;
+                    account.before.iter_mut().for_each(|t| t.balance = -t.balance);
                 }
                 account.name = named(&name);
                 (account.kind, account.rate) = (kind, rate.max(0));
@@ -958,6 +998,11 @@ pub fn act(db: &Connection, act: Act, today: NaiveDate, now: DateTime<Utc>) -> R
                 account,
             } => {
                 let name = tidy(&name);
+                // A balance that was typed since can have it already.
+                let of = |a: &&Account| account.map_or(a.kind == Kind::Chequing, |id| a.id == id);
+                let of = all::<Account>(db)?.iter().find(of).map(|a| a.id);
+                let between = |t: &Since| (t.after..=t.on).contains(&day) && day < today;
+                let had = of.and_then(|a| Books::read(db).ok()?.had(a, -cents.abs(), today, between));
                 e.put(&Entry {
                     id: id(None)?,
                     account,
@@ -966,7 +1011,7 @@ pub fn act(db: &Connection, act: Act, today: NaiveDate, now: DateTime<Utc>) -> R
                     cents: -cents.abs(),
                     category: Some(category),
                     bank: false,
-                    logged: Some(now),
+                    logged: had.is_none().then_some(now),
                     pays: None,
                     alone: None,
                 })
@@ -994,7 +1039,7 @@ pub fn act(db: &Connection, act: Act, today: NaiveDate, now: DateTime<Utc>) -> R
             Act::Move { from, to, cents, day } => match (one(db, from)?, one(db, to)?) {
                 (Some(from), Some(to)) if from != to => {
                     let (mark, known) = (format!("move {}", store::next_id(db)?), transfers(db)?);
-                    send(db, e, &from, &to, cents, day, (mark, day))?;
+                    send(db, e, (&from, &to), cents, (day, Some(now)), (mark, day))?;
                     share(db, e, &known, today)
                 }
                 _ => Ok(()),
@@ -1033,10 +1078,15 @@ pub fn act(db: &Connection, act: Act, today: NaiveDate, now: DateTime<Utc>) -> R
 
 /// How much there is in an account now, or less than nothing if that is owed.
 fn typed(db: &Connection, a: &mut Account, balance: Cents, today: NaiveDate, now: DateTime<Utc>) -> Result<()> {
+    // What was typed before on the same day was a slip.
     if a.on != today {
         a.most_before = a.most.max(-balance_of(a, &all(db)?, &all(db)?));
+        a.before.push(a.typed());
+        // The last one before those weeks stays, to compare the next with.
+        while a.before.get(2).is_some_and(|t| t.on < today - Days::new(KEPT)) {
+            a.before.remove(1);
+        }
     }
-    // What was typed before on the same day was a slip.
     a.most = a.most_before.max(-balance).max(0);
     (a.balance, a.on, a.set) = (balance, today, now);
     Ok(())
@@ -1101,14 +1151,14 @@ fn rename(db: &Connection, e: &Edit, from: &str, to: &str) -> Result<()> {
     Ok(())
 }
 
-/// Writes down both halves of money that moved.
+/// Writes down both halves of money that moved. `logged` is when that was written
+/// down, unless a balance that was typed has it.
 fn send(
     db: &Connection,
     e: &Edit,
-    from: &Account,
-    to: &Account,
+    (from, to): (&Account, &Account),
     cents: Cents,
-    day: NaiveDate,
+    (day, logged): (NaiveDate, Option<DateTime<Utc>>),
     pays: (String, NaiveDate),
 ) -> Result<()> {
     let owed = matches!(to.kind, Kind::Card | Kind::Loan);
@@ -1122,7 +1172,7 @@ fn send(
             cents,
             category: Some(category.into()),
             bank: false,
-            logged: Some(e.now),
+            logged,
             pays: Some(pays.clone()),
             alone: None,
         })?;
@@ -1152,17 +1202,39 @@ fn pay(db: &Connection, e: &Edit, what: &str, due: NaiveDate, cents: Cents, toda
     let of = |kind| accounts.iter().find(|a| a.kind == kind);
     let mark = (what.to_owned(), due);
     let numbered = |account: i64| number(db, &format!("{} {} {account}", mark.0, mark.1));
+    // It can have been done before a balance was typed, which has it then. What a
+    // payday is for isn't done before that.
+    let (out, into) = match what.split_once(' ').unwrap_or((what, "")) {
+        (USE, _) => (of(Kind::Savings), of(Kind::Chequing)),
+        (SAVE, _) => (of(Kind::Chequing), of(Kind::Savings)),
+        ("card" | EXTRA, id) => (of(Kind::Chequing), accounts.iter().find(|a| a.id.to_string() == id)),
+        _ => (of(Kind::Chequing), None),
+    };
+    let books = Books::read(db)?;
+    let had = |a: Option<&Account>, cents: Cents| {
+        let fits = |t: &Since| match (due - t.on).num_days() {
+            ..=0 => true,
+            // Before its day, it has to be just that.
+            1..=EARLY => what != SAVE && what != USE && t.more.abs() * 2 <= cents.abs() * 3,
+            _ => false,
+        };
+        books.had(a?.id, cents, today, fits)
+    };
+    let when = match had(out, -cents.abs()).or_else(|| had(into, cents.abs())) {
+        Some(day) if what != PAY => (day, None),
+        _ => (today, Some(e.now)),
+    };
     // Without a chequing account it is as if there were one.
-    let single = |name: String, cents, category: &str| {
+    let single = |name: String, cents, category: &str, when: (NaiveDate, Option<DateTime<Utc>>)| {
         e.put(&Entry {
             id: numbered(0)?,
             account: None,
-            day: today,
+            day: when.0,
             name,
             cents,
             category: Some(category.into()),
             bank: false,
-            logged: Some(e.now),
+            logged: when.1,
             pays: Some(mark.clone()),
             alone: None,
         })
@@ -1170,12 +1242,12 @@ fn pay(db: &Connection, e: &Edit, what: &str, due: NaiveDate, cents: Cents, toda
     let (what, id) = what.split_once(' ').unwrap_or((what, ""));
     let id: i64 = id.parse().unwrap_or_default();
     match (what, of(Kind::Chequing), of(Kind::Savings)) {
-        (PAY, ..) => single("Pay".into(), cents.abs(), INCOME),
+        (PAY, ..) => single("Pay".into(), cents.abs(), INCOME, when),
         (SAVE | USE, Some(chequing), Some(savings)) => {
             let known = transfers(db)?;
             match what {
-                SAVE => send(db, e, chequing, savings, cents, today, mark)?,
-                _ => send(db, e, savings, chequing, cents, today, mark)?,
+                SAVE => send(db, e, (chequing, savings), cents, when, mark)?,
+                _ => send(db, e, (savings, chequing), cents, when, mark)?,
             }
             share(db, e, &known, today)
         }
@@ -1192,7 +1264,7 @@ fn pay(db: &Connection, e: &Edit, what: &str, due: NaiveDate, cents: Cents, toda
             };
             let entries = all::<Entry>(db)?;
             match (chequing, entries.iter().find(left)) {
-                (Some(chequing), None) => send(db, e, chequing, card, cents, today, mark),
+                (Some(chequing), None) => send(db, e, (chequing, card), cents, when, mark),
                 (_, left) => {
                     if let Some(x) = left {
                         e.put(&Entry {
@@ -1204,25 +1276,26 @@ fn pay(db: &Connection, e: &Edit, what: &str, due: NaiveDate, cents: Cents, toda
                     e.put(&Entry {
                         id: numbered(card.id)?,
                         account: Some(card.id),
-                        day: left.map_or(today, |x| x.day),
+                        day: left.map_or(when.0, |x| x.day),
                         name: card.name.clone(),
                         cents: cents.abs(),
                         category: Some(PAYMENT.into()),
                         bank: false,
-                        logged: Some(e.now),
+                        logged: when.1,
                         pays: Some(mark.clone()),
                         alone: None,
                     })
                 }
             }
         }
-        (RENT, ..) => single("Rent".into(), -cents.abs(), BILLS),
+        (RENT, ..) => single("Rent".into(), -cents.abs(), BILLS, when),
         (FEES, chequing, savings) => {
             let Some(plan) = one::<TermPlan>(db, id)? else {
                 return Ok(());
             };
             // It goes through chequing, as far as there are savings for it. Those
             // for something else are only taken if chequing has too little.
+            let mut when = when;
             if let (Some(chequing), Some(savings)) = (chequing, savings) {
                 let entries = all::<Entry>(db)?;
                 let there = |a| balance_of(a, &accounts, &entries).max(0);
@@ -1230,12 +1303,20 @@ fn pay(db: &Connection, e: &Edit, what: &str, due: NaiveDate, cents: Cents, toda
                 let emergency = all::<Basics>(db)?.first().map_or(0, |b| b.emergency);
                 let mine = there(savings) - goals - emergency;
                 let needed = mine.max(cents.abs() - there(chequing));
-                let there = needed.min(there(savings)).clamp(0, cents.abs());
+                let there = match had(Some(savings), -cents.abs()) {
+                    Some(day) => {
+                        when = (day, None);
+                        cents.abs()
+                    }
+                    // Chequing had too little left after it, if anything.
+                    None if when.1.is_none() => 0,
+                    None => needed.min(there(savings)).clamp(0, cents.abs()),
+                };
                 if there > 0 {
-                    send(db, e, savings, chequing, there, today, mark.clone())?;
+                    send(db, e, (savings, chequing), there, when, mark.clone())?;
                 }
             }
-            single(TUITION.into(), -cents.abs(), TUITION)?;
+            single(TUITION.into(), -cents.abs(), TUITION, when)?;
             e.put(&TermPlan {
                 tuition_paid: true,
                 ..plan
@@ -1259,7 +1340,7 @@ fn pay(db: &Connection, e: &Edit, what: &str, due: NaiveDate, cents: Cents, toda
                         ..x.clone()
                     })
                 }
-                None => single(bill.read().title, -cents.abs(), BILLS),
+                None => single(bill.read().title, -cents.abs(), BILLS, when),
             }
         }
         _ => Ok(()),
@@ -1278,7 +1359,11 @@ pub(crate) fn belongs(e: &Entry, a: &Account, accounts: &[Account]) -> bool {
 
 /// Whether it came after the balance that was typed.
 pub(crate) fn counts(e: &Entry, a: &Account, accounts: &[Account]) -> bool {
-    belongs(e, a, accounts) && e.logged.map_or(e.day > a.on, |at| at >= a.set)
+    belongs(e, a, accounts) && a.typed().is_before(e)
+}
+/// Whether it came after the first one.
+pub(crate) fn known(e: &Entry, a: &Account, accounts: &[Account]) -> bool {
+    belongs(e, a, accounts) && a.first().is_before(e)
 }
 
 /// What was typed, and everything since.
