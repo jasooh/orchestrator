@@ -302,6 +302,43 @@ fn what_was_written_by_hand_is_found_again() {
 }
 
 #[test]
+fn a_bank_file_keeps_what_was_saved_for() {
+    let db = db();
+    let chequing = account(&db, "Chequing", Kind::Chequing, 200_000);
+    let text = "Laptop $500 by Dec 1".into();
+    let goal = Act::Goal { id: None, text };
+    act(&db, goal, d("02-04"), at(2)).unwrap();
+    let goal = all::<Goal>(&db).unwrap()[0].id;
+    act(&db, Act::Saved(goal, 50_000), d("02-04"), at(3)).unwrap();
+    let (cents, account) = (50_000, None);
+    act(&db, Act::Bought { goal, cents, account }, d("02-04"), at(4)).unwrap();
+    bring(&db, chequing, &[row("02-04", "BEST BUY #944", -50_000)]);
+    let is = |all: &[Entry]| {
+        let e = &all[0];
+        assert_eq!((all.len(), e.bank, e.saved, spending(e)), (1, true, 50_000, 0));
+    };
+    is(&entries(&db));
+    // The phone wrote it, and only the laptop had the file.
+    let bank = entries(&db).remove(0);
+    let by_hand = Entry {
+        id: 9,
+        account: None,
+        bank: false,
+        logged: Some(at(4)),
+        ..bank.clone()
+    };
+    let bank = Entry {
+        saved: 0,
+        logged: None,
+        alone: Some(at(60)),
+        ..bank
+    };
+    edit(&db, at(61), |e| e.put(&bank).and_then(|()| e.put(&by_hand))).unwrap();
+    settle(&db, at(62)).unwrap();
+    is(&entries(&db));
+}
+
+#[test]
 fn categories_are_guessed_and_learned() {
     let db = db();
     act(
@@ -478,6 +515,7 @@ fn what_repeats_is_suggested_once() {
         logged: None,
         pays: None,
         alone: None,
+        saved: 0,
     };
     let entries = [
         entry("01-08", "SPOTIFY P1", -1200),
@@ -1154,6 +1192,7 @@ fn a_name_can_begin_with_an_accent() {
         logged: None,
         pays: None,
         alone: None,
+        saved: 0,
     };
     let found = repeating(&[of("01-08"), of("02-08")], &[], &[], d("02-10"));
     assert_eq!(found[0].text, "Épicerie bio $20.00 on the 8th");

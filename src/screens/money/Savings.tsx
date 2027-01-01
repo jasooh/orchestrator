@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "../../components/ui/button.tsx";
 import { Dialog } from "../../components/ui/dialog.tsx";
 import { monthDay } from "../../dates.ts";
-import { about, exact } from "../../money.ts";
+import { about, exact, type Goal } from "../../money.ts";
+import { Field } from "../../parts/fields.tsx";
 import { Typed, written } from "../../parts/Typed.tsx";
-import { AccountForm } from "./AddMoney.tsx";
+import { AccountForm, Pick, places } from "./AddMoney.tsx";
 import { Bar, Box, Cash, useMoney } from "./parts.tsx";
 
 export const Savings = () => {
@@ -13,6 +14,9 @@ export const Savings = () => {
   const { payday, emergency, emergency_goal } = view.basics;
   const basics = { payday, emergency, emergency_goal };
   const [adding, setAdding] = useState(false);
+  const [bought, setBought] = useState<Goal | null>(null);
+  const last = useRef<Goal | null>(null);
+  if (bought) last.current = bought;
   const unset = view.terms.find((t) => t.code === next?.unset);
   const each = view.goals.reduce((sum, g) => sum + (g.each ?? 0), 0);
   const save = (id: number | null, before: string) => (text: string) => act({ goal: { id, text } }, written(before, text));
@@ -92,9 +96,16 @@ export const Savings = () => {
               save={save(g.id, g.text)}
               className="block h-[27px] phone:relative phone:-mt-2 phone:-mb-[9px] phone:h-11"
             />
-            <span className={`block text-[14px] ${g.cents && g.by ? "text-mid" : "text-alert"}`}>
-              {!g.cents ? "Needs an amount" : !g.by ? "Needs a date" : g.each ? `${about(g.each)} a payday` : "Saved"}
-            </span>
+            <div className="flex justify-between gap-3 text-[14px]">
+              <span className={g.cents && g.by ? "text-mid" : "text-alert"}>
+                {!g.cents ? "Needs an amount" : !g.by ? "Needs a date" : g.each ? `${about(g.each)} a payday` : "Saved"}
+              </span>
+              {g.cents !== null && (
+                <button type="button" className="link reach" aria-label={`${g.title}, bought`} onClick={() => setBought(g)}>
+                  Bought
+                </button>
+              )}
+            </div>
             {g.cents !== null && (
               <Kept
                 name={g.title}
@@ -108,8 +119,41 @@ export const Savings = () => {
         <div key={`new ${view.goals.length}`} className="flex h-[45px] border-t border-line">
           <Typed text="" name="Goal" empty="Name, amount and date" save={save(null, "")} />
         </div>
+        <Dialog title={last.current?.title ?? ""} open={!!bought} onClose={() => setBought(null)}>
+          {last.current && <Bought key={last.current.id} goal={last.current} close={() => setBought(null)} />}
+        </Dialog>
       </Box>
     </div>
+  );
+};
+
+const Bought = ({ goal, close }: { goal: Goal; close: () => void }) => {
+  const { view, act } = useMoney();
+  const of = places(view.accounts, "spending");
+  const chequing = of.find((a) => a.kind === "chequing")?.id ?? null;
+  const [cents, setCents] = useState(goal.cents);
+  const [account, setAccount] = useState(chequing);
+  const save = () =>
+    act({ bought: { goal: goal.id, cents: cents!, account: account === chequing ? null : account } }, `${goal.title} bought`);
+  return (
+    <form
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (cents && (await save())) close();
+      }}
+    >
+      <div className="grid grid-cols-2 gap-4">
+        <Field label="Price">
+          <Cash label="Price" cents={cents} onType={setCents} auto />
+        </Field>
+        <Pick label="Account" of={of} value={account} choose={setAccount} />
+      </div>
+      <div className="mt-6 flex justify-end">
+        <Button type="submit" variant="solid" disabled={!cents}>
+          Save
+        </Button>
+      </div>
+    </form>
   );
 };
 

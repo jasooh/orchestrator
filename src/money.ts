@@ -58,6 +58,7 @@ export type TermView = {
 };
 export type Payoff = { curve: [string, number][]; free: string | null; months: number; interest: number };
 export type Every = "once" | "month" | "year";
+export type Goal = { id: number; text: string; title: string; cents: number | null; by: string | null; saved: number; each: number | null };
 export type View = {
   accounts: Account[];
   payday: string;
@@ -99,7 +100,7 @@ export type View = {
     /** A term that no tuition was typed for. */
     unset: string | null;
   } | null;
-  goals: { id: number; text: string; title: string; cents: number | null; by: string | null; saved: number; each: number | null }[];
+  goals: Goal[];
   goals_fit: boolean;
   basics: { payday: string | null; emergency: number; emergency_goal: number };
   debt: {
@@ -158,6 +159,7 @@ export type Act =
   | { not_a_bill: string }
   | { goal: { id: number | null; text: string } }
   | { saved: [number, number] }
+  | { bought: { goal: number; cents: number; account: number | null } }
   | { line: { id: number | null; name: string; monthly: number } }
   | { term: Plan }
   | { basics: { payday: string | null; emergency: number; emergency_goal: number } }

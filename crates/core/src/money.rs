@@ -28,6 +28,8 @@ pub type Cents = i64;
 
 /// How many days before it is due something can be paid.
 pub(crate) const EARLY: i64 = 21;
+/// A purchase that is so many days old can be the one that is meant.
+const LATELY: i64 = 30;
 /// For so many days it is kept what was typed.
 const KEPT: u64 = 60;
 /// How many days a bank can be off.
@@ -127,6 +129,15 @@ pub struct Entry {
     /// Another device can know of something.
     #[serde(default)]
     pub alone: Option<DateTime<Utc>>,
+    /// How much of it was saved for. That isn't spent any more.
+    #[serde(default)]
+    pub saved: Cents,
+}
+
+impl Entry {
+    pub fn from_goal(&self) -> Cents {
+        self.saved.min(-self.cents).max(0)
+    }
 }
 
 /// Typed, such as "Phone plan $45 on the 14th".
@@ -549,7 +560,7 @@ pub fn spending(e: &Entry) -> Cents {
     match e.category.as_deref() {
         Some(c) if moves(c) => 0,
         None if e.cents > 0 => 0,
-        _ => -e.cents,
+        _ => -e.cents - e.from_goal(),
     }
 }
 
@@ -754,6 +765,12 @@ pub enum Act {
         text: String,
     },
     Saved(i64, Cents),
+    /// What a goal was for is bought, on a day when it is there already.
+    Bought {
+        goal: i64,
+        cents: Cents,
+        account: Option<i64>,
+    },
     Line {
         id: Option<i64>,
         name: String,
@@ -926,6 +943,41 @@ pub fn act(db: &Connection, act: Act, today: NaiveDate, now: DateTime<Utc>) -> R
                 }),
                 None => Ok(()),
             },
+            Act::Bought { goal, cents, account } => {
+                let Some(goal) = one::<Goal>(db, goal)? else {
+                    return Ok(());
+                };
+                let accounts = all::<Account>(db)?;
+                let of = |id: Option<i64>| {
+                    accounts
+                        .iter()
+                        .find(|a| id.map_or(a.kind == Kind::Chequing, |id| a.id == id))
+                };
+                let same = |x: &Entry| {
+                    let new = x.saved == 0 && x.pays.is_none() && spending(x) == cents.abs();
+                    let here = of(x.account).map(|a| a.id) == of(account).map(|a| a.id);
+                    new && here && (0..=LATELY).contains(&(today - x.day).num_days())
+                };
+                let there = all::<Entry>(db)?.into_iter().filter(same).max_by_key(|x| x.day);
+                let saved = goal.saved.min(cents.abs());
+                e.remove::<Goal>(goal.id)?;
+                e.put(&match there {
+                    Some(x) => Entry { saved, ..x },
+                    None => Entry {
+                        id: id(None)?,
+                        account,
+                        day: today,
+                        name: goal.read().title,
+                        cents: -cents.abs(),
+                        category: Some(OTHER.into()),
+                        bank: false,
+                        logged: Some(now),
+                        pays: None,
+                        alone: None,
+                        saved,
+                    },
+                })
+            }
             Act::Line { id: old, name, monthly } => {
                 let before = old.map(|o| one::<Line>(db, o)).transpose()?.flatten();
                 let name = tidy(&name);
@@ -1014,6 +1066,7 @@ pub fn act(db: &Connection, act: Act, today: NaiveDate, now: DateTime<Utc>) -> R
                     logged: had.is_none().then_some(now),
                     pays: None,
                     alone: None,
+                    saved: 0,
                 })
             }
             Act::Receive {
@@ -1034,6 +1087,7 @@ pub fn act(db: &Connection, act: Act, today: NaiveDate, now: DateTime<Utc>) -> R
                     logged: Some(now),
                     pays: None,
                     alone: None,
+                    saved: 0,
                 })
             }
             Act::Move { from, to, cents, day } => match (one(db, from)?, one(db, to)?) {
@@ -1175,6 +1229,7 @@ fn send(
             logged,
             pays: Some(pays.clone()),
             alone: None,
+            saved: 0,
         })?;
     }
     Ok(())
@@ -1237,6 +1292,7 @@ fn pay(db: &Connection, e: &Edit, what: &str, due: NaiveDate, cents: Cents, toda
             logged: when.1,
             pays: Some(mark.clone()),
             alone: None,
+            saved: 0,
         })
     };
     let (what, id) = what.split_once(' ').unwrap_or((what, ""));
@@ -1284,6 +1340,7 @@ fn pay(db: &Connection, e: &Edit, what: &str, due: NaiveDate, cents: Cents, toda
                         logged: when.1,
                         pays: Some(mark.clone()),
                         alone: None,
+                        saved: 0,
                     })
                 }
             }

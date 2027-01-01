@@ -58,6 +58,34 @@ test("savings: a goal is typed, and what is saved is written", async () => {
   await goals.getByRole("img", { name: "Headphones, $200 of $200" }).waitFor();
 });
 
+test("savings: what was saved for is bought, and isn't spent a second time", async () => {
+  const { page, wrong } = await filled();
+  const was = await view();
+  await tab(page, "Savings");
+  const goals = box(page, "Saving goals"),
+    saved = goals.getByLabel("Film camera, saved"),
+    dialog = page.getByRole("dialog");
+  await goals.getByRole("button", { name: "Film camera, bought" }).click();
+  await dialog.getByRole("heading", { name: "Film camera" }).waitFor();
+  assert.equal(await dialog.getByLabel("Price").inputValue(), "400");
+  await dialog.getByLabel("Price").fill("110");
+  assert.deepEqual(await dialog.getByLabel("Account").locator("option").allInnerTexts(), ["Chequing", "Savings", "Card A", "Card B"]);
+  await dialog.getByLabel("Account").selectOption("Card A");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await page.getByText("Film camera bought").waitFor();
+  await saved.waitFor({ state: "detached" });
+  // Saved were $90 of it, and what this payday had for it isn't needed.
+  const now = await view();
+  assert.equal(now.goals.length, 1);
+  assert.ok(now.left >= was.left - 2000 && now.left < was.left + 7000, `${was.left} ${now.left}`);
+  await tab(page, "Overview");
+  await box(page, "Left to spend").getByText("On cards").waitFor();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await tab(page, "Savings");
+  await saved.waitFor();
+  assert.deepEqual(wrong, []);
+});
+
 test("debt: more each month is sooner", async () => {
   const { page, wrong } = await filled();
   await tab(page, "Debt");

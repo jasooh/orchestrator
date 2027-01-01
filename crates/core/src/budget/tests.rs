@@ -628,12 +628,26 @@ fn there_are_alerts_about_what_is_still_to_do() {
 }
 
 #[test]
+fn a_refund_needs_a_category_too() {
+    let db = student();
+    let (name, day) = ("AMAZON.CA REFUND".to_string(), d("02-04"));
+    let rows = [Row { day, name, cents: 6000 }];
+    let of = (Bank::Rbc, None);
+    let chequing = id(&db, "Chequing");
+    import(&db, chequing, of, &rows, &Decided::default(), day, noon(day)).unwrap();
+    let v = on(&db, "02-04");
+    assert_eq!((v.uncategorized, v.entries[0].category.clone()), (1, None));
+}
+
+#[test]
 fn there_is_a_check_in_from_every_sunday_until_it_is_done() {
     // From Thursday on.
     let db = student();
     spend(&db, 3000, "Food", "02-05", None);
     spend(&db, 2000, "Dates", "02-06", Some(id(&db, "RBC")));
     spend(&db, 1200, BILLS, "02-06", None);
+    // Nobody buys interest.
+    spend(&db, 4100, INTEREST, "02-06", Some(id(&db, "RBC")));
     assert_eq!(on(&db, "02-06").check_in, None);
     let first = on(&db, "02-07").check_in.unwrap();
     // $500 a month is $125 in a week of February.
@@ -1797,6 +1811,21 @@ fn a_balance_without_the_pay_does_not_hide_that_it_is_late() {
     assert_eq!(late(&on(&db, "03-10")), ["RBC", "CIBC"]);
 }
 
+#[test]
+fn a_payday_is_not_late_in_the_morning() {
+    let db = worker();
+    paid_up(&db);
+    spend(&db, 75_000, "Other", "02-20", None);
+    let (before, payday) = (on(&db, "02-25"), on(&db, "02-26"));
+    assert_eq!((payday.left, payday.due), (before.left, 0));
+    assert_eq!(listed(&payday)[0], ("Pay", d("02-26"), 170_000));
+    assert_eq!(row(&payday, "From savings"), None);
+    // The next day, the cards of March 2 and 3 can't count on it any more.
+    let late = on(&db, "02-27");
+    assert_eq!((late.left, late.due), (late.chequing - 30_000, 30_000));
+    assert!(row(&late, "From savings").is_some());
+}
+
 // ---- Too much was spent ----
 
 #[test]
@@ -1828,6 +1857,126 @@ fn savings_are_offered_if_chequing_can_not_pay_its_bills() {
     go(&db, Act::Saved(goal, has(&db, "02-12", "Savings") - 4000));
     spend(&db, on(&db, "02-15").chequing + 15_000, "Other", "02-15", None);
     assert_eq!(row(&on(&db, "02-15"), "From savings"), Some(4000));
+}
+
+// ---- What was saved for is bought ----
+
+/// A goal that has what it needs, which is more than `worker` has saved.
+fn laptop(db: &Connection) -> i64 {
+    let text = "Laptop $500 by Dec 1".into();
+    go(db, Act::Goal { id: None, text });
+    let goal = all::<Goal>(db).unwrap()[0].id;
+    go(db, Act::Saved(goal, 50_000));
+    if all::<Account>(db).unwrap().iter().any(|a| a.name == "Savings") {
+        typed(db, TODAY, "Savings", has(db, TODAY, "Savings") + 50_000);
+    }
+    goal
+}
+fn bought(db: &Connection, day: &str, goal: i64, cents: Cents, account: Option<&str>) -> View {
+    let account = account.map(|a| id(db, a));
+    let what = Act::Bought { goal, cents, account };
+    act(db, what, d(day), noon(d(day))).unwrap();
+    on(db, day)
+}
+fn chosen(db: &Connection, work: Option<Cents>) {
+    go(db, Act::Payments { work, study: None });
+}
+
+#[test]
+fn what_was_saved_for_is_paid_from_savings() {
+    for work in [None, Some(100_000)] {
+        // Someone else buys nothing.
+        let other = worker();
+        chosen(&other, work);
+        paid_up(&other);
+        let other = tick(&other, "02-26", "Pay");
+        for account in [None, Some("RBC"), Some("Savings")] {
+            let db = worker();
+            chosen(&db, work);
+            let goal = laptop(&db);
+            paid_up(&db);
+            let (before, there) = (on(&db, "02-15"), has(&db, "02-15", "Savings"));
+            let after = bought(&db, "02-15", goal, 50_000, account);
+            assert!(after.goals.is_empty());
+            assert_eq!((after.left, after.due), (before.left, before.due), "{account:?}");
+            let spent = |v: &View| v.lines.iter().map(|l| l.spent).sum::<Cents>();
+            assert_eq!(spent(&after), spent(&before));
+            let on_cards = after.set.iter().any(|s| *s == ("On cards".into(), 50_000));
+            assert_eq!(on_cards, account == Some("RBC"));
+            if account == Some("Savings") {
+                assert_eq!(row(&after, "From savings"), None);
+            } else {
+                assert_eq!(row(&after, "From savings"), Some(50_000));
+                assert_eq!(tick(&db, "02-16", "From savings").left, before.left);
+            }
+            assert_eq!(has(&db, "02-16", "Savings"), there - 50_000);
+            // The card is paid with it on the next payday. All else is the same.
+            let next = tick(&db, "02-26", "Pay");
+            assert_eq!(next.left, other.left, "{account:?}");
+            let more = if account == Some("RBC") { 50_000 } else { 0 };
+            let rows: Vec<_> = listed(&other)
+                .into_iter()
+                .map(|r| {
+                    if r.0 == "Extra on RBC" {
+                        (r.0, r.1, r.2 - more)
+                    } else {
+                        r
+                    }
+                })
+                .collect();
+            assert_eq!(listed(&next), rows, "{account:?} {work:?}");
+        }
+    }
+}
+
+#[test]
+fn what_costs_more_than_was_saved_is_spent() {
+    let after = |cents| {
+        let db = worker();
+        let goal = laptop(&db);
+        paid_up(&db);
+        let before = on(&db, "02-15").left;
+        let after = bought(&db, "02-15", goal, cents, None);
+        (after.left - before, row(&after, "From savings"))
+    };
+    assert_eq!(after(61_000), (-11_000, Some(50_000)));
+    // What is over is for the next term.
+    let (more, moved) = after(45_000);
+    assert_eq!(moved, Some(45_000));
+    assert!((0..=5000).contains(&more));
+}
+
+#[test]
+fn what_was_bought_is_not_written_twice() {
+    let db = worker();
+    let goal = laptop(&db);
+    paid_up(&db);
+    let before = on(&db, "02-15");
+    spend(&db, 50_000, "Other", "02-13", None);
+    spend(&db, 50_000, "Other", "02-13", Some(id(&db, "CIBC")));
+    let count = all::<Entry>(&db).unwrap().len();
+    let after = bought(&db, "02-15", goal, 50_000, None);
+    assert_eq!(all::<Entry>(&db).unwrap().len(), count);
+    assert_eq!(after.chequing, before.chequing - 50_000);
+    // The other one is just spent.
+    assert_eq!(after.left, before.left - 50_000);
+}
+
+#[test]
+fn what_was_saved_for_can_be_in_chequing() {
+    for account in [None, Some("RBC")] {
+        let db = worker();
+        go(&db, Act::RemoveAccount(id(&db, "Savings")));
+        let goal = laptop(&db);
+        tick(&db, "02-12", "Pay");
+        let before = on(&db, "02-15");
+        let after = bought(&db, "02-15", goal, 50_000, account);
+        assert_eq!(
+            (after.left, row(&after, "From savings")),
+            (before.left, None),
+            "{account:?}"
+        );
+    }
 }
 
 // ---- The last terms ----
@@ -1915,13 +2064,18 @@ fn a_round(round: u64) -> Vec<String> {
     if any(3) == 0 {
         let mut accounts = all::<Account>(&db).unwrap();
         accounts.retain(|a| a.kind != Kind::Chequing);
+        accounts.sort_by(|a, b| a.name.cmp(&b.name));
         go(&db, Act::RemoveAccount(accounts[any(3) as usize].id));
     }
     let mut day = d("02-05") + Days::new(any(30) as u64);
     for _ in 0..4 {
         let text = day.to_string();
         for _ in 0..any(4) {
-            let card = all::<Account>(&db).unwrap().into_iter().find(|a| a.kind == Kind::Card);
+            let cards = all::<Account>(&db)
+                .unwrap()
+                .into_iter()
+                .filter(|a| a.kind == Kind::Card);
+            let card = cards.min_by(|a, b| a.name.cmp(&b.name));
             let account = card.map(|a| a.id).filter(|_| any(2) == 0);
             spend(&db, any(9000), "Food", &text, account);
         }
@@ -1987,6 +2141,41 @@ fn a_round(round: u64) -> Vec<String> {
                     after.left,
                     listed(&before),
                     listed(&after)
+                ));
+            }
+        }
+        // Buying what was saved for isn't spending.
+        if let Some(goal) = all::<Goal>(&db).unwrap().pop() {
+            let cents = 100 * (1 + any(600));
+            let mut accounts = all::<Account>(&db).unwrap();
+            accounts.retain(|a| a.kind != Kind::Savings || has(&db, &text, &a.name) >= cents);
+            accounts.sort_by(|a, b| a.name.cmp(&b.name));
+            let account = Some(accounts[any(accounts.len() as i64) as usize].id);
+            let at = |m| noon(day) + chrono::TimeDelta::hours(2) + chrono::TimeDelta::minutes(m);
+            act(&db, Act::Saved(goal.id, cents), day, at(0)).unwrap();
+            let before = on(&db, &text);
+            let what = Act::Bought {
+                goal: goal.id,
+                cents,
+                account,
+            };
+            act(&db, what, day, at(1)).unwrap();
+            let after = on(&db, &text);
+            // What this payday had for it can be spent.
+            let share = before.goals.iter().find(|g| g.id == goal.id).unwrap().each;
+            let later = before.set.iter().filter(|s| s.0 == "For later").map(|s| s.1);
+            // So can what was paid on a card beyond the plan, if this was bought
+            // with one.
+            let on = |v: &View| v.set.iter().filter(|s| s.0 == "On cards").map(|s| s.1).sum::<Cents>();
+            let more = on(&after) - on(&before);
+            let paid = if more > 0 { cents - more } else { 0 };
+            let put = goal.put.map_or(0, |p| p.1);
+            let share = share.unwrap_or_default() + later.sum::<Cents>() + paid + put;
+            if !(-300..=share + 300).contains(&(after.left - before.left)) {
+                let of = &accounts.iter().find(|a| Some(a.id) == account).unwrap().name;
+                wrong.push(format!(
+                    "{round} {day} bought {cents} {of}: left {} -> {}\n   {:?} {}\n   {:?} {}\n   {:?}",
+                    before.left, after.left, before.set, before.savings, after.set, after.savings, after.terms[0].plan,
                 ));
             }
         }

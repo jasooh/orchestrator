@@ -45,6 +45,7 @@ export const Overview = ({ pick }: { pick: (file: string) => void }) => {
           press={() => void act({ filed: view.tax!.year }, `Tax return ${view.tax!.year} filed`)}
         />
       )}
+      {phone && <Due />}
       <Box title="Chequing balance" side={`Forecast to ${monthDay(view.payday)}`}>
         <Plot
           label={`Chequing balance, ${about(view.forecast[0][1])} today and ${about(view.forecast.at(-1)![1])} on ${monthDay(view.payday)}`}
@@ -60,7 +61,7 @@ export const Overview = ({ pick }: { pick: (file: string) => void }) => {
       </Box>
       <div className="grid grid-cols-2 gap-4 max-[1300px]:grid-cols-1">
         <Spending />
-        <Due />
+        {!phone && <Due />}
       </div>
       {view.trials.map((t) => (
         <div
@@ -349,7 +350,7 @@ const Transactions = () => {
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState(false);
   if (!view.entries.length) return null;
-  const needs = (e: (typeof view.entries)[0]) => !e.category && e.cents < 0;
+  const needs = (e: (typeof view.entries)[0]) => !e.category;
   const listed = open ? view.entries.filter(needs) : view.entries;
   const shown = all || open ? listed : listed.slice(0, FEW);
   return (

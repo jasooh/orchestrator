@@ -3,7 +3,7 @@ import { after, before, beforeEach, test } from "node:test";
 import type { Page } from "playwright";
 import { dayBefore, on, semester, startBench, type Bench } from "./bench.ts";
 import { startCloud } from "./cloud.ts";
-import { fill, PIN } from "./purse.ts";
+import { box, fill, PIN } from "./purse.ts";
 
 let bench: Bench;
 before(async () => void (bench = await startBench()));
@@ -346,6 +346,18 @@ test("the camera is left with the back button, and nothing is said", async () =>
   assert.equal((await page.getByRole("alert").textContent())!.trim(), "");
   assert.equal(await page.evaluate(() => (window as any).back()), false);
   assert.deepEqual(wrong, []);
+});
+
+test("on a phone, what is to be paid comes before the graphs", async () => {
+  await bench.seed(semester());
+  await bench.call("forget_money");
+  await fill(bench);
+  const { page } = await bench.open({ phone: true });
+  await tab(page, "Money");
+  const top = async (name: string) => (await box(page, name).boundingBox())!.y;
+  await box(page, "Spending").waitFor();
+  assert.ok((await top("Bills and income")) < (await top("Chequing balance")));
+  assert.equal(await box(page, "Bills and income").count(), 1);
 });
 
 test("a finger opens Money after the PIN was used once", async () => {

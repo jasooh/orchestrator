@@ -199,8 +199,8 @@ test("an old balance says how old it is, in red after a week", async () => {
   await fill(bench);
   for (const [now, says, bad] of [
     ["2027-02-04T14:10:00-05:00", null, false],
-    ["2027-02-09T14:10:00-05:00", "Feb 4", false],
-    ["2027-02-12T14:10:00-05:00", "Feb 4", true],
+    ["2027-02-10T14:10:00-05:00", "Feb 4", false],
+    ["2027-02-11T14:10:00-05:00", "Feb 4", true],
   ] as const) {
     const { page } = await opened(bench, now, false);
     const old = box(page, "Left to spend").getByText(/^As of/);

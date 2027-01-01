@@ -418,6 +418,7 @@ pub fn import(
                     .and_then(|o| o.logged),
                 pays: old.and_then(|o| o.pays.clone()),
                 alone: (old.is_none() && !separate).then_some(now),
+                saved: old.map_or(0, |o| o.saved),
             };
             e.put(&entry)?;
             both_there(db, e, &entry.pays)?;
@@ -542,6 +543,7 @@ pub(super) fn pair(db: &Connection, e: &Edit, id: i64) -> Result<()> {
         logged: None,
         pays: pays.clone(),
         alone: None,
+        saved: 0,
         ..x.clone()
     })?;
     e.put(&Entry { pays, ..x.clone() })
@@ -604,6 +606,7 @@ pub fn settle(db: &Connection, now: DateTime<Utc>) -> Result<()> {
                 logged: bank.logged.or(hand.logged.filter(|_| here)),
                 pays: pays.clone(),
                 alone: None,
+                saved: bank.saved.max(hand.saved),
                 ..bank.clone()
             })?;
             both_there(db, e, &pays)?;

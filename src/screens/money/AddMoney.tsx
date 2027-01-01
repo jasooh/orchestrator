@@ -41,7 +41,21 @@ export const AddMoney = () => {
 };
 
 /** Where money can be spent from, come in, or be moved from. */
-const places = (all: Account[], what: What) => all.filter((a) => a.kind !== "loan" && (what === "spending" || a.kind !== "card"));
+export const places = (all: Account[], what: What) => all.filter((a) => a.kind !== "loan" && (what === "spending" || a.kind !== "card"));
+
+type PickProps = { label: string; of: Account[]; value: number | null; choose: (id: number | null) => void };
+export const Pick = ({ label, of, value, choose }: PickProps) => (
+  <Field label={label}>
+    <Select value={value ?? ""} onChange={(e) => choose(+e.target.value || null)}>
+      {of.length === 0 && <option value="">None</option>}
+      {of.map((a) => (
+        <option key={a.id} value={a.id}>
+          {a.name}
+        </option>
+      ))}
+    </Select>
+  </Field>
+);
 
 const Entry = ({ what, close }: { what: Exclude<What, "account">; close: () => void }) => {
   const { view, act } = useMoney();
@@ -64,18 +78,6 @@ const Entry = ({ what, close }: { what: Exclude<What, "account">; close: () => v
     if (what === "income") return act({ receive: { name, cents: cents!, day, account: into } }, `${exact(cents!)} added`);
     return act({ spend: { name, cents: cents!, category, day, account: into } }, `${exact(cents!)} added`);
   };
-  const pick = (label: string, value: number | null, list: Account[], choose: (id: number | null) => void) => (
-    <Field label={label}>
-      <Select value={value ?? ""} onChange={(e) => choose(+e.target.value || null)}>
-        {list.length === 0 && <option value="">None</option>}
-        {list.map((a) => (
-          <option key={a.id} value={a.id}>
-            {a.name}
-          </option>
-        ))}
-      </Select>
-    </Field>
-  );
   return (
     <form
       onSubmit={async (e) => {
@@ -101,9 +103,9 @@ const Entry = ({ what, close }: { what: Exclude<What, "account">; close: () => v
             </Select>
           </Field>
         )}
-        {pick(what === "transfer" ? "From" : "Account", account, from, setAccount)}
+        <Pick label={what === "transfer" ? "From" : "Account"} of={from} value={account} choose={setAccount} />
         {what === "transfer" ? (
-          pick("To", to.id, others, setOther)
+          <Pick label="To" of={others} value={to.id} choose={setOther} />
         ) : (
           <div className={what === "spending" ? "col-span-2" : ""}>
             <Field label="Name">

@@ -619,12 +619,12 @@ impl Books {
 
         let mut entries = self.entries.clone();
         entries.sort_by_key(|e| std::cmp::Reverse(e.day));
-        let uncategorized = entries.iter().filter(|e| e.category.is_none() && e.cents < 0).count();
+        let uncategorized = entries.iter().filter(|e| e.category.is_none()).count();
         // Those that need a category are never left out.
         let mut shown = 0;
         entries.retain(|e| {
             shown += 1;
-            shown <= 40 || (e.category.is_none() && e.cents < 0)
+            shown <= 40 || e.category.is_none()
         });
         let names = self.lines.iter().map(|l| l.name.clone());
 
@@ -683,7 +683,10 @@ impl Books {
         };
         let (mut spent, mut on_cards) = (0, 0);
         for e in self.entries.iter().filter(|e| (monday..=day).contains(&e.day)) {
-            if ![Some(BILLS), Some(INTEREST), Some(TUITION)].contains(&e.category.as_deref()) {
+            if e.category.as_deref() == Some(INTEREST) {
+                continue;
+            }
+            if ![Some(BILLS), Some(TUITION)].contains(&e.category.as_deref()) {
                 spent += spending(e);
             }
             if card(e.account) {

@@ -411,8 +411,10 @@ impl Books {
         let mut dues = self.unpaid(today, near);
         let rents = plans.iter().map(|p| (p.term, rent(&p.plan)));
         dues.extend(self.schedule(near + Days::new(1), plans[plans.len() - 1].term.last(), rents));
-        // Who waits for a pay can't count on it for the bills of the next days.
-        let first = match all.get(1).filter(|_| !waits.is_empty()) {
+        // Who waits for a late pay can't count on it for the bills of the next
+        // days.
+        let late = waits.first().is_some_and(|s| s.day < today);
+        let first = match all.get(1).filter(|_| late) {
             Some(next) => next.until.min(today + Days::new(NEAR as u64 + 1)),
             None => all[0].until,
         };
@@ -437,6 +439,39 @@ impl Books {
 
 // ---- Now ----
 
+/// When something was done. What a bank file has comes first on its day.
+type At = (NaiveDate, Option<DateTime<Utc>>);
+
+/// What is still to come from savings for tuition and goals, and what was saved
+/// beside that, from what was paid and what was moved to savings.
+fn saved_beside(paid: &[(At, Cents)], moves: &[(At, bool, Cents)]) -> (Cents, Cents) {
+    let paid = paid.iter().map(|p| (p.0, None, p.1));
+    let moves = moves.iter().map(|m| (m.0, Some(m.1), m.2));
+    let mut all: Vec<_> = paid.chain(moves).collect();
+    all.sort_by_key(|a| a.0);
+    // What came from savings before it was needed is `ready`.
+    let (mut open, mut ready, mut out) = (0, 0, 0);
+    for (_, planned, cents) in all {
+        match planned {
+            None => {
+                let used = ready.clamp(0, cents.max(0));
+                (open, ready) = (open + cents - used, ready - used);
+            }
+            // What is planned has all that was open then in it.
+            Some(true) => {
+                let all = open.max(0);
+                (open, out) = (open - all, out + all + cents);
+            }
+            Some(false) if cents > 0 => out += cents,
+            Some(false) => {
+                let used = open.clamp(0, -cents);
+                (open, ready) = (open - used, ready - cents - used);
+            }
+        }
+    }
+    (open.max(0), out - ready)
+}
+
 /// What moved in some days.
 #[derive(Default)]
 struct Moved {
@@ -449,6 +484,8 @@ struct Moved {
     cards: Cents,
     /// Tuition that was paid from chequing and is still to come from savings.
     fees: Cents,
+    /// What was saved for and bought with a card, which is still to be paid.
+    on_cards: Cents,
 }
 
 impl Moved {
@@ -496,46 +533,56 @@ impl Books {
     fn moved(&self, from: NaiveDate, until: NaiveDate, counts: fn(&Entry, &Account, &[Account]) -> bool) -> Moved {
         let mut m = Moved::default();
         let saves = self.saves();
-        // What came from savings, by either account.
-        let mut back = (0, 0);
-        // When something was saved, and when tuition was paid.
-        let (mut saved, mut paid) = (vec![], None);
+        // What was moved to savings, by either account, and when.
+        let mut moves = (vec![], vec![]);
+        // When tuition and goals were paid.
+        let (mut paid, mut goals) = (vec![], 0);
         for a in &self.accounts {
             let here = |e: &&Entry| e.day >= from && e.day < until && counts(e, a, &self.accounts);
             for e in self.entries.iter().filter(here) {
                 let at = (e.day, e.logged);
-                match (a.kind, e.category.as_deref()) {
-                    (Kind::Chequing, Some(TRANSFER)) if e.cents > 0 => back.0 += e.cents,
-                    (Kind::Chequing, Some(TRANSFER)) => m.out -= e.cents,
-                    (Kind::Savings, Some(TRANSFER)) if e.cents < 0 => back.1 -= e.cents,
-                    (Kind::Savings, Some(TRANSFER)) => {
-                        m.into += e.cents;
-                        saved.push((at, e.cents));
+                let planned = e.pays.as_ref().is_some_and(|p| p.0 == USE || p.0 == SAVE);
+                // What was saved for comes out of savings, like tuition.
+                let goal = e.from_goal();
+                if goal > 0 && a.kind != Kind::Savings {
+                    if saves {
+                        goals += goal;
+                        paid.push((at, goal));
                     }
+                    if a.kind == Kind::Card {
+                        m.on_cards += goal;
+                    }
+                }
+                match (a.kind, e.category.as_deref()) {
+                    (Kind::Chequing, Some(TRANSFER)) => moves.0.push((at, planned, -e.cents)),
+                    (Kind::Savings, Some(TRANSFER)) => moves.1.push((at, planned, e.cents)),
                     (Kind::Chequing, Some(TUITION)) if saves => {
-                        m.fees -= e.cents;
-                        paid = paid.max(Some(at));
+                        paid.push((at, -e.cents));
                     }
                     (Kind::Chequing, Some(PAYMENT)) => m.cards -= e.cents,
                     // Something that was given back isn't spent.
-                    (Kind::Chequing, Some(c)) if !FIXED.contains(&c) => m.spent -= e.cents,
-                    (Kind::Chequing, None) if e.cents < 0 => m.spent -= e.cents,
+                    (Kind::Chequing, Some(c)) if !FIXED.contains(&c) => m.spent -= e.cents + goal,
+                    (Kind::Chequing, None) if e.cents < 0 => m.spent -= e.cents + goal,
                     _ => {}
                 }
             }
         }
-        // What came from savings was for tuition first.
-        let fees = m.fees.max(0);
-        m.out -= (back.0 - fees).max(0);
-        m.into -= (back.1 - fees).max(0);
+        let (open, out) = saved_beside(&paid, &moves.0);
+        (m.out, m.into) = (out, saved_beside(&paid, &moves.1).1);
         // What there was too little for in savings by then was paid with this
-        // pay, which is as if it had been saved before.
-        let after = saved.iter().filter(|s| paid.is_some_and(|p| s.0 > p)).map(|s| s.1);
+        // pay, which is as if it had been saved before. What a goal has was kept
+        // in chequing then.
+        let last = paid.iter().map(|p| p.0).max();
+        let after = moves
+            .1
+            .iter()
+            .filter(|m| last.is_some_and(|l| m.0 > l))
+            .map(|m| m.2.max(0));
         let there = (self.savings().0 - after.sum::<Cents>()).max(0);
-        let open = (fees - back.0).max(0);
         m.fees = open.min(there);
-        m.out += open - m.fees;
-        m.into += open - m.fees;
+        let with_pay = (open - m.fees - goals).max(0);
+        m.out += with_pay;
+        m.into += with_pay;
         m
     }
 
@@ -648,9 +695,7 @@ impl Books {
                 card.owed = *owed;
             }
             Purse {
-                chequing: total - missing
-                    + moved.spent
-                    + moved.fees
+                chequing: total - missing + moved.spent + moved.fees - moved.on_cards
                     + by_minimums
                     + if open.save { moved.out } else { to_goals }
                     + if open.extra { extra_out } else { 0 },
@@ -783,7 +828,7 @@ impl Books {
             *if c.cents < 0 { &mut out } else { &mut back } += c.cents.abs();
         }
         if self.saves() && total + back < due {
-            let most = (saved - moved.fees).max(0) / 100 * 100 - back;
+            let most = saved.max(0) / 100 * 100 - back;
             let cents = dollars_up(-left - out).min(most);
             match rows.iter_mut().find(|c| c.cents > 0) {
                 _ if cents <= 0 => {}

@@ -59,15 +59,16 @@ export const Import = ({ file, close }: { file: string; close: () => void }) => 
   const logged = (r: Seen) => r.logged !== null && !decided.rows[r.n]?.separate;
   /** Whether nobody said yet if it is the one that was written by hand. */
   const asked = (r: Seen) => r.logged !== null && r.unsure && decided.rows[r.n]?.separate === undefined;
-  const needs = (r: Seen) => !category(r) && r.cents < 0;
+  const needs = (r: Seen) => !category(r);
   const put = (r: Seen, what: Decided["rows"][number]) =>
     setDecided((d) => ({ ...d, rows: { ...d.rows, [r.n]: { ...d.rows[r.n], ...what } } }));
   const months = [...new Set([of.from, of.to].map(monthName))].join(" to ");
   const sums = new Map<string, number>();
-  for (const r of rows)
-    if (r.cents < 0 && !moves.includes(category(r) ?? ""))
-      sums.set(category(r) ?? "No category", (sums.get(category(r) ?? "No category") ?? 0) - r.cents);
-  const by = [...sums].sort((a, b) => b[1] - a[1]);
+  for (const r of rows) {
+    const of = category(r) ?? (r.cents < 0 ? "No category" : null);
+    if (of && !moves.includes(of)) sums.set(of, (sums.get(of) ?? 0) - r.cents);
+  }
+  const by = [...sums].filter((s) => s[1] > 0).sort((a, b) => b[1] - a[1]);
   const name = [of.bank, of.kind].filter(Boolean).join(" ");
   const chosen = view.accounts.find((a) => a.id === account);
   const owed = chosen?.kind === "card" || chosen?.kind === "loan";

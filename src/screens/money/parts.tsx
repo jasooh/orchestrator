@@ -65,7 +65,7 @@ export const Stat = ({ name, children, bad }: { name: string; children: ReactNod
 );
 
 /** Whether so much can have happened since that a balance says little. */
-export const isOld = (a: Account, today: string) => between(a.known, today) > (a.kind === "savings" || a.kind === "loan" ? 35 : 7);
+export const isOld = (a: Account, today: string) => between(a.known, today) >= (a.kind === "savings" || a.kind === "loan" ? 35 : 7);
 /** From when a balance is, if it isn't from today. */
 export const AsOf = ({ account }: { account: Account }) => {
   const { now } = usePlanner();
