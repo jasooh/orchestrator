@@ -190,3 +190,4 @@ What the reviewers found in School, Today, Calendar and the alerts was of one ki
 - with rent of your own, "Savings at end" is a little too low early in a term
 - budget lines say what is left of the budget, although goals come out of the same money
 - tuition that is paid straight from savings and also typed by hand counts twice, until the import asks and one is deleted
+- a pay that a typed balance already showed on one device and that is ticked on the other before they sync counts twice, until one is deleted
