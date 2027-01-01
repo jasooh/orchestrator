@@ -80,18 +80,24 @@ Six reviewers tried the app as its user. In Money the figures were right one by 
 - there are two calculations: a sure one, for what is short and for the next payday, and a hoped one that counts unconfirmed OSAP and jobs, for the debt-free date and the graphs. What is only short until something is confirmed is said in black, not red — cost: the graph is too hopeful if a job falls through.
 - a minimum is paid on its day, and the extra goes beyond it. A tick on a card asks how much it was — paying more than the minimum is the point.
 - in a work term, savings pay what the next pays can't before the budget is cut.
-- a pay counts as come if it is ticked, if at least half of it came in within 5 days, or if the balance typed since then has it. Up to 5 days early or late is the same pay.
+- a typed balance is proof by its amount, never by its day. Card minimums, rent and pay stay until they are ticked, in a statement, or seen in the amount; only bills that go out by themselves are taken by their day. Nothing is asked about the time before the first balance — cost: who never ticks has a list of late payments to go through, which is better than a missed one that disappears.
+- typing a balance changes nothing but the difference: what is missing in chequing since the payday was spent. So a balance that is right changes nothing, and tested with thousands of random planners.
+- something ticked late, or a purchase written for an earlier day, isn't taken off again if a balance typed in between shows it (nine tenths of it). A quick tap for today always counts.
+- a pay counts as come if it is ticked, if at least half of it came in within 5 days, or if a balance typed from its day on has at least a tenth of it beyond what is known. On the 4 days before, the balance must have about as much as the pay (half to one and a half). After more than two weeks without a balance any difference will do. "Pay" can be ticked from 5 days before — cost: if nine tenths of a pay were spent before the balance was typed, it stands as "Late" until it is ticked.
 - paydays of the last 30 days on which nothing was done are caught up at once.
-- "Left to spend" is never more than chequing has after its bills. If a pay is late, savings aren't counted on by themselves — cost: it can be red until the pay is ticked.
+- "Left to spend" is never more than chequing has after its bills. If chequing can't pay what is due before the next pay, "From savings" is offered with the amount. It isn't counted on before it is ticked, and never takes what is for goals or the emergency fund — cost: it is red until the pay or the move is ticked.
+- who waits for a late pay sees the bills of the next 5 days as due now, since they can't count on that pay.
+- what was saved for a goal isn't spent a second time. "Bought" at the goal asks for the price and the account, and finds the purchase if it is there already. The money then comes "From savings", also if it was bought with a card; what it cost beyond that comes off "Left to spend" — cost: a purchase without "Bought" makes "Left to spend" red although the money is there.
 - goals and the emergency fund get their part of what goes to savings, whether it is ticked, typed as a transfer, or read from a statement. The next term comes first. If a transfer is deleted, they give it back — cost: a statement only does this for the last payday; for earlier ones the amount is typed.
 - a card with a minimum needs its due day. It isn't filled in with the 1st.
 - goals are "too much" when they take more than half of what there is to spend.
 - a new term is asked about 5 weeks before it starts, not 2 — tuition can be due before the first day. In a planned work term the study term after it is asked for at once, since saving for it has begun.
 - tuition is due on a day that is typed, or on the first day of the term. It is paid from savings, not from the pay — cost: without the day, the plan can be some weeks late.
 - OSAP grants and loans are typed apart. Loans are a debt of their own, never mixed with the cards.
-- "Paid off by" is the last term. No study term is saved for after it, so a wrong one makes the plan too hopeful.
+- "Paid off by" is the last term, and counts as a study term until you say otherwise. No study term is saved for after it, so a wrong one makes the plan too hopeful — cost: two study terms in a row elsewhere are only asked about 5 weeks before.
 - a chosen payment on the cards never counts more than there is. Only the slider that was moved is kept; the other stays automatic.
-- a balance is dated. It turns red after a week for chequing and cards, and after 5 weeks for savings and loans.
+- a balance is dated. It turns red on the 7th day for chequing and cards, so that each weekly check-in names it, and after 5 weeks for savings and loans.
+- money that comes in is asked about like any other if nobody knows what it is: a refund belongs to what it was spent on.
 - the check-in covers Monday to Sunday and stays from Sunday until it is done; the tax return stands from March 1 until it is filed — cost: one box more on the Overview.
 - importing asks about an entry of your own that is within 3 days and nearly the same amount ("Logged as $46": "Same one" or "Not this"). Without an answer it counts as the same — cost: two real purchases become one, until you say so.
 - entries of your own that the statement doesn't have are listed, and stay unless you delete them.
@@ -118,13 +124,17 @@ What the reviewers found in School, Today, Calendar and the alerts was of one ki
 - if LEARN closes something before the date that another site gives, it stands at the closing time, unless the date is yours or it is a test.
 - a question whose days all lay before the site was first read isn't asked.
 - a course whose outline gives no class times counts as one without classes.
+- a row of an outline with a day for each of several ("Labs 1 to 4: Jan 20, Feb 3, ...") becomes one item per day, each with its name. A day within 3 days of one that a site lists is that one. A day stays used when its item is moved or deleted, and "No more dates" puts the rest away — cost: a row that means something else is pressed away once.
+- a count in brackets ("Quizzes (5)") is no number of a quiz.
+- an announced time doesn't push out the day of the outline: the two stand beside each other until one is chosen.
+- a room from Odyssey belongs to its own day. If the exam is on another day, the room isn't taken along.
 
 ### What is shown
 
 - two dates that read the same are no question, even if the exact minute differs.
 - what is over a week late stands below and no longer counts in the big number; the head still says "n late" — otherwise one lost lab spoils every day.
 - a test without an end counts as an hour, to find two at the same time.
-- an unconfirmed day has no mark in the month, only a row in the list of that day.
+- an exam that may be on another day stands on each of its days: on Today, as the next exam, and in the month with a question mark. Of work, only a day that is sooner does. Any other unconfirmed day has no mark in the month, only a row in the list of that day.
 - the topics of classes and what only closes are no second, unconfirmed row on a day.
 - one row names a common cause ("School, No connection") instead of one for each site.
 - a late card payment or tuition stands under To do on Today, in red, without an amount. "Money" opens the lock.
@@ -141,6 +151,9 @@ What the reviewers found in School, Today, Calendar and the alerts was of one ki
 
 - sign-ins, sites that weren't read and sync that stopped are one alert a day, not in quiet hours, not in the first 6 minutes after waking, and not outside the term.
 - something found at night and due within an hour of the end of quiet hours is said at once.
+- a day that isn't confirmed has the same alerts as any other, and they say "Two dates" or "Not confirmed" — cost: an alert too many for an exam that didn't move.
+- something due in "the week of March 1" alerts on the first of those days, not on each. After the last exam, old dates and sites that weren't read are silent.
+- when two rows turn out to be one item, a tick or a deletion on only one of them doesn't count for the other — cost: it has to be ticked again. If they were one item already when a device that was offline ticked it, the tick stays.
 - the summary comes at the time you chose, also in quiet hours.
 - on the laptop sync counts as stopped after 2 days and three failed tries in a row, on the phone after 2 days.
 - two records of one item that exist already are not joined; the first one counts.
@@ -171,3 +184,9 @@ What the reviewers found in School, Today, Calendar and the alerts was of one ki
 - both devices show every alert
 - typed events have no alerts
 - a goal's "saved" typed on both devices while apart keeps only the later one
+- a cancelled lab can leave its report standing as due
+- a purchase on a card that nobody wrote down or read from a file isn't in "On cards"
+- a bill on the same day as "From savings" can go out first, and chequing is short by a few dollars for some hours
+- with rent of your own, "Savings at end" is a little too low early in a term
+- budget lines say what is left of the budget, although goals come out of the same money
+- tuition that is paid straight from savings and also typed by hand counts twice, until the import asks and one is deleted

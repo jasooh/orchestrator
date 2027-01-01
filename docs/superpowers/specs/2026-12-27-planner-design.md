@@ -170,6 +170,7 @@ The LEARN addresses for announcements, submissions and grades must be tried on a
 - What is found in quiet hours waits for their end, unless it would be too late by then.
 - With notifications switched off, the phone says "Notifications off" on Today, and what waited comes once they are on again.
 - Money alerts read "Bill due", with no name or amount.
+- A day that isn't confirmed has the same alerts. They say "Two dates" or "Not confirmed".
 
 ## 9. Screens
 
@@ -177,7 +178,7 @@ The mockups are the reference for layout and wording. Short labels only.
 
 - **Today:** what's left today with progress, the rest of the day in order, next exam ("Exam today" on its day), updates, quick spending. Under To do also what needs you: a sign-in, a section to choose, something announced, "Card payment, Late". Then the next 7 days, what is late, and later by weeks with every exam. No balances.
 - **School:** items, Needs a date, grades, updates, sources, done, deleted.
-- **Calendar:** School, Relationship, Money and Events filters. The month names the course, and shows an exam first. Pressing a day shows classes, deadlines, events and free gaps in order. Events are typed: "Volleyball 7 pm weekly", "Yoga Tue/Thu 6-7", "Trip Feb 19-21". What is typed as due becomes an item. The message says the day and time that were read. An event can be moved, skipped once, or deleted.
+- **Calendar:** School, Relationship, Money and Events filters. The month names the course, and shows an exam first, with a question mark on each day that it may be on. Pressing a day shows classes, deadlines, events and free gaps in order. Events are typed: "Volleyball 7 pm weekly", "Yoga Tue/Thu 6-7", "Trip Feb 19-21". What is typed as due becomes an item. The message says the day and time that were read. An event can be moved, skipped once, or deleted.
 - **Money:** Overview, Plan, Savings, Debt, Bills. Locked.
 - **Relationship:** notes, watch-out list, dates with reminders.
 - **Settings:** alert sliders with Save and Discard, devices, sign-ins, sections.
@@ -195,6 +196,7 @@ The mockups are the reference for layout and wording. Short labels only.
 - Paying a card is a transfer, not spending.
 - A quick entry is matched to the imported one by amount and date (within 3 days). Unclear matches are asked about, and entries that the file doesn't have are listed.
 - An import ends with the balance that the bank shows.
+- A typed balance counts by its amount, not by its day: what is missing was spent, and a payment that nobody ticked stays on the list.
 - Categories come from rules that learn from your corrections. The rest go to "Needs a category".
 - Repeating charges are suggested as subscriptions; you confirm.
 - You enter card interest rates, minimum payments and due dates, because CSV files don't contain them.
@@ -210,14 +212,14 @@ Work term:
 4. Extra on the card with the highest interest rate
 5. Emergency fund, once the cards are paid off
 
-Study term: savings cover bills, minimums and the budget.
+Study term: savings cover bills, minimums and the budget. In any term, "From savings" is offered when chequing can't pay what is due before the next pay.
 
 "What's still needed" = tuition after OSAP + card minimums + subscriptions + rent if you pay it + budget for the term, minus what's saved. Study terms in a row are added together. A shortfall shows in red in every earlier term, with the amount.
 
 ### Budget and saving goals
 - One monthly budget with lines you can add, such as food and dates. Spending counts against its line.
 - Goals are typed: "Laptop $900 by Aug 20" becomes an amount per payday. No date means nothing is set aside.
-- Goals come out of spending money, never card payments (Proposal). If they don't fit, the app says so.
+- Goals come out of spending money, never card payments (Proposal). If they don't fit, the app says so. "Bought" takes the price from what was saved for it, not from spending money.
 - **Left to spend** = chequing balance, minus bills and minimums due before the next payday, minus money set aside.
 
 ### Also
