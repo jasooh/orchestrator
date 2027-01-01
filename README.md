@@ -195,9 +195,11 @@ After that:
 
 | When | What |
 |---|---|
-| You buy something | One tap on the phone, or the amount on Today |
+| You buy something | One tap on the phone, or the amount on Today. It counts as paid from chequing until a card's statement has it |
+| You buy something big with a card | "Add" in Money, with the card. It is paid back on the next payday |
+| You buy what you saved for | "Bought" beside it in Savings. It then isn't spent twice |
 | Payday | Overview lists what to pay and what to move. Do it at the bank, then tick it |
-| Sunday | Weekly check-in: import the statements, choose missing categories, Done |
+| Sunday | Weekly check-in: import the statements or type the balances, choose missing categories, Done |
 | 5 weeks before a term | Planner asks what it will be |
 
 Planner never moves money. It only knows what you type and import, so an old balance is shown in red.
